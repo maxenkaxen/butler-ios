@@ -285,4 +285,16 @@ import XCTest
         app.buttons["Chatt"].tap()
         XCTAssert(last.waitForExistence(timeout: 4))
     }
+
+    func testChatDetails() {
+        app.launchArguments = ["-demo", "-kod", "-klockan", "12"]
+        app.launch()
+        XCTAssert(app.descendants(matching: .any)["Rom i mars, Claude Opus 5.5"].waitForExistence(timeout: 6))
+        XCTAssert(app.buttons["Kopiera kod"].waitForExistence(timeout: 4))
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "swift.org")).firstMatch.waitForExistence(timeout: 4))
+        sleep(1)
+        shot("29-kod-och-lank")
+        app.buttons["Kopiera kod"].tap()
+        XCTAssert(app.buttons["Kod kopierad"].waitForExistence(timeout: 4))
+    }
 }

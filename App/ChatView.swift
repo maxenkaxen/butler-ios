@@ -25,6 +25,8 @@ struct ChatView: View {
     /// Var texten i skrivfältet står på skärmen. Därifrån lyfter meddelandet.
     @State private var field: CGRect = .zero
     @State private var microphone: CGRect = .zero
+    /// Hur långt åt vänster meddelandena dragits för att visa klockslag (0–68).
+    @State private var timeReveal: CGFloat = 0
     @FocusState private var typing: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var still
@@ -37,7 +39,7 @@ struct ChatView: View {
     private var online: Bool { phase != .background || chat.holding }
 
     var body: some View {
-        Group {
+        ZStack {
             if chat.screen == .chat {
                 VStack(spacing: 0) {
                     messages
@@ -46,12 +48,26 @@ struct ChatView: View {
                         .animation(.smooth(duration: 0.25), value: chat.visit)
                     composer
                 }
+                .transition(.move(edge: .leading).combined(with: .opacity))
             } else {
                 OngoingView(chat: chat)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .animation(.smooth(duration: 0.25), value: chat.screen)
-        .overlay(alignment: .top) { TopBar(chat: chat).padding(.top, 2) }
+        .clipped()
+        .animation(.snappy(duration: 0.32), value: chat.screen)
+        .overlay(alignment: .top) {
+            VStack(spacing: 6) {
+                TopBar(chat: chat)
+                if chat.screen == .chat, let thread = chat.currentThread {
+                    ThreadPill(thread: thread)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+            }
+            .padding(.top, 2)
+            .animation(.smooth(duration: 0.22), value: chat.currentThread?.id)
+            .animation(.smooth(duration: 0.22), value: chat.screen)
+        }
         // Fältet räknar från skärmens kant i stället för från hemstrecket, och från tangentbordet när det är uppe.
         .ignoresSafeArea(.container, edges: .bottom)
         .opacity(listening ? 0 : 1)
@@ -83,6 +99,7 @@ struct ChatView: View {
             arrived = false
             place = ScrollPosition(edge: .bottom)
             newest = true
+            timeReveal = 0
             typing = chat.open == nil && !chat.demo
         }
         .onChange(of: phase, initial: true) {
@@ -114,6 +131,20 @@ struct ChatView: View {
                                       if newest, height > window - 150 { withAnimation(Self.glide) { reader.scrollTo(row.id, anchor: .top) } }
                                   })
                     } }
+                    .offset(x: -timeReveal)
+                    .overlay(alignment: .trailing) {
+                        if let ts = row.message.ts, timeReveal > 1 {
+                            Text(MessageTime.label(ts))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.82))
+                                .shadow(color: .black.opacity(0.35), radius: 3)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .offset(x: 68 - timeReveal)
+                                .opacity(min(1, Double(timeReveal) / 30))
+                                .accessibilityHidden(true)
+                        }
+                    }
                     // Meddelandet blir suddigt medan det försvinner upp mot klockan.
                     .visualEffect { content, row in content.blur(radius: min(7, max(0, (134 - row.frame(in: .global).maxY) / 5))) }
                 }
@@ -181,10 +212,38 @@ struct ChatView: View {
                 if chat.open == nil, chat.rows.isEmpty { BrainPicker(chat: chat).transition(.opacity) }
             }
             .animation(.smooth(duration: 0.3), value: chat.rows.isEmpty)
-        } }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Group {
+                if !newest, !chat.rows.isEmpty {
+                    Button(action: toNewest) {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.ink)
+                            .frame(width: 40, height: 40)
+                            .frost(Circle(), white: 0.48)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(Press())
+                    .accessibilityLabel("Hoppa längst ner")
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 12)
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.22), value: newest)
+        }
+        .gesture(TimePan(enabled: !chat.menuOpen && Voice.shared.state == .off && !chat.rows.isEmpty) { moved in
+            timeReveal = min(68, max(0, -moved * 0.7))
+        } ended: {
+            withAnimation(.spring(duration: 0.35, bounce: 0.15)) { timeReveal = 0 }
+        }) }
     }
 
-    private func toNewest() { withAnimation(Self.glide) { place.scrollTo(edge: .bottom) } }
+    private func toNewest() {
+        newest = true
+        withAnimation(Self.glide) { place.scrollTo(edge: .bottom) }
+    }
 
     private var workRow: some View {
         Group {
@@ -404,21 +463,48 @@ struct AnswerRow: View {
 
     private var lines: Double { max(1, (Double((height + AnswerText.spacing) / AnswerText.lineHeight)).rounded()) }
     private var speed: Double { lines / Flock.writing(lines: lines) }
+    private var blocks: [RichText.Block] { RichText.blocks(row.message.text) }
+    private var hasCode: Bool { blocks.contains { if case .code = $0 { return true }; return false } }
+    private var webLinks: [RichText.LinkItem] { RichText.webLinks(row.message.text) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Group {
-                if landing {
-                    AnswerText(text: row.message.text).textRenderer(Written(pen: pen, width: width, speed: speed))
-                } else {
-                    AnswerText(text: row.message.text)
+            if hasCode {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                        switch block {
+                        case .text(let part):
+                            AnswerText(text: part)
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                        case .code(let language, let body):
+                            CodeCard(language: language, code: body)
+                        }
+                    }
                 }
-            }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                 .modifier(Reactable(row: row, react: react))
+            } else {
+                Group {
+                    if landing {
+                        AnswerText(text: row.message.text).textRenderer(Written(pen: pen, width: width, speed: speed))
+                    } else {
+                        AnswerText(text: row.message.text)
+                    }
+                }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                    .modifier(Reactable(row: row, react: react))
+            }
             ReactionBadge(reaction: row.message.reaction)
+            if !webLinks.isEmpty {
+                LinkChips(items: webLinks)
+                    .padding(.top, 4)
+                    .opacity(landing ? 0 : 1)
+                    .allowsHitTesting(!landing)
+                    .animation(.smooth(duration: 0.4), value: landing)
+            }
             if !row.photos.isEmpty {
                 PhotoPile(photos: row.photos, server: server)
                     .opacity(landing ? 0 : 1)
@@ -434,12 +520,16 @@ struct AnswerRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topLeading) {
-            if landing { FlockView(flock: flock, width: width, height: height) }
+            if landing, !hasCode { FlockView(flock: flock, width: width, height: height) }
         }
         .transition(.identity)
         .animation(.spring(duration: 0.35, bounce: 0.35), value: row.message.reaction)
         .task(id: landing) {
             guard landing else { return }
+            if hasCode {
+                landed()
+                return
+            }
             // Höjden är mätt först när raden har ritats en gång.
             for _ in 0..<20 where height == 0 { try? await Task.sleep(for: .milliseconds(10)) }
             measured(height)
@@ -448,6 +538,52 @@ struct AnswerRow: View {
             withAnimation(.linear(duration: time + Flock.settle)) { pen = lines + speed * Flock.settle }
             try? await Task.sleep(for: .seconds(time + 0.3 + Flock.outro))
             landed()
+        }
+    }
+}
+
+/// Ett svep åt vänster i chatten som visar klockslagen på högerkanten, som i iMessage.
+struct TimePan: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let changed: (CGFloat) -> Void
+    let ended: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var enabled = true
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard enabled, let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let speed = pan.velocity(in: pan.view)
+            return abs(speed.x) > abs(speed.y) * 1.2 && speed.x < 0
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard other is UIPanGestureRecognizer else { return false }
+            // Låt vågräta listor (kodrutor och länkar) rulla i sidled utan att tidssvepet tar över.
+            if let scroll = other.view as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1 { return false }
+            return true
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        context.coordinator.enabled = enabled
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.enabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .changed: changed(recognizer.translation(in: recognizer.view).x)
+        case .ended, .cancelled, .failed: ended()
+        default: break
         }
     }
 }

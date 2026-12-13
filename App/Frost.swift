@@ -114,6 +114,33 @@ struct TopBar: View {
     }
 }
 
+/// Diskret etikett under toppkapseln som visar vilken egen chatt och AI som är öppen.
+struct ThreadPill: View {
+    let thread: ChatThread
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(thread.title)
+                .lineLimit(1)
+            Text("·")
+                .opacity(0.6)
+                .accessibilityHidden(true)
+            Text(Brain.label(for: thread.model))
+                .lineLimit(1)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.white.opacity(0.9))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.22), in: .capsule)
+        .shadow(color: .black.opacity(0.25), radius: 4)
+        .frame(maxWidth: 280)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(thread.title), \(Brain.label(for: thread.model))")
+    }
+}
+
 /// Förslag i en ny chatt. De skickas direkt.
 struct Suggestions: View {
     let send: (String) -> Void

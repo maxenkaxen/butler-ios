@@ -1,4 +1,4 @@
-name: Bygg
+name: Bygg (snabbt)
 on:
   push:
     branches: [main]
@@ -11,47 +11,19 @@ concurrency:
 jobs:
   bygg:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && xcodegen generate
-      - name: Testa och ta en bild i simulatorn
+      - name: Kör enhetstester i simulatorn
         run: |
           set -o pipefail
           ID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | ((map(select(.name == "iPhone 17 Pro")) | last) // last) | .udid')
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID"
-          xcodebuild test -project Butlern.xcodeproj -scheme Butlern -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee test.log | tail -60
-          xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Butlern.app
-          xcrun simctl io "$ID" recordVideo --codec=hevc --force film.mp4 &
-          FILM=$!
-          sleep 2
-          xcrun simctl launch "$ID" se.butlern.app -demo -klockan 18.8
-          sleep 27
-          kill -INT $FILM
-          wait $FILM || true
-          xcrun simctl io "$ID" screenshot skarm.png
-          xcrun simctl terminate "$ID" se.butlern.app
-          xcrun simctl io "$ID" recordVideo --codec=hevc --force rost.mp4 &
-          FILM=$!
-          sleep 2
-          xcrun simctl launch "$ID" se.butlern.app -demo -rost -klockan 7.2
-          sleep 24
-          xcrun simctl launch "$ID" com.apple.Preferences
-          sleep 8
-          xcrun simctl io "$ID" screenshot on.png
-          sleep 16
-          kill -INT $FILM
-          wait $FILM || true
-          for KL in 5.2 7.4 12 17.6 20.2 23.5; do
-            xcrun simctl terminate "$ID" se.butlern.app || true
-            xcrun simctl launch "$ID" se.butlern.app -demo -lang -klockan $KL
-            sleep 6
-            xcrun simctl io "$ID" screenshot "himmel-$KL.png"
-          done
+          xcodebuild test -project Butlern.xcodeproj -scheme Butlern -destination "id=$ID" -only-testing:ButlernTests -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee test.log | tail -60
       - name: Bygg för telefonen, utan signatur (SideStore signerar)
         run: |
           set -o pipefail
@@ -60,7 +32,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Butlern.app Payload/
           zip -qry Butlern.ipa Payload
       - name: Lägg upp i det privata repot
-        run: gh release create "v${{ github.run_number }}" Butlern.ipa skarm.png --title "Bygge ${{ github.run_number }}" --notes "Testversion" --target "$GITHUB_SHA"
+        run: gh release create "v${{ github.run_number }}" Butlern.ipa --title "Bygge ${{ github.run_number }}" --notes "Snabbt bygge" --target "$GITHUB_SHA"
       - name: Lägg appen på grenen app, där verktyg/installera.ps1 hämtar den
         run: |
           mkdir appen
@@ -70,7 +42,7 @@ jobs:
           git add -f Butlern.ipa
           git -c user.name=bygge -c user.email=bygge@localhost commit -qm "v${{ github.run_number }} $GITHUB_SHA"
           git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" app
-      - name: Spara logg och skärmbild på grenen bygglogg
+      - name: Spara logg på grenen bygglogg
         if: always()
         run: |
           mkdir logg
@@ -81,8 +53,6 @@ jobs:
               tail -60 $f.log >> logg/$f.txt
             fi
           done
-          cp himmel-*.png skarm.png on.png film.mp4 rost.mp4 /tmp/felsok/*.png logg/ 2>/dev/null || true
-          grep MATT test.log > logg/matt.txt || true
           cd logg
           git init -q -b bygglogg
           git add -A

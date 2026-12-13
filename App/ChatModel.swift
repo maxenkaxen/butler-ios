@@ -61,6 +61,11 @@ final class ChatModel {
     func city(of thread: String) -> City { cities[thread] ?? City.of(thread) }
     /// Staden i den öppna chatten. Huvudchatten har ingen, där är det himmel och hav.
     var city: City? { open == Server.main ? nil : open.map(city(of:)) ?? nextCity }
+    /// Tråden som är öppen just nu, eller nil i huvudchatten och i en ny chatt.
+    var currentThread: ChatThread? {
+        guard let open, open != Server.main else { return nil }
+        return threads.first { $0.id == open }
+    }
 
     // Sidomenyn
     var menuOpen = false
@@ -421,6 +426,7 @@ final class ChatModel {
                     if here == visit {
                         creating = false
                         keep(nextCity, for: thread.id)
+                        if !threads.contains(where: { $0.id == thread.id }) { threads.insert(thread, at: 0) }
                         open = thread.id
                         // Chatten finns på servern nu. Bubblan ska inte fastna för att nätet dog precis efteråt.
                         while here == visit, self.server != nil {
@@ -548,11 +554,16 @@ final class ChatModel {
         guard demo, rows.isEmpty else { return }
         if ProcessInfo.processInfo.arguments.contains("-lang") {
             // En chatt som är längre än skärmen och kommer en stund efter starten, som från servern.
-            if ProcessInfo.processInfo.arguments.contains("-trad") { go("a") }
+            let now = Date.now.timeIntervalSince1970 * 1000
+            if ProcessInfo.processInfo.arguments.contains("-trad") {
+                threads = [ChatThread(id: "a", title: "Rom i mars", model: "claude-opus-5-5", updated: now, unread: 0, turn: nil, doing: nil)]
+                go("a")
+            }
             try? await Task.sleep(for: .seconds(0.8))
             merge((1...22).map { i in
                 Message(id: i, bot: Server.main, role: i % 2 == 1 ? "user" : "assistant",
-                        text: i == 22 ? "Sista svaret i chatten." : i % 2 == 1 ? "Fråga nummer \(i)" : "Svar nummer \(i), och det är lite längre så att det tar två rader på skärmen.")
+                        text: i == 22 ? "Sista svaret i chatten." : i % 2 == 1 ? "Fråga nummer \(i)" : "Svar nummer \(i), och det är lite längre så att det tar två rader på skärmen.",
+                        ts: now - Double(23 - i) * 120_000)
             })
             guard ProcessInfo.processInfo.arguments.contains("-langsvar") else { return }
             try? await Task.sleep(for: .seconds(2))
@@ -566,11 +577,24 @@ final class ChatModel {
         }
         if ProcessInfo.processInfo.arguments.contains("-bilder") {
             // Bilder, länkar och listor, som bygget fotograferar.
+            let now = Date.now.timeIntervalSince1970 * 1000
             merge([
-                Message(id: 1, bot: Server.main, role: "user", text: "Vart borde vi åka i mars?"),
+                Message(id: 1, bot: Server.main, role: "user", text: "Vart borde vi åka i mars?", ts: now - 180_000),
                 Message(id: 2, bot: Server.main, role: "assistant",
                         text: "Två helger passar i kalendern:\n- **Rom** 5 till 8 mars, billigast\n- **Paris** 12 till 14 mars, närmast\nFlygen finns på https://www.sas.se.",
-                        files: ["demo/rom", "demo/paris"]),
+                        files: ["demo/rom", "demo/paris"], ts: now - 120_000),
+            ])
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-kod") {
+            let now = Date.now.timeIntervalSince1970 * 1000
+            threads = [ChatThread(id: "a", title: "Rom i mars", model: "claude-opus-5-5", updated: now, unread: 0, turn: nil, doing: nil)]
+            go("a")
+            merge([
+                Message(id: 1, bot: "a", role: "user", text: "Visa ett litet exempel på Swift och en länk", ts: now - 180_000),
+                Message(id: 2, bot: "a", role: "assistant",
+                        text: "Här är en kort funktion:\n```swift\nfunc hej(_ namn: String) -> String {\n    \"Hej \\(namn)!\"\n}\n```\nMer finns på https://www.swift.org/documentation/.",
+                        ts: now - 60_000),
             ])
             return
         }

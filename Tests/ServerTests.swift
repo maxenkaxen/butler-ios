@@ -346,4 +346,45 @@ final class ServerTests: XCTestCase {
         chat.go(Server.main)
         XCTAssertEqual(chat.screen, .chat)
     }
+
+    func testBrainLabelAndMessageTime() {
+        XCTAssertEqual(Brain.label(for: "auto"), "Auto")
+        XCTAssertEqual(Brain.label(for: "claude"), "Claude")
+        XCTAssertEqual(Brain.label(for: "claude-opus-5-5"), "Claude Opus 5.5")
+        XCTAssertEqual(Brain.label(for: "gpt-6.3-astra"), "ChatGPT 6.3 Astra")
+        XCTAssertEqual(Brain.label(for: "gemini-4-carbon"), "Gemini Carbon")
+        XCTAssertEqual(Brain.label(for: "okand"), "okand")
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Stockholm")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 15, minute: 30))!
+        func dateMs(_ day: Int, _ hour: Int, _ minute: Int) -> Double {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!.timeIntervalSince1970 * 1000
+        }
+        XCTAssertEqual(MessageTime.label(dateMs(13, 14, 22), now: now, calendar: calendar), "14:22")
+        XCTAssertEqual(MessageTime.label(dateMs(12, 21, 5), now: now, calendar: calendar), "Igår 21:05")
+        XCTAssertTrue(MessageTime.label(dateMs(10, 8, 0), now: now, calendar: calendar).hasSuffix("08:00"))
+    }
+
+    func testRichTextBlocksAndWebLinks() {
+        let plain = "Bara vanlig text."
+        XCTAssertEqual(RichText.blocks(plain), [.text(plain)])
+
+        let withCode = """
+        Här är koden:
+        ```swift
+        let x = 1
+        ```
+        Se https://www.sas.se och https://www.sas.se samt https://github.com/apple/swift.
+        """
+        let blocks = RichText.blocks(withCode)
+        XCTAssertEqual(blocks.count, 3)
+        XCTAssertEqual(blocks[0], .text("Här är koden:"))
+        XCTAssertEqual(blocks[1], .code(language: "swift", body: "let x = 1"))
+        XCTAssertEqual(blocks[2], .text("Se https://www.sas.se och https://www.sas.se samt https://github.com/apple/swift."))
+
+        let links = RichText.webLinks(withCode)
+        XCTAssertEqual(links.map(\.label), ["sas.se", "github.com/apple/swift"])
+        XCTAssertTrue(RichText.webLinks("Skriv till kim@example.com").isEmpty)
+    }
 }

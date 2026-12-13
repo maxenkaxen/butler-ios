@@ -1,0 +1,88 @@
+name: Fullt bygge (UI-tester och bilder)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: bygg
+  cancel-in-progress: true
+jobs:
+  bygg:
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Testa allt och ta bilder och filmer i simulatorn
+        run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | ((map(select(.name == "iPhone 17 Pro")) | last) // last) | .udid')
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot "$ID"
+          xcrun simctl bootstatus "$ID"
+          xcodebuild test -project Butlern.xcodeproj -scheme Butlern -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee test.log | tail -60
+          xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Butlern.app
+          xcrun simctl io "$ID" recordVideo --codec=hevc --force film.mp4 &
+          FILM=$!
+          sleep 2
+          xcrun simctl launch "$ID" se.butlern.app -demo -klockan 18.8
+          sleep 27
+          kill -INT $FILM
+          wait $FILM || true
+          xcrun simctl io "$ID" screenshot skarm.png
+          xcrun simctl terminate "$ID" se.butlern.app
+          xcrun simctl io "$ID" recordVideo --codec=hevc --force rost.mp4 &
+          FILM=$!
+          sleep 2
+          xcrun simctl launch "$ID" se.butlern.app -demo -rost -klockan 7.2
+          sleep 24
+          xcrun simctl launch "$ID" com.apple.Preferences
+          sleep 8
+          xcrun simctl io "$ID" screenshot on.png
+          sleep 16
+          kill -INT $FILM
+          wait $FILM || true
+          for KL in 5.2 7.4 12 17.6 20.2 23.5; do
+            xcrun simctl terminate "$ID" se.butlern.app || true
+            xcrun simctl launch "$ID" se.butlern.app -demo -lang -klockan $KL
+            sleep 6
+            xcrun simctl io "$ID" screenshot "himmel-$KL.png"
+          done
+      - name: Bygg för telefonen, utan signatur (SideStore signerar)
+        run: |
+          set -o pipefail
+          xcodebuild build -project Butlern.xcodeproj -scheme Butlern -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO | tee bygg.log | tail -40
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Butlern.app Payload/
+          zip -qry Butlern.ipa Payload
+      - name: Lägg upp i det privata repot
+        run: gh release create "v${{ github.run_number }}-fullt" Butlern.ipa skarm.png --title "Fullt bygge ${{ github.run_number }}" --notes "Fullt bygge med UI-tester och bilder" --target "$GITHUB_SHA"
+      - name: Lägg appen på grenen app, där verktyg/installera.ps1 hämtar den
+        run: |
+          mkdir appen
+          cp Butlern.ipa appen/
+          cd appen
+          git init -q -b app
+          git add -f Butlern.ipa
+          git -c user.name=bygge -c user.email=bygge@localhost commit -qm "v${{ github.run_number }} $GITHUB_SHA"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" app
+      - name: Spara logg och skärmbild på grenen bygglogg
+        if: always()
+        run: |
+          mkdir logg
+          echo "${{ job.status }} ${{ github.run_number }} $GITHUB_SHA" > logg/status.txt
+          for f in test bygg; do
+            if [ -f $f.log ]; then
+              grep -E "error:|warning:|failed|passed|\*\* " $f.log | sort -u | head -80 > logg/$f.txt || true
+              tail -60 $f.log >> logg/$f.txt
+            fi
+          done
+          cp himmel-*.png skarm.png on.png film.mp4 rost.mp4 /tmp/felsok/*.png logg/ 2>/dev/null || true
+          grep MATT test.log > logg/matt.txt || true
+          cd logg
+          git init -q -b bygglogg
+          git add -A
+          git -c user.name=bygge -c user.email=bygge@localhost commit -qm "Bygge ${{ github.run_number }}"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" bygglogg
