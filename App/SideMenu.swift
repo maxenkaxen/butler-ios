@@ -19,7 +19,7 @@ struct RootView: View {
             let x = min(menu, max(0, (chat.menuOpen ? menu : 0) + drag))
             let open = x / menu
             ZStack(alignment: .leading) {
-                SkyView(scene: SkyScene(place: place, city: chat.city, menu: open)).ignoresSafeArea()
+                SkyView(scene: SkyScene(place: place, city: chat.city, menu: open, typing: space.safeAreaInsets.bottom > 100)).ignoresSafeArea()
                 // Menyn och chatten sitter ihop och glider förbi som när kameran vrids åt sidan.
                 SideMenu(chat: chat)
                     .frame(width: menu)

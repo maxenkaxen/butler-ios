@@ -35,6 +35,14 @@ import XCTest
         XCTAssertTrue(camera.resting(at: scene, light: light))
     }
 
+    func testHorizonRisesAboveTheKeyboard() {
+        // Horisontens plats räknat från skärmens överkant. Tangentbordet börjar vid ungefär 0,62.
+        func line(_ scene: SkyScene) -> Double { 0.5 + tan(scene.pitch(.at(19))) / 1.1 }
+        XCTAssertEqual(line(SkyScene(city: .paris)), 0.62, accuracy: 0.01)
+        XCTAssertLessThan(line(SkyScene(city: .paris, typing: true)), 0.5)
+        XCTAssertLessThan(line(SkyScene(typing: true)), 0.55)
+    }
+
     func testMenuHidesTheTownSoItCanChange() {
         for city in City.allCases { XCTAssertGreaterThan(SkyScene(city: city, menu: 1).pitch(.at(19)), 0.82) }
     }

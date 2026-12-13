@@ -92,11 +92,18 @@ struct ChatView: View {
         // när chatten laddas, när den växer och när tangentbordet kommer eller går.
         .defaultScrollAnchor(.bottom)
         .scrollPosition($place)
+        // Ankaret följer bara med om listan redan står längst ner, och det gör den inte efter ett drag.
+        // Den som trycker i fältet vill svara på det senaste, så då ska det alltid synas.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { before, height in
+            if typing, height < before - 1 { withAnimation(Self.glide) { place.scrollTo(edge: .bottom) } }
+        }
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.basedOnSize)
         .simultaneousGesture(TapGesture().onEnded { typing = false })
         .mask {
             VStack(spacing: 0) {
+                // Texten tonas bort innan den når klockan och batteriet.
+                LinearGradient(stops: [.init(color: .clear, location: 0.55), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 76)
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
             }

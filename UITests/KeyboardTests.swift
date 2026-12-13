@@ -53,6 +53,18 @@ import XCTest
         shot("5-dragen-bort")
         XCTAssertEqual(field.frame.minY, resting.minY, accuracy: 1)
 
+        // Draget rullade listan en bit. Nästa gång tangentbordet kommer ska det senaste ändå synas.
+        field.tap()
+        keyboard(true, "efter ett drag")
+        newestIsJustAboveTheField("5b-tangentbord-efter-drag")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3)).tap()
+        keyboard(false, "stängt igen")
+        app.swipeDown()
+        sleep(1)
+        field.tap()
+        keyboard(true, "efter att ha läst högre upp")
+        newestIsJustAboveTheField("5c-tangentbord-efter-lasning")
+
         app.terminate()
         app.launch()
         XCTAssert(last.waitForExistence(timeout: 8))
@@ -69,5 +81,17 @@ import XCTest
         sleep(2)
         XCTAssertLessThan(app.staticTexts["Nytt"].frame.maxY, field.frame.minY)
         shot("7-skickat")
+    }
+
+    func testTownRisesWithTheKeyboard() {
+        app.launchArguments = ["-demo", "-lang", "-trad", "-klockan", "18.6"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        sleep(4)
+        newestIsJustAboveTheField("8-stad")
+        field.tap()
+        keyboard(true, "i en sidochatt")
+        sleep(2)
+        newestIsJustAboveTheField("9-stad-tangentbord")
     }
 }

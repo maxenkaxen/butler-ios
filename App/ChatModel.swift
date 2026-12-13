@@ -402,6 +402,7 @@ final class ChatModel {
         guard demo, rows.isEmpty else { return }
         if ProcessInfo.processInfo.arguments.contains("-lang") {
             // En chatt som är längre än skärmen och kommer en stund efter starten, som från servern.
+            if ProcessInfo.processInfo.arguments.contains("-trad") { go("a") }
             try? await Task.sleep(for: .seconds(0.8))
             merge((1...22).map { i in
                 Message(id: i, bot: Server.main, role: i % 2 == 1 ? "user" : "assistant",

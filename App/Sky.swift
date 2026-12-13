@@ -9,6 +9,8 @@ struct SkyScene: Equatable {
     var city: City?
     /// Hur långt sidomenyn är framdragen, 0 till 1.
     var menu: Double = 0
+    /// Tangentbordet är uppe. Då lyfts horisonten så att staden inte göms bakom det.
+    var typing = false
 
     var pan: Double { -0.42 * menu }
 
@@ -16,7 +18,7 @@ struct SkyScene: Equatable {
         let here: Double = switch place {
         case .new: 0.98
         case .voice: 1.10
-        case .chat: city == nil ? 0.50 + (0.245 - 0.50) * Double(light.view) : 0.134
+        case .chat: city == nil ? 0.50 + ((typing ? 0.03 : 0.245) - 0.50) * Double(light.view) : typing ? -0.03 : 0.134
         }
         return here + (0.86 - here) * menu
     }
@@ -45,7 +47,7 @@ struct Camera {
     var dim = Axis(value: 0.35)
 
     mutating func move(to scene: SkyScene, light: Daylight, seconds: Double) {
-        let pace = scene.menu > 0 ? 6.5 : 2.3
+        let pace = scene.menu > 0 ? 6.5 : scene.typing && scene.place == .chat ? 5 : 2.3
         var left = min(0.25, seconds)
         while left > 0 {
             let dt = min(left, 1 / 120)
