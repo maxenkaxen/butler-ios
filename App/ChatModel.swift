@@ -560,11 +560,13 @@ final class ChatModel {
                 go("a")
             }
             try? await Task.sleep(for: .seconds(0.8))
-            merge((1...22).map { i in
-                Message(id: i, bot: Server.main, role: i % 2 == 1 ? "user" : "assistant",
-                        text: i == 22 ? "Sista svaret i chatten." : i % 2 == 1 ? "Fråga nummer \(i)" : "Svar nummer \(i), och det är lite längre så att det tar två rader på skärmen.",
-                        ts: now - Double(23 - i) * 120_000)
-            })
+            let sample: [Message] = (1...22).map { i in
+                let role = i % 2 == 1 ? "user" : "assistant"
+                let text = i == 22 ? "Sista svaret i chatten." : (i % 2 == 1 ? "Fråga nummer \(i)" : "Svar nummer \(i), och det är lite längre så att det tar två rader på skärmen.")
+                let ts = now - Double(23 - i) * 120_000
+                return Message(id: i, bot: Server.main, role: role, text: text, ts: ts)
+            }
+            merge(sample)
             guard ProcessInfo.processInfo.arguments.contains("-langsvar") else { return }
             try? await Task.sleep(for: .seconds(2))
             for json in [#"{"type":"state","bot":"butlern","turn":"dots"}"#,
