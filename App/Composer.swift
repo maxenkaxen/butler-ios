@@ -1,15 +1,19 @@
 import SwiftUI
 
-/// När skärmtangentbordet syns behöver vi inte lämna plats för hemstrecket.
+/// Följer tangentbordets rörelse steglöst utan hack eller konkurrerande animationer.
 struct ComposerInsets: ViewModifier {
     let keyboard: Bool
-    @Environment(\.accessibilityReduceMotion) private var still
+    var lift: CGFloat? = nil
+
+    static func progress(bottomInset: CGFloat) -> CGFloat {
+        min(1, max(0, (bottomInset - 44) / 140))
+    }
 
     func body(content: Content) -> some View {
+        let t = lift ?? (keyboard ? 1 : 0)
         content
-            .padding(.horizontal, keyboard ? 8 : 34)
-            .padding(.bottom, keyboard ? 8 : 34)
-            .animation(still ? nil : .smooth(duration: 0.26), value: keyboard)
+            .padding(.horizontal, 16 - 6 * t)
+            .padding(.bottom, 26 - 18 * t)
     }
 }
 
@@ -18,11 +22,13 @@ struct ComposerInsets: ViewModifier {
 struct Reading: Equatable {
     enum Jump: Equatable { case show, keep, hide }
     let length: CGFloat
+    let height: CGFloat
     let newest: Bool
     let jump: Jump
 
     init(length: CGFloat, distance: CGFloat, height: CGFloat) {
         self.length = length
+        self.height = height
         newest = distance < 80
         let threshold = max(300, height * 0.55)
         if distance >= threshold { jump = .show }
@@ -37,6 +43,7 @@ struct ChatEdges: ViewModifier {
     @Binding var newest: Bool
     let composerHeight: CGFloat
     let fieldHeight: CGFloat
+    var keyboard: Bool = false
     var top: CGFloat = 118
     let jump: () -> Void
     @State private var showJump = false
@@ -52,16 +59,29 @@ struct ChatEdges: ViewModifier {
                 let length = geometry.contentSize.height
                 return Reading(length: length, distance: length - bottom, height: geometry.containerSize.height)
             }, action: { before, now in
-                // Nya svar gör listan längre innan den hinner rulla.
-                if before.length == now.length { newest = now.newest }
-                if now.jump == .show { wantsJump = true }
-                else if now.jump == .hide { wantsJump = false }
+                // Nya svar eller ett tangentbord som åker upp ändrar storleken innan rullningen hinner med.
+                if before.length == now.length && abs(before.height - now.height) < 1 {
+                    newest = now.newest
+                }
+                if keyboard {
+                    wantsJump = false
+                } else if now.jump == .show {
+                    wantsJump = true
+                } else if now.jump == .hide {
+                    wantsJump = false
+                }
             })
+            .onChange(of: keyboard) {
+                if keyboard {
+                    wantsJump = false
+                    showJump = false
+                }
+            }
             .task(id: wantsJump) {
-                guard wantsJump else { showJump = false; return }
+                guard wantsJump, !keyboard else { showJump = false; return }
                 // Undvik en blinkning när ett svar just har gjort listan längre.
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                if !Task.isCancelled { showJump = true }
+                if !Task.isCancelled, !keyboard { showJump = true }
             }
             .mask {
                 VStack(spacing: 0) {
@@ -83,7 +103,7 @@ struct ChatEdges: ViewModifier {
             }
             .overlay(alignment: .bottom) {
                 Group {
-                    if showJump && composerHeight > 0 {
+                    if showJump && !keyboard && composerHeight > 0 {
                         Button {
                             wantsJump = false
                             showJump = false

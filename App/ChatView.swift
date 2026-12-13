@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ChatView: View {
     let chat: ChatModel
     let keyboard: Bool
+    var keyboardLift: CGFloat = 0
     private let voice = Voice.shared
     @State private var draft = ""
     /// Bilderna som ska med i nästa meddelande.
@@ -55,7 +56,7 @@ struct ChatView: View {
                     .offset(x: screenDrag)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             } else {
-                CodeView(chat: chat, workspace: chat.code, keyboard: keyboard)
+                CodeView(chat: chat, workspace: chat.code, keyboard: keyboard, keyboardLift: keyboardLift)
                     .offset(x: screenDrag)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -208,7 +209,7 @@ struct ChatView: View {
         .scrollBounceBehavior(.basedOnSize)
         .simultaneousGesture(TapGesture().onEnded { typing = false })
         .modifier(ChatEdges(newest: $newest, composerHeight: chat.rows.isEmpty ? 0 : composerHeight,
-                            fieldHeight: fieldHeight, jump: toNewest))
+                            fieldHeight: fieldHeight, keyboard: keyboard, jump: toNewest))
         .onChange(of: chat.rows.map(\.id)) { before, _ in
             // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
             if !before.isEmpty, chat.rows.last?.mine == true { toNewest() }
@@ -243,7 +244,7 @@ struct ChatView: View {
                 if chat.open == nil, chat.rows.isEmpty, !ready, chat.brain == .auto { Suggestions { chat.send($0) }.transition(.opacity) }
                 if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in photos.removeAll { $0.id == photo.id } } }
             }
-            .padding(.horizontal, 34)
+            .padding(.horizontal, 16 - 6 * keyboardLift)
             Composer(draft: $draft, focus: $typing, prompt: "Fråga vad som helst", identifier: "skriv",
                      addLabel: "Lägg till bild", sendLabel: "Skicka", ready: ready, busy: chat.busy,
                      project: nil, measure: { field = $0 }, send: send) {
@@ -255,7 +256,7 @@ struct ChatView: View {
                 }
                 .disabled(photos.count >= Self.most)
             }
-            .modifier(ComposerInsets(keyboard: keyboard))
+            .modifier(ComposerInsets(keyboard: keyboard, lift: keyboardLift))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
         }
         .animation(.smooth(duration: 0.25), value: photos)

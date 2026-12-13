@@ -241,9 +241,10 @@ struct Server: Codable, Equatable {
 
     func ongoing() async throws -> OngoingSnapshot { try await get("/api/ongoing") }
 
-    func call(_ text: String, history: [CallPair], localVoice: Bool) async throws -> CallReply {
+    func call(_ text: String, history: [CallPair], localVoice: Bool, voice: String? = nil) async throws -> CallReply {
         let earlier = history.suffix(6).map { ["question": $0.question, "answer": $0.answer] }
-        let body: [String: Any] = ["text": text, "history": earlier, "localVoice": localVoice]
+        var body: [String: Any] = ["text": text, "history": earlier, "localVoice": localVoice]
+        if let voice, !localVoice { body["voice"] = voice }
         let result = try await load("POST", "/api/call", body)
         return try JSONDecoder().decode(CallReply.self, from: result)
     }

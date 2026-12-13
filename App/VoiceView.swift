@@ -330,8 +330,20 @@ struct VoiceView: View {
             Spacer()
             HStack(spacing: 22) {
                 Menu {
-                    Toggle("Använd bara telefonens röst", isOn: Binding(get: { voice.localVoice }, set: { voice.localVoice = $0 }))
-                    Text("Med Fish Audio skickas Butlerns svarstext dit för uppläsning.")
+                    ForEach(CallVoice.allCases) { option in
+                        Button {
+                            voice.callVoice = option
+                            Haptics.tap()
+                        } label: {
+                            if voice.callVoice == option {
+                                Label(option.label, systemImage: "checkmark")
+                            } else {
+                                Text(option.label)
+                            }
+                        }
+                    }
+                    Divider()
+                    Text("AI-rösterna är gratis och läser upp Butlerns svar med naturligt svenskt tal.")
                 } label: {
                     Image(systemName: "waveform").frame(width: 50, height: 50)
                 }

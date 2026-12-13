@@ -6,11 +6,13 @@ struct CodeView: View {
     let chat: ChatModel
     @Bindable var workspace: CodeWorkspace
     let keyboard: Bool
+    var keyboardLift: CGFloat = 0
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var still
     @FocusState private var writing: Bool
     @State private var confirm: Confirmation?
     @State private var rising = false
+    @State private var livePreview = false
     @State private var zip: ProjectArchive?
     @State private var zipName = ""
     @State private var exporting = false
@@ -80,6 +82,7 @@ struct CodeView: View {
             .simultaneousGesture(TapGesture().onEnded { writing = false })
             .modifier(ChatEdges(newest: $newest, composerHeight: workspace.selected == nil ? 0 : composerHeight,
                                 fieldHeight: workspace.selected == nil ? 0 : fieldHeight,
+                                keyboard: keyboard,
                                 top: workspace.selected == nil ? 118 : 156) {
                 toEnd(reader)
             })
@@ -154,6 +157,11 @@ struct CodeView: View {
                 TeamSheet(workspace: workspace, project: project, server: chat.server)
             case .file(let project):
                 ProjectFileSheet(workspace: workspace, project: project, server: chat.server)
+            }
+        }
+        .fullScreenCover(isPresented: $livePreview) {
+            if let project = workspace.selected, let files = project.files, let entry = CodeLiveRunner.entryFile(in: files) {
+                CodeLiveSheet(title: project.title, files: files, entry: entry)
             }
         }
         .alert(confirm?.decision.rawValue ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
@@ -243,6 +251,13 @@ struct CodeView: View {
 
     private func projectMenu(_ p: CodeProject) -> some View {
         Menu {
+            if CodeLiveRunner.canRun(p.files) {
+                Button("Testa live", systemImage: "play.fill") {
+                    Haptics.tap()
+                    livePreview = true
+                }
+                Divider()
+            }
             Button("Ändra team och namn", systemImage: "person.2") { workspace.panel = .team(p) }
                 .disabled(p.running)
             if chat.server != nil, p.count > 0 {
@@ -273,9 +288,15 @@ struct CodeView: View {
     }
 
     private func thread(_ project: CodeProject) -> some View {
-        LazyVStack(alignment: .leading, spacing: 18) {
-            ForEach(Array((project.history ?? []).enumerated()), id: \.offset) { index, turn in
-                CodeExchange(index: index, turn: turn, server: chat.server) {
+        let turns = project.history ?? []
+        let canRunLive = CodeLiveRunner.canRun(project.files)
+        return LazyVStack(alignment: .leading, spacing: 18) {
+            ForEach(Array(turns.enumerated()), id: \.offset) { index, turn in
+                let showLive = canRunLive && index == turns.count - 1 && !turn.answer.isEmpty
+                CodeExchange(index: index, turn: turn, server: chat.server, onLive: showLive ? {
+                    Haptics.tap()
+                    livePreview = true
+                } : nil) {
                     workspace.setDraft(turn.prompt, for: project.id)
                     writing = true
                 }
@@ -338,7 +359,7 @@ struct CodeView: View {
                 Button("Lägg till filer", systemImage: "doc.badge.plus") { workspace.panel = .file(project) }
                     .disabled(project.running)
             }
-            .modifier(ComposerInsets(keyboard: keyboard))
+            .modifier(ComposerInsets(keyboard: keyboard, lift: keyboardLift))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
         }
         .disabled(workspace.saving)
@@ -363,6 +384,7 @@ private struct CodeExchange: View {
     let index: Int
     let turn: CodeTurn
     let server: Server?
+    let onLive: (() -> Void)?
     let reuse: () -> Void
 
     var body: some View {
@@ -390,6 +412,13 @@ private struct CodeExchange: View {
                         }
                     } else if turn.noPreview == true {
                         Text("Bilden gick inte att skapa.").font(.footnote)
+                    }
+                    if let onLive {
+                        Button(action: onLive) {
+                            Label("Testa live", systemImage: "play.fill")
+                        }
+                        .buttonStyle(CardButton(dark: true))
+                        .padding(.top, 2)
                     }
                     if turn.outcome == "undone" {
                         Text("Ångrat").font(.footnote).opacity(0.8)

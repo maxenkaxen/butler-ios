@@ -81,6 +81,19 @@ final class Level: @unchecked Sendable {
     }
 }
 
+enum CallVoice: String, CaseIterable, Identifiable {
+    case mattias, sofie, phone
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .mattias: "Mattias (AI-röst)"
+        case .sofie: "Sofie (AI-röst)"
+        case .phone: "Telefonens röst"
+        }
+    }
+    var serverName: String? { self == .phone ? nil : rawValue }
+}
+
 @MainActor @Observable
 final class Voice {
     static let shared = Voice()
@@ -91,8 +104,12 @@ final class Voice {
     private(set) var callNote: String?
     private(set) var retryQuestion: String?
     private(set) var phoneSpeaking = false
-    var localVoice = UserDefaults.standard.bool(forKey: "samtalTelefon") {
-        didSet { UserDefaults.standard.set(localVoice, forKey: "samtalTelefon") }
+    var callVoice: CallVoice = CallVoice(rawValue: UserDefaults.standard.string(forKey: "samtalRost") ?? "") ?? .mattias {
+        didSet { UserDefaults.standard.set(callVoice.rawValue, forKey: "samtalRost") }
+    }
+    var localVoice: Bool {
+        get { callVoice == .phone }
+        set { callVoice = newValue ? .phone : .mattias }
     }
     @ObservationIgnored private var earlier: [CallPair] = []
     @ObservationIgnored private var turn: Task<Void, Never>?
@@ -311,7 +328,7 @@ final class Voice {
         retryQuestion = question
         turn = Task {
             do {
-                let answer = try await server.call(question, history: earlier, localVoice: localVoice)
+                let answer = try await server.call(question, history: earlier, localVoice: localVoice, voice: callVoice.serverName)
                 guard current == session, inCall, !Task.isCancelled else { return }
                 guard canListen else { return pauseCall() }
                 retryQuestion = nil

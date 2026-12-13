@@ -19,7 +19,9 @@ struct RootView: View {
             let menu = min(330, space.size.width * 0.82)
             let x = min(menu, max(0, (chat.menuOpen ? menu : 0) + drag))
             let open = x / menu
-            let keyboard = space.safeAreaInsets.bottom > 100
+            let bottomInset = space.safeAreaInsets.bottom
+            let keyboard = bottomInset > 100
+            let keyboardLift = ComposerInsets.progress(bottomInset: bottomInset)
             ZStack(alignment: .leading) {
                 SkyView(scene: SkyScene(
                     place: place,
@@ -35,7 +37,7 @@ struct RootView: View {
                     .offset(x: x - menu)
                     .opacity(open)
                     .accessibilityHidden(!chat.menuOpen)
-                ChatView(chat: chat, keyboard: keyboard)
+                ChatView(chat: chat, keyboard: keyboard, keyboardLift: keyboardLift)
                     .allowsHitTesting(open == 0)
                     .opacity(1 - 0.5 * open)
                     .accessibilityHidden(chat.menuOpen)
