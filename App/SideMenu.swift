@@ -10,6 +10,7 @@ struct RootView: View {
     /// I en ny chatt och i röstläget är kameran uppe bland molnen. När något är skickat sjunker den ner.
     private var place: SkyScene.Place {
         if Voice.shared.state == .listening { return .voice }
+        if chat.screen == .ongoing { return .chat }
         return chat.open == nil && chat.rows.isEmpty ? .new : .chat
     }
 

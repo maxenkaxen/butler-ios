@@ -37,13 +37,20 @@ struct ChatView: View {
     private var online: Bool { phase != .background || chat.holding }
 
     var body: some View {
-        VStack(spacing: 0) {
-            messages
-                .id(chat.visit)
-                .transition(.opacity)
-                .animation(.smooth(duration: 0.25), value: chat.visit)
-            composer
+        Group {
+            if chat.screen == .chat {
+                VStack(spacing: 0) {
+                    messages
+                        .id(chat.visit)
+                        .transition(.opacity)
+                        .animation(.smooth(duration: 0.25), value: chat.visit)
+                    composer
+                }
+            } else {
+                OngoingView(chat: chat)
+            }
         }
+        .animation(.smooth(duration: 0.25), value: chat.screen)
         .overlay(alignment: .top) { TopBar(chat: chat).padding(.top, 2) }
         // Fältet räknar från skärmens kant i stället för från hemstrecket, och från tangentbordet när det är uppe.
         .ignoresSafeArea(.container, edges: .bottom)
@@ -57,6 +64,7 @@ struct ChatView: View {
             guard listening else { return }
             typing = false
             chat.menuOpen = false
+            chat.screen = .chat
             // Action button öppnade appen: då är det huvudchatten som gäller, inte tråden som råkade ligga framme.
             if voice.source == nil, Date.now.timeIntervalSince(chat.openedAt) < 4 { chat.go(Server.main) }
         }
@@ -67,6 +75,7 @@ struct ChatView: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
         .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
+        .onChange(of: chat.screen) { if chat.screen == .ongoing { typing = false } }
         .onChange(of: chat.visit) {
             draft = ""
             photos = []

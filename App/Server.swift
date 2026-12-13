@@ -227,6 +227,11 @@ struct Server: Codable, Equatable {
     func change(routine: String, _ edits: [String: Any]) async throws { try await load("PATCH", "/api/routines/\(routine)", edits) }
     func delete(routine: String) async throws { try await load("DELETE", "/api/routines/\(routine)") }
 
+    func ongoing() async throws -> OngoingSnapshot { try await get("/api/ongoing") }
+    func stop(job: Int) async throws -> OngoingSnapshot {
+        try JSONDecoder().decode(OngoingSnapshot.self, from: await load("POST", "/api/ongoing/jobs/\(job)/stop"))
+    }
+
     /// Så länge appen syns behöver servern inte skicka notiser.
     func present(_ visible: Bool) async { _ = try? await load("POST", "/api/presence", ["visible": visible]) }
 

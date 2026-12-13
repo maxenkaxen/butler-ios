@@ -246,4 +246,43 @@ import XCTest
         sleep(2)
         newestIsJustAboveTheField("9-stad-tangentbord")
     }
+
+    func testOngoingAndStopJob() {
+        app.launchArguments = ["-demo", "-lang", "-klockan", "12"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        sleep(1)
+
+        let ongoingTab = app.buttons["Pågår"]
+        XCTAssert(ongoingTab.waitForExistence(timeout: 4))
+        ongoingTab.tap()
+
+        let stop = app.buttons["Stoppa Jämför tågbiljetter till Göteborg"]
+        XCTAssert(stop.waitForExistence(timeout: 4))
+        XCTAssert(app.staticTexts["Aktiva bevakningar"].exists)
+        XCTAssert(app.staticTexts["Skärm till datorn"].exists)
+        XCTAssert(app.staticTexts["Senaste jobben"].exists)
+        sleep(2)
+        shot("26-pagar")
+
+        // Bekräftelse först: Avbryt ska lämna jobbet igång.
+        stop.tap()
+        XCTAssert(app.alerts["Stoppa jobbet?"].waitForExistence(timeout: 4))
+        sleep(1)
+        shot("27-stoppa-bekrafta")
+        app.alerts.buttons["Avbryt"].tap()
+        XCTAssert(stop.waitForExistence(timeout: 4))
+
+        // Bekräfta stopp: jobbet försvinner från pågående och hamnar under Senaste jobben.
+        stop.tap()
+        XCTAssert(app.alerts["Stoppa jobbet?"].waitForExistence(timeout: 4))
+        app.alerts.buttons["Stoppa"].tap()
+        XCTAssert(stop.waitForNonExistence(timeout: 4))
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Stoppat")).firstMatch.waitForExistence(timeout: 4))
+        sleep(1)
+        shot("28-stoppat")
+
+        app.buttons["Chatt"].tap()
+        XCTAssert(last.waitForExistence(timeout: 4))
+    }
 }

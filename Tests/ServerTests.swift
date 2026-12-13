@@ -300,4 +300,50 @@ final class ServerTests: XCTestCase {
         chat.follow(URL(string: "https://exempel.se/chat/trad_2")!)
         XCTAssertEqual(chat.open, "trad_1")
     }
+
+    func testOngoingSnapshotDecodesAndFormatsTimes() throws {
+        let json = """
+        {
+          "jobs": [{"id": 7, "title": "Bygg sida", "kind": "kod", "status": "pågår", "stateText": "Jobbar", "detail": "Claude", "startedAt": 1797172200000}],
+          "watches": [{"id": "bevakning_1", "kind": "egen", "title": "Skärm", "detail": "Senast 1790 kr.", "running": false, "lastRun": 1797170000000, "nextRun": 1797180000000}],
+          "recent": [{"id": 6, "title": "Kolla priser", "kind": "research", "status": "misslyckad", "stateText": "Misslyckades", "detail": "Timeout", "startedAt": 1797160000000, "finishedAt": 1797161000000}]
+        }
+        """
+        let snap = try JSONDecoder().decode(OngoingSnapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(snap.jobs.first?.title, "Bygg sida")
+        XCTAssertEqual(snap.watches.first?.id, "bevakning_1")
+        XCTAssertEqual(snap.recent.first?.status, "misslyckad")
+        XCTAssertEqual(ServerEvent(line: #"data: {"type":"ongoing"}"#)?.type, "ongoing")
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Stockholm")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 15, minute: 30))!
+        let nowMs = now.timeIntervalSince1970 * 1000
+        XCTAssertEqual(OngoingTime.elapsed(since: nowMs - 20_000, now: now), "Just nu")
+        XCTAssertEqual(OngoingTime.elapsed(since: nowMs - 4 * 60_000, now: now), "4 min")
+        XCTAssertEqual(OngoingTime.elapsed(since: nowMs - 60 * 60_000, now: now), "1 tim")
+        XCTAssertEqual(OngoingTime.elapsed(since: nowMs - 135 * 60_000, now: now), "2 tim 15 min")
+
+        func dateMs(_ day: Int, _ hour: Int, _ minute: Int) -> Double {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!.timeIntervalSince1970 * 1000
+        }
+        XCTAssertEqual(OngoingTime.when(dateMs(13, 14, 20), now: now, calendar: calendar), "Idag 14:20")
+        XCTAssertEqual(OngoingTime.when(dateMs(12, 21, 5), now: now, calendar: calendar), "Igår 21:05")
+        XCTAssertEqual(OngoingTime.when(dateMs(14, 7, 30), now: now, calendar: calendar), "Imorgon 07:30")
+    }
+
+    @MainActor func testOngoingListStopsDemoJobAndSwitchingChatsLeavesOngoing() async {
+        let chat = ChatModel(demo: true)
+        await chat.ongoing.load(from: nil)
+        let first = try! XCTUnwrap(chat.ongoing.snapshot?.jobs.first)
+        XCTAssertGreaterThanOrEqual(chat.ongoing.snapshot?.watches.count ?? 0, 2)
+        await chat.ongoing.stop(first, at: nil)
+        XCTAssertFalse(chat.ongoing.snapshot?.jobs.contains { $0.id == first.id } ?? true)
+        XCTAssertEqual(chat.ongoing.snapshot?.recent.first?.id, first.id)
+        XCTAssertEqual(chat.ongoing.snapshot?.recent.first?.status, "stoppad")
+
+        chat.screen = .ongoing
+        chat.go(Server.main)
+        XCTAssertEqual(chat.screen, .chat)
+    }
 }

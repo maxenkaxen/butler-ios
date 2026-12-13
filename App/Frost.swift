@@ -71,9 +71,9 @@ private extension View {
     func roundButton() -> some View { frame(width: 44, height: 44).frost(Circle(), white: 0.3).contentShape(.circle) }
 }
 
-/// Knapparna högst upp: menyn till vänster och en ny chatt till höger.
+/// Knapparna högst upp: menyn till vänster, växlaren Chatt | Pågår i mitten och ny chatt till höger.
 struct TopBar: View {
-    let chat: ChatModel
+    @Bindable var chat: ChatModel
 
     private var news: Bool { chat.mainUnread > 0 || chat.threads.contains { $0.unread > 0 && $0.id != chat.open } }
 
@@ -89,8 +89,8 @@ struct TopBar: View {
                 if news { Circle().fill(.white).frame(width: 10, height: 10).offset(x: -1, y: 1) }
             }
             .accessibilityLabel(news ? "Meny, något är oläst" : "Meny")
-            Spacer()
-            if chat.threadsReady, chat.open != nil {
+            Spacer(minLength: 8)
+            if chat.screen == .chat, chat.threadsReady, chat.open != nil {
                 Button { chat.go(nil) } label: {
                     Image(systemName: "square.and.pencil")
                         .font(.system(size: 17, weight: .medium))
@@ -100,11 +100,17 @@ struct TopBar: View {
                 }
                 .accessibilityLabel("Ny chatt")
                 .transition(.opacity)
+            } else {
+                Color.clear.frame(width: 44, height: 44)
             }
+        }
+        .overlay {
+            Pills(choices: [(ChatModel.Screen.chat, "Chatt"), (.ongoing, "Pågår")], choice: $chat.screen)
         }
         .buttonStyle(Press())
         .padding(.horizontal, 16)
         .animation(.smooth(duration: 0.25), value: chat.open == nil)
+        .animation(.smooth(duration: 0.25), value: chat.screen)
     }
 }
 
