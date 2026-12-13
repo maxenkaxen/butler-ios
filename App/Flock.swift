@@ -39,7 +39,9 @@ struct Letters {
 final class Flock {
     static let birds = 700
     static let side: CGFloat = 18 // ytan går utanför texten åt alla håll, så att flocken får plats
-    static let above: CGFloat = 26
+    static let above: CGFloat = 96
+    static let below: CGFloat = 96
+    static let ring: CGFloat = 26 // cirkelns mitt, räknat från textens vänsterkant
     static let rowHeight: CGFloat = 72
     static let lines = 24 // fåglarna skriver så många rader, resten av ett väldigt långt svar tonas fram
     static let settle = 0.45
@@ -69,7 +71,17 @@ final class Flock {
         return flown >= (next == last ? again : fly)
     }
 
-    private enum Mode { case off, fly, write, land }
+    /// Cirkeln snurrar minst så länge, och slungar ut flocken själv om Butlern inte säger vad han gör.
+    static let spin = 0.9...2.6
+    private static let free = 0.28 // fåglarna far rakt ut innan de vänder mot bokstäverna
+
+    /// Varv i radianer efter så många sekunder. Farten ökar från 7 till 21 radianer i sekunden.
+    static func turned(_ t: Double) -> Double {
+        let x = min(1, max(0, t / 1.4))
+        return 7 * t + 14 * (1.4 * (x * x * x - x * x * x * x / 2) + max(0, t - 1.4))
+    }
+
+    private enum Mode { case off, spin, fly, write, land }
     private struct Bird {
         var x, y: Double
         var vx = 0.0, vy = 0.0
@@ -89,6 +101,7 @@ final class Flock {
     private var since = Date.distantPast
     private var previous = Date.distantPast
     private var busy = 0.0
+    private var flung = Date.distantPast
 
     func start(now: Date = .now) {
         next = nil
@@ -99,12 +112,13 @@ final class Flock {
             let angle = Double.random(in: 0..<(2 * .pi))
             let radius = Double.random(in: 0...1).squareRoot()
             return Bird(
-                x: .random(in: 18...138), y: Double(Self.above) + .random(in: 0...60),
+                x: Double(Self.side + Self.ring), y: Double(Self.above + Self.rowHeight / 2),
                 u: cos(angle) * radius, v: sin(angle) * radius, pull: .random(in: 0.035...0.085), phase: .random(in: 0...6.28))
         }
-        mode = .fly
+        mode = .spin
         since = now
         previous = now
+        flung = .distantPast
     }
 
     @MainActor func say(_ text: String?, width: CGFloat) {
@@ -149,6 +163,7 @@ final class Flock {
         let all = Letters(AnswerText(text: text).lineLimit(Self.lines), width: width, count: 4200)
         script = Script(points: all.points, lines: lines, width: width)
         targets = []
+        if mode == .spin { fling(now) }
         mode = .land
         since = now
     }
@@ -159,11 +174,56 @@ final class Flock {
     }
     private static func mix(_ a: Double, _ b: Double, _ k: Double) -> Double { a + (b - a) * k }
 
+    /// Cirkeln släpper taget: varje fågel far iväg åt sitt håll, med snurren kvar i farten.
+    private func fling(_ now: Date) {
+        flung = now
+        for i in flock.indices {
+            let angle = flock[i].phase
+            let speed = Double.random(in: 7...22)
+            flock[i].vx = (-sin(angle) + cos(angle) * 0.35) * speed
+            flock[i].vy = (cos(angle) + sin(angle) * 0.35) * speed * 0.75
+        }
+    }
+
+    /// Cirkeln med en svans, som en komet som jagar sig själv.
+    private func drawRing(_ context: GraphicsContext, _ s: Double) {
+        let tight = Self.smooth(s / 1.2)
+        let radius = Self.mix(15, 10.5, tight)
+        let center = CGPoint(x: Self.side + Self.ring, y: Self.above + Self.rowHeight / 2)
+        let turned = Self.turned(s)
+        var path = Path()
+        for i in flock.indices {
+            let back = pow(Double(i) / Double(Self.birds), 1.35) * 5.6
+            let angle = turned - back
+            let r = radius + flock[i].u * (0.5 + back * 0.42)
+            let x = Double(center.x) + cos(angle) * r
+            let y = Double(center.y) + sin(angle) * r
+            flock[i].x = x
+            flock[i].y = y
+            let tail = min(5, 1.2 + s * 2)
+            path.move(to: CGPoint(x: x, y: y))
+            path.addLine(to: CGPoint(x: x + sin(angle) * tail, y: y - cos(angle) * tail))
+        }
+        context.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+    }
+
     func draw(_ context: inout GraphicsContext, size: CGSize, now: Date) {
         guard mode != .off else { return }
         var s = now.timeIntervalSince(since)
         var solid = 0.0 // hur mycket av fåglarna som har blivit riktig text
-        if mode == .fly, let next, Self.shouldWrite(next.text, last: written?.text, flown: s) {
+        if mode == .spin {
+            guard s >= (next == nil ? Self.spin.upperBound : Self.spin.lowerBound) else {
+                previous = now
+                return drawRing(context, s)
+            }
+            fling(now)
+            mode = .fly
+            since = now
+            s = 0
+        }
+        let loose = now.timeIntervalSince(flung) < Self.free
+        // Det första ordet skrivs så fort fåglarna har slungats ut, de andra efter en stund i luften.
+        if mode == .fly, let next, Self.shouldWrite(next.text, last: written?.text, flown: written == nil ? s + Self.fly - Self.free : s) {
             written = next
             targets = next.letters.points.map { CGPoint(x: $0.x + next.origin.x, y: $0.y + next.origin.y) }
             mode = .write
@@ -225,6 +285,11 @@ final class Flock {
                 y = Double(letter.y)
                 pull = 0.17
                 keep = pow(0.62, step)
+            } else if loose {
+                x = b.x
+                y = b.y
+                pull = 0
+                keep = pow(0.875, step)
             } else if targets.isEmpty {
                 let a = b.u * w
                 let wave = sin(b.u * 3.1 + t * 2.1) * h * 0.9 * busy
@@ -271,7 +336,7 @@ struct FlockView: View {
         TimelineView(.animation) { timeline in
             Canvas { context, size in flock.draw(&context, size: size, now: timeline.date) }
         }
-        .frame(width: width + 2 * Flock.side, height: Flock.above + min(height, AnswerText.lineHeight * CGFloat(Flock.lines)) + 70)
+        .frame(width: width + 2 * Flock.side, height: Flock.above + min(height, AnswerText.lineHeight * CGFloat(Flock.lines)) + Flock.below)
         .offset(x: -Flock.side, y: -Flock.above)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

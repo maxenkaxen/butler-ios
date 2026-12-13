@@ -5,7 +5,13 @@ struct RootView: View {
     let chat: ChatModel
     @State private var drag: CGFloat = 0
 
-    private static let spring = Animation.spring(duration: 0.42, bounce: 0.12)
+    private static let spring = Animation.smooth(duration: 0.5)
+
+    /// I en ny chatt och i röstläget är kameran uppe bland molnen. När något är skickat sjunker den ner.
+    private var place: SkyScene.Place {
+        if Voice.shared.state == .listening { return .voice }
+        return chat.open == nil && chat.rows.isEmpty ? .new : .chat
+    }
 
     var body: some View {
         GeometryReader { space in
@@ -13,23 +19,24 @@ struct RootView: View {
             let x = min(menu, max(0, (chat.menuOpen ? menu : 0) + drag))
             let open = x / menu
             ZStack(alignment: .leading) {
+                SkyView(scene: SkyScene(place: place, city: chat.city, menu: open)).ignoresSafeArea()
+                // Menyn och chatten sitter ihop och glider förbi som när kameran vrids åt sidan.
                 SideMenu(chat: chat)
                     .frame(width: menu)
-                    .offset(x: (open - 1) * 60)
-                    .opacity(0.2 + 0.8 * open)
+                    .offset(x: x - menu)
+                    .opacity(open)
                     .accessibilityHidden(!chat.menuOpen)
                 ChatView(chat: chat)
                     .allowsHitTesting(open == 0)
+                    .opacity(1 - 0.5 * open)
                     .overlay {
-                        Color.black.opacity(0.28 * open)
+                        Color.clear
+                            .contentShape(.rect)
                             .ignoresSafeArea()
                             .allowsHitTesting(open > 0)
                             .onTapGesture { chat.menuOpen = false }
                             .accessibilityHidden(true)
                     }
-                    .mask { RoundedRectangle(cornerRadius: 46 * min(1, open * 4), style: .continuous).ignoresSafeArea() }
-                    .shadow(color: .black.opacity(0.35 * open), radius: 24)
-                    .scaleEffect(1 - 0.05 * open, anchor: .leading)
                     .offset(x: x)
             }
             .animation(Self.spring, value: chat.menuOpen)
@@ -41,7 +48,6 @@ struct RootView: View {
                 }
             })
         }
-        .background { Backdrop(chat: 1).overlay(.black.opacity(0.35)).ignoresSafeArea() }
         .sensoryFeedback(.selection, trigger: chat.menuOpen)
         .sensoryFeedback(.impact(weight: .medium), trigger: Voice.shared.state)
         .onOpenURL { chat.follow($0) }
@@ -153,7 +159,7 @@ struct SideMenu: View {
                         .padding(.bottom, 2)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(section.threads) { thread in
-                        MenuRow(title: thread.title, unread: thread.unread > 0 && chat.open != thread.id, selected: chat.open == thread.id) { chat.go(thread.id) }
+                        MenuRow(title: thread.title, place: chat.city(of: thread.id).name, unread: thread.unread > 0 && chat.open != thread.id, selected: chat.open == thread.id) { chat.go(thread.id) }
                             .contextMenu {
                                 Button("Byt namn", systemImage: "pencil") {
                                     title = thread.title
@@ -180,6 +186,7 @@ struct SideMenu: View {
             }
         }
         .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.3), radius: 5)
         .alert("Byt namn", isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }, presenting: renaming) { thread in
             TextField("Namn", text: $title)
             Button("Avbryt", role: .cancel) {}
@@ -196,6 +203,7 @@ struct SideMenu: View {
 
 private struct MenuRow: View {
     let title: String
+    var place: String?
     let unread: Bool
     let selected: Bool
     let action: () -> Void
@@ -203,13 +211,15 @@ private struct MenuRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Text(title)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).lineLimit(1)
+                    if let place { Text(place).font(.footnote).foregroundStyle(.white.opacity(0.8)) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if unread { Circle().fill(.white).frame(width: 8, height: 8).accessibilityLabel("Oläst") }
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 46)
+            .frame(minHeight: place == nil ? 46 : 54)
             .background(.white.opacity(selected ? 0.18 : 0), in: .rect(cornerRadius: 16))
             .contentShape(.rect(cornerRadius: 16))
         }

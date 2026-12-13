@@ -140,7 +140,7 @@ final class VoiceFlock {
             let k = Self.smooth(gone / 0.8)
             cx = Self.mix(cx, Double(left.to.x), k)
             cy = Self.mix(cy, Double(left.to.y), k)
-            w = Self.mix(w, 34, k)
+            w = Self.mix(w, 13, k)
             h = Self.mix(h, 13, k)
             opacity = 1 - Self.smooth((gone - 0.85) / 0.35)
         }

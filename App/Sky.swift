@@ -1,0 +1,275 @@
+import MetalKit
+import SwiftUI
+
+/// Vart kameran tittar. Alla lägen delar samma himmel, så att den kan åka mellan dem.
+struct SkyScene: Equatable {
+    enum Place { case chat, new, voice }
+    var place = Place.chat
+    /// Staden i chatten. Nil är huvudchatten, där himlen ligger över havet.
+    var city: City?
+    /// Hur långt sidomenyn är framdragen, 0 till 1.
+    var menu: Double = 0
+
+    var pan: Double { -0.42 * menu }
+
+    func pitch(_ light: Daylight) -> Double {
+        let here: Double = switch place {
+        case .new: 0.98
+        case .voice: 1.10
+        case .chat: city == nil ? 0.50 + (0.245 - 0.50) * Double(light.view) : 0.134
+        }
+        return here + (0.86 - here) * menu
+    }
+
+    /// Hur mycket himlen tonas ner bakom texten.
+    var dim: Double {
+        let here: Double = place == .chat ? 1 : 0.35
+        return here + (0.45 - here) * menu
+    }
+}
+
+/// En kamera på en mjuk fjäder: den startar lugnt, landar lugnt och kan byta mål mitt i en rörelse.
+struct Camera {
+    struct Axis {
+        var value: Double
+        var speed = 0.0
+
+        mutating func follow(_ target: Double, pace: Double, _ dt: Double) {
+            speed += (pace * pace * (target - value) - 2 * pace * speed) * dt
+            value += speed * dt
+        }
+    }
+
+    var pitch = Axis(value: 0.9)
+    var pan = Axis(value: 0)
+    var dim = Axis(value: 0.35)
+
+    mutating func move(to scene: SkyScene, light: Daylight, seconds: Double) {
+        let pace = scene.menu > 0 ? 6.5 : 2.3
+        var left = min(0.25, seconds)
+        while left > 0 {
+            let dt = min(left, 1 / 120)
+            pitch.follow(scene.pitch(light), pace: pace, dt)
+            pan.follow(scene.pan, pace: pace, dt)
+            dim.follow(scene.dim, pace: pace, dt)
+            left -= dt
+        }
+    }
+
+    mutating func jump(to scene: SkyScene, light: Daylight) {
+        pitch = Axis(value: scene.pitch(light))
+        pan = Axis(value: scene.pan)
+        dim = Axis(value: scene.dim)
+    }
+
+    /// Så högt att ingen del av staden syns. Då går den att byta.
+    var aboveTown: Bool { pitch.value > 0.82 }
+    func resting(at scene: SkyScene, light: Daylight) -> Bool {
+        abs(pitch.value - scene.pitch(light)) < 0.001 && abs(pan.value - scene.pan) < 0.001 && abs(pitch.speed) < 0.001
+    }
+}
+
+/// Himlen som aldrig stannar. Den ligger längst bak i hela appen.
+struct SkyView: UIViewRepresentable {
+    let scene: SkyScene
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var phase
+
+    func makeCoordinator() -> SkyRenderer? { SkyRenderer(source: skySource) }
+
+    func makeUIView(context: Context) -> MTKView {
+        let view = MTKView(frame: .zero, device: context.coordinator?.device)
+        view.delegate = context.coordinator
+        view.colorPixelFormat = .bgra8Unorm
+        (view.layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        view.clearColor = MTLClearColor(red: 0.09, green: 0.2, blue: 0.34, alpha: 1)
+        view.backgroundColor = UIColor(red: 0.09, green: 0.2, blue: 0.34, alpha: 1)
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: MTKView, context: Context) {
+        context.coordinator?.scene = scene
+        context.coordinator?.still = still
+        view.isPaused = phase == .background
+    }
+}
+
+/// Ritar himlen i två steg: luften och havet i låg upplösning, staden och stjärnorna i full skärpa.
+@MainActor
+final class SkyRenderer: NSObject, MTKViewDelegate {
+    struct Values {
+        var view = SIMD4<Float>() // bredd, höjd, tid, lutning
+        var look = SIMD4<Float>() // panorering, nedtoning, stad, mark
+        var mood = SIMD4<Float>() // natt, glöd
+        var zenith = SIMD4<Float>()
+        var middle = SIMD4<Float>()
+        var horizon = SIMD4<Float>()
+        var lit = SIMD4<Float>()
+        var shade = SIMD4<Float>()
+        var town = SIMD4<Float>()
+    }
+
+    let device: MTLDevice
+    var scene = SkyScene()
+    var still = false
+    private let queue: MTLCommandQueue
+    private let airPass: MTLRenderPipelineState
+    private let townPass: MTLRenderPipelineState
+    private let blank: MTLTexture
+    private var air: MTLTexture?
+    private var camera: Camera?
+    private var towns: [City: MTLTexture] = [:]
+    private var loading: Set<City> = []
+    private var shown: City?
+    private var presence: Float = 0
+    private let began = CACurrentMediaTime() - .random(in: 100...900)
+    private var previous = CACurrentMediaTime()
+    private var light = Daylight.at(Daylight.hour())
+    private var lightAt = -Double.infinity
+
+    init?(source: String) {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
+        self.device = device
+        self.queue = queue
+        do {
+            let library = try device.makeLibrary(source: source, options: nil)
+            func pass(_ name: String, _ format: MTLPixelFormat) throws -> MTLRenderPipelineState {
+                let pipeline = MTLRenderPipelineDescriptor()
+                pipeline.vertexFunction = library.makeFunction(name: "whole")
+                pipeline.fragmentFunction = library.makeFunction(name: name)
+                pipeline.colorAttachments[0].pixelFormat = format
+                return try device.makeRenderPipelineState(descriptor: pipeline)
+            }
+            airPass = try pass("air", .rgba16Float)
+            townPass = try pass("town", .bgra8Unorm)
+        } catch {
+            print("HIMMEL \(error)")
+            return nil
+        }
+        let empty = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        guard let blank = device.makeTexture(descriptor: empty) else { return nil }
+        blank.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt8](repeating: 0, count: 4), bytesPerRow: 4)
+        self.blank = blank
+        super.init()
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    func draw(in view: MTKView) {
+        let size = view.drawableSize
+        guard size.width > 8, size.height > 8, let target = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+              let commands = queue.makeCommandBuffer() else { return }
+        let now = CACurrentMediaTime()
+        let values = step(now, size: size)
+        render(commands, to: target, size: size, values)
+        commands.present(drawable)
+        commands.commit()
+        // Molnen driver långsamt och klarar sig med halva takten. Kameran får hela.
+        let moving = camera.map { !$0.resting(at: scene, light: light) } ?? true
+        let pace = still ? 10 : moving ? 60 : 30
+        if view.preferredFramesPerSecond != pace { view.preferredFramesPerSecond = pace }
+    }
+
+    /// Flyttar kameran, byter stad och räknar ut allt som skuggorna behöver.
+    private func step(_ now: Double, size: CGSize) -> Values {
+        let seconds = now - previous
+        previous = now
+        if now - lightAt > 5 {
+            light = Daylight.at(Daylight.hour())
+            lightAt = now
+        }
+        var camera = self.camera ?? Camera()
+        if still { camera.jump(to: scene, light: light) } else { camera.move(to: scene, light: light, seconds: seconds) }
+        self.camera = camera
+
+        if let city = scene.city { load(city) }
+        if scene.city != shown, shown == nil || presence < 0.02 || camera.aboveTown {
+            shown = scene.city
+            presence = 0
+        }
+        let ready = shown.map { towns[$0] != nil } ?? false
+        let wanted: Float = shown != nil && shown == scene.city && ready ? 1 : 0
+        presence += (wanted - presence) * Float(1 - exp(-7 * min(0.25, seconds)))
+
+        var values = Values()
+        values.view = SIMD4(Float(size.width), Float(size.height), Float(still ? 300 : now - began), Float(camera.pitch.value))
+        values.look = SIMD4(Float(camera.pan.value), Float(camera.dim.value), ready ? presence : 0, shown?.ground ?? 0)
+        values.mood = SIMD4(light.night, light.glow, 0, 0)
+        values.zenith = SIMD4(light.zenith, 0)
+        values.middle = SIMD4(light.middle, 0)
+        values.horizon = SIMD4(light.horizon, 0)
+        values.lit = SIMD4(light.lit, 0)
+        values.shade = SIMD4(light.shade, 0)
+        values.town = SIMD4(light.town, 0)
+        return values
+    }
+
+    private func render(_ commands: MTLCommandBuffer, to target: MTLRenderPassDescriptor, size: CGSize, _ values: Values) {
+        var values = values
+        let (w, h) = (max(8, Int(size.width * 0.42)), max(8, Int(size.height * 0.42)))
+        if air?.width != w || air?.height != h {
+            let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
+            format.usage = [.renderTarget, .shaderRead]
+            format.storageMode = .private
+            air = device.makeTexture(descriptor: format)
+        }
+        guard let air else { return }
+        let first = MTLRenderPassDescriptor()
+        first.colorAttachments[0].texture = air
+        first.colorAttachments[0].loadAction = .dontCare
+        first.colorAttachments[0].storeAction = .store
+        if let encoder = commands.makeRenderCommandEncoder(descriptor: first) {
+            encoder.setRenderPipelineState(airPass)
+            encoder.setFragmentBytes(&values, length: MemoryLayout<Values>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+        }
+        if let encoder = commands.makeRenderCommandEncoder(descriptor: target) {
+            encoder.setRenderPipelineState(townPass)
+            encoder.setFragmentBytes(&values, length: MemoryLayout<Values>.stride, index: 0)
+            encoder.setFragmentTexture(air, index: 0)
+            encoder.setFragmentTexture(shown.flatMap { towns[$0] } ?? blank, index: 1)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+        }
+    }
+
+    // MARK: Städerna
+
+    private func load(_ city: City) {
+        guard towns[city] == nil, !loading.contains(city) else { return }
+        loading.insert(city)
+        let (device, queue) = (device, queue)
+        Task {
+            let texture = await Task.detached(priority: .userInitiated) { Self.texture(city, device: device, queue: queue) }.value
+            loading.remove(city)
+            guard let texture else { return }
+            // Varje stad tar ungefär 16 MB, så bara den som syns och den nya är kvar.
+            towns = towns.filter { $0.key == shown }
+            towns[city] = texture
+        }
+    }
+
+    nonisolated static func texture(_ city: City, device: MTLDevice, queue: MTLCommandQueue) -> MTLTexture? {
+        guard let url = Bundle.main.url(forResource: city.rawValue, withExtension: "webp"),
+              let image = UIImage(contentsOfFile: url.path)?.cgImage else { return nil }
+        let (w, h) = (image.width, image.height)
+        guard let context = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: true)
+        guard let pixels = context.data, let texture = device.makeTexture(descriptor: format) else { return nil }
+        texture.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: pixels, bytesPerRow: w * 4)
+        // De mindre stegen används när staden ska vara suddig bakom texten.
+        guard let commands = queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder() else { return nil }
+        blit.generateMipmaps(for: texture)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        return texture
+    }
+}

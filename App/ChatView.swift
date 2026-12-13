@@ -20,7 +20,6 @@ struct ChatView: View {
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var listening: Bool { voice.state == .listening }
     private var online: Bool { phase != .background || chat.holding }
-    private var softness: Double { listening ? 1 : chat.rows.isEmpty ? 0 : chat.rows.count > 4 ? 1 : 0.5 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,7 +35,7 @@ struct ChatView: View {
         .allowsHitTesting(!listening)
         .animation(.smooth(duration: 0.35), value: listening)
         .overlay {
-            if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 66, y: field.minY - 64)) }
+            if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 18 + Flock.ring, y: field.minY - 59)) }
         }
         .onChange(of: voice.state) {
             guard listening else { return }
@@ -50,7 +49,6 @@ struct ChatView: View {
             draft = words
             voice.leftover = nil
         }
-        .background { Backdrop(chat: softness).animation(.smooth(duration: 0.6), value: softness) }
         .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
         .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
         .onChange(of: chat.visit) {

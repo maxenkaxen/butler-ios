@@ -1,28 +1,5 @@
 import SwiftUI
 
-/// Rom. Den suddiga bilden ligger under texten så att den går att läsa, himlen och horisonten är skarpa så länge de är fria.
-struct Backdrop: View {
-    /// 0 = helt skarp, 0.5 = suddig bakom de nedersta raderna, 1 = helt suddig.
-    var chat: Double
-
-    var body: some View {
-        Color.black.overlay { Image("Rom").resizable().scaledToFill() }
-            .overlay {
-                Color.clear
-                    .overlay { Image("RomMjuk").resizable().scaledToFill() }
-                    .mask {
-                        LinearGradient(stops: [
-                            .init(color: .black.opacity(max(0, chat * 2 - 1)), location: 0.42),
-                            .init(color: .black.opacity(min(1, chat * 2)), location: 0.62),
-                        ], startPoint: .top, endPoint: .bottom)
-                    }
-            }
-            .clipped()
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
-    }
-}
-
 struct PairView: View {
     let chat: ChatModel
     @State private var busy = false
@@ -48,7 +25,7 @@ struct PairView: View {
         .foregroundStyle(.white)
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { Backdrop(chat: 1) }
+        .background { SkyView(scene: SkyScene(place: .new)).ignoresSafeArea() }
     }
 }
 

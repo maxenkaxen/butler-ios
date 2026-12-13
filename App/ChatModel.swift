@@ -26,6 +26,13 @@ final class ChatModel {
     private(set) var creating = false
     var brain = Brain.auto
 
+    // Städerna
+    private var cities: [String: City] = (UserDefaults.standard.dictionary(forKey: "städer") as? [String: String] ?? [:]).compactMapValues(City.init)
+    private var nextCity = City.rome
+    func city(of thread: String) -> City { cities[thread] ?? City.of(thread) }
+    /// Staden i den öppna chatten. Huvudchatten har ingen, där är det himmel och hav.
+    var city: City? { open == Server.main ? nil : open.map(city(of:)) ?? nextCity }
+
     // Sidomenyn
     var menuOpen = false
     private(set) var threads: [ChatThread] = []
@@ -242,7 +249,12 @@ final class ChatModel {
         creating = false
         problem = nil
         rest()
-        if chat == nil { brain = .auto }
+        if chat == nil {
+            brain = .auto
+            // En ny chatt får staden som det är längst sedan han fick.
+            let recent = threads.map { city(of: $0.id) }
+            nextCity = City.allCases.max { (recent.firstIndex(of: $0) ?? .max) < (recent.firstIndex(of: $1) ?? .max) } ?? .rome
+        }
         guard chat != nil, !demo else { return }
         Task {
             do {
@@ -250,6 +262,11 @@ final class ChatModel {
                 await reloadMenu()
             } catch { show(error) }
         }
+    }
+
+    private func keep(_ city: City, for thread: String) {
+        cities[thread] = city
+        if !demo { UserDefaults.standard.set(cities.mapValues(\.rawValue), forKey: "städer") }
     }
 
     func rename(_ thread: ChatThread, to title: String) {
@@ -306,6 +323,7 @@ final class ChatModel {
                     let thread = try await server.create(brain, text: row.message.text)
                     if here == visit {
                         creating = false
+                        keep(nextCity, for: thread.id)
                         open = thread.id
                         do { try await refresh() } catch { show(error) }
                     }

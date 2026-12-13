@@ -1,0 +1,60 @@
+import MetalKit
+import XCTest
+@testable import Butlern
+
+@MainActor final class SkyTests: XCTestCase {
+    func testDayIsSmoothAndHasLongTwilights() {
+        var before = Daylight.at(0)
+        XCTAssertEqual(before, Daylight.at(24))
+        var twilight = 0.0
+        for minute in 1..<1440 {
+            let now = Daylight.at(Double(minute) / 60)
+            XCTAssertLessThan(abs(now.horizon.x - before.horizon.x), 0.02, "hopp i himlen vid minut \(minute)")
+            XCTAssertLessThan(abs(now.night - before.night), 0.02)
+            if now.glow > 0.3 { twilight += 1 / 60 }
+            before = now
+        }
+        XCTAssertGreaterThan(twilight, 8)
+        XCTAssertEqual(Daylight.at(19.2).view, 1)
+        XCTAssertEqual(Daylight.at(12).view, 0)
+    }
+
+    func testCameraLandsSoftlyWithoutPassingTheGoal() {
+        let light = Daylight.at(12)
+        let scene = SkyScene(city: .rome)
+        var camera = Camera()
+        camera.jump(to: SkyScene(place: .new), light: light)
+        XCTAssertTrue(camera.aboveTown)
+        var last = camera.pitch.value
+        for _ in 0..<300 {
+            camera.move(to: scene, light: light, seconds: 1 / 60)
+            XCTAssertLessThanOrEqual(camera.pitch.value, last + 0.0001)
+            last = camera.pitch.value
+        }
+        XCTAssertEqual(last, 0.134, accuracy: 0.002)
+        XCTAssertTrue(camera.resting(at: scene, light: light))
+    }
+
+    func testMenuHidesTheTownSoItCanChange() {
+        for city in City.allCases { XCTAssertGreaterThan(SkyScene(city: city, menu: 1).pitch(.at(19)), 0.82) }
+    }
+
+    func testEveryThreadKeepsItsCity() {
+        XCTAssertEqual(City.of("trad_1"), City.of("trad_1"))
+        XCTAssertEqual(Set((0..<60).map { City.of("trad_\($0)") }).count, City.allCases.count)
+    }
+
+    func testShadersCompileAndCitiesLoad() throws {
+        let sky = try XCTUnwrap(SkyRenderer(source: skySource))
+        let queue = try XCTUnwrap(sky.device.makeCommandQueue())
+        for city in City.allCases { XCTAssertEqual(SkyRenderer.texture(city, device: sky.device, queue: queue)?.width, 1290, city.name) }
+    }
+
+    func testRingSpeedsUpAndNeverTurnsBack() {
+        let turns = stride(from: 0.0, through: 3, by: 0.1).map(Flock.turned)
+        let steps = zip(turns.dropFirst(), turns).map { $0 - $1 }
+        XCTAssertEqual(steps.first!, 0.7, accuracy: 0.1)
+        XCTAssertEqual(steps.last!, 2.1, accuracy: 0.01)
+        XCTAssertEqual(steps, steps.sorted())
+    }
+}

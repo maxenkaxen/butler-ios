@@ -29,7 +29,7 @@ jobs:
           xcrun simctl io "$ID" recordVideo --codec=hevc --force film.mp4 &
           FILM=$!
           sleep 2
-          xcrun simctl launch "$ID" se.butlern.app -demo
+          xcrun simctl launch "$ID" se.butlern.app -demo -klockan 18.8
           sleep 27
           kill -INT $FILM
           wait $FILM || true
@@ -38,7 +38,7 @@ jobs:
           xcrun simctl io "$ID" recordVideo --codec=hevc --force rost.mp4 &
           FILM=$!
           sleep 2
-          xcrun simctl launch "$ID" se.butlern.app -demo -rost
+          xcrun simctl launch "$ID" se.butlern.app -demo -rost -klockan 7.2
           sleep 24
           xcrun simctl launch "$ID" com.apple.Preferences
           sleep 8
@@ -46,6 +46,12 @@ jobs:
           sleep 16
           kill -INT $FILM
           wait $FILM || true
+          for KL in 5.2 7.4 12 17.6 20.2 23.5; do
+            xcrun simctl terminate "$ID" se.butlern.app || true
+            xcrun simctl launch "$ID" se.butlern.app -demo -lang -klockan $KL
+            sleep 6
+            xcrun simctl io "$ID" screenshot "himmel-$KL.png"
+          done
       - name: Bygg för telefonen, utan signatur (SideStore signerar)
         run: |
           set -o pipefail
@@ -66,7 +72,7 @@ jobs:
               tail -60 $f.log >> logg/$f.txt
             fi
           done
-          cp skarm.png on.png film.mp4 rost.mp4 /tmp/felsok/*.png logg/ 2>/dev/null || true
+          cp himmel-*.png skarm.png on.png film.mp4 rost.mp4 /tmp/felsok/*.png logg/ 2>/dev/null || true
           grep MATT test.log > logg/matt.txt || true
           cd logg
           git init -q -b bygglogg
