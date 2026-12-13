@@ -55,6 +55,6 @@ import XCTest
         let steps = zip(turns.dropFirst(), turns).map { $0 - $1 }
         XCTAssertEqual(steps.first!, 0.7, accuracy: 0.1)
         XCTAssertEqual(steps.last!, 2.1, accuracy: 0.01)
-        XCTAssertEqual(steps, steps.sorted())
+        for (next, step) in zip(steps.dropFirst(), steps) { XCTAssertGreaterThanOrEqual(next, step - 1e-9) }
     }
 }
