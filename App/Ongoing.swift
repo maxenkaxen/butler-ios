@@ -167,7 +167,7 @@ final class OngoingList {
                             detail: "Senast 1 790 kr (mål under 1 500 kr).", running: false,
                             lastRun: ms - 45 * 60_000, nextRun: ms + 2 * 3_600_000, error: nil),
                 ActiveWatch(id: "koll_nyheter", kind: "auto", title: "Nyheter",
-                            detail: "Kollar just nu", running: true,
+                            detail: "Samlar AI-nyheter till morgonrapporten.", running: true,
                             lastRun: ms - 3 * 3_600_000, nextRun: ms + 6 * 3_600_000, error: nil),
                 ActiveWatch(id: "koll_platsbanken", kind: "auto", title: "Nya jobb",
                             detail: "2 nya fynd väntar på rapport.", running: false,

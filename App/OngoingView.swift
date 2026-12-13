@@ -187,10 +187,11 @@ private struct ActiveWatchRow: View {
     let now: Date
 
     private var timing: String? {
-        if watch.running { return "Kollar just nu" }
+        if watch.running { return watch.detail == "Kollar just nu" ? nil : "Kollar just nu" }
+        func lower(_ value: String) -> String { value.prefix(1).lowercased() + value.dropFirst() }
         var parts: [String] = []
-        if let last = watch.lastRun { parts.append("Senast \(OngoingTime.when(last, now: now))") }
-        if let next = watch.nextRun { parts.append("Nästa \(OngoingTime.when(next, now: now))") }
+        if let last = watch.lastRun { parts.append("Senast \(lower(OngoingTime.when(last, now: now)))") }
+        if let next = watch.nextRun { parts.append("Nästa \(lower(OngoingTime.when(next, now: now)))") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
