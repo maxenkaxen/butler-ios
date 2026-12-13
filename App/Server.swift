@@ -95,7 +95,9 @@ struct ChatThread: Decodable, Identifiable, Equatable {
     let unread: Int
     let turn: String?
     let doing: String?
+    var pinned: Bool? = nil
 
+    var isPinned: Bool { pinned == true }
     var date: Date { Date(timeIntervalSince1970: updated / 1000) }
 }
 
@@ -224,8 +226,10 @@ struct Server: Codable, Equatable {
         return try JSONDecoder().decode(ChatThread.self, from: await load("POST", "/api/threads", body))
     }
     func rename(_ thread: String, to title: String) async throws { try await load("PATCH", "/api/threads/\(thread)", ["title": title]) }
+    func setPinned(_ thread: String, pinned: Bool) async throws { try await load("PATCH", "/api/threads/\(thread)", ["pinned": pinned]) }
     func autoTitle(_ thread: String) async { _ = try? await load("POST", "/api/threads/\(thread)/autotitle") }
     func delete(_ thread: String) async throws { try await load("DELETE", "/api/threads/\(thread)") }
+    func resetMain() async throws { try await load("POST", "/api/bots/\(Self.main)/reset") }
 
     /// Ett mejl skickas precis som det står här, alltså som Max såg det när han tryckte.
     func answer(_ card: Int, yes: Bool, mail: Mail?) async throws -> Card {

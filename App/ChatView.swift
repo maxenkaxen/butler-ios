@@ -173,6 +173,7 @@ struct ChatView: View {
                         .transition(.opacity)
                 }
                 if chat.working { workRow }
+                Color.clear.frame(height: 1).id("chat-bottom")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -190,14 +191,22 @@ struct ChatView: View {
         // Bara när det öppnas: den som sedan läser högre upp ska inte ryckas ner av att fältet får en rad till.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { before, height in
             window = height
-            if rising, height < before - 1 { toNewest() }
+            if rising, height < before - 1 {
+                newest = true
+                reader.scrollTo("chat-bottom", anchor: .bottom)
+            }
         }
         .onChange(of: typing) {
             rising = typing
-            if typing { toNewest() }
+            if typing { toNewest(reader) }
         }
-        // När marginalen krymper mäter rullvyn om innehållet en gång till.
-        .onChange(of: keyboard) { if keyboard && typing { toNewest() } }
+        // När tangentbordet har landat ser vi till att sista raden står helt ovanför skrivfältet.
+        .onChange(of: keyboard) {
+            if keyboard && typing {
+                newest = true
+                reader.scrollTo("chat-bottom", anchor: .bottom)
+            }
+        }
         .task(id: rising) {
             guard rising else { return }
             try? await Task.sleep(for: .seconds(0.8))
@@ -209,10 +218,10 @@ struct ChatView: View {
         .scrollBounceBehavior(.basedOnSize)
         .simultaneousGesture(TapGesture().onEnded { typing = false })
         .modifier(ChatEdges(newest: $newest, composerHeight: chat.rows.isEmpty ? 0 : composerHeight,
-                            fieldHeight: fieldHeight, keyboard: keyboard, jump: toNewest))
+                            fieldHeight: fieldHeight, keyboard: keyboard, jump: { toNewest(reader) }))
         .onChange(of: chat.rows.map(\.id)) { before, _ in
             // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
-            if !before.isEmpty, chat.rows.last?.mine == true { toNewest() }
+            if !before.isEmpty, chat.rows.last?.mine == true { toNewest(reader) }
             arrived = !chat.rows.isEmpty
         }
         .overlay {
@@ -226,9 +235,11 @@ struct ChatView: View {
         }
     }
 
-    private func toNewest() {
+    private func toNewest(_ reader: ScrollViewProxy) {
         newest = true
-        withAnimation(still ? nil : Self.glide) { place.scrollTo(edge: .bottom) }
+        withAnimation(still ? nil : Self.glide) {
+            reader.scrollTo("chat-bottom", anchor: .bottom)
+        }
     }
 
     private var workRow: some View {

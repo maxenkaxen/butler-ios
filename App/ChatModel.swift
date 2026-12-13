@@ -426,6 +426,36 @@ final class ChatModel {
         }
     }
 
+    func togglePin(_ thread: ChatThread) {
+        guard let index = threads.firstIndex(where: { $0.id == thread.id }) else { return }
+        let next = !thread.isPinned
+        threads[index].pinned = next
+        Haptics.tap()
+        guard let server else { return }
+        Task {
+            do { try await server.setPinned(thread.id, pinned: next) } catch { show(error) }
+            await reloadMenu()
+        }
+    }
+
+    func resetMain() {
+        Haptics.warning()
+        cache[Server.main] = []
+        mainUnread = 0
+        if open == Server.main {
+            rows = []
+            landing = nil
+            flying = nil
+            problem = nil
+            rest()
+        }
+        guard let server else { return }
+        Task {
+            do { try await server.resetMain() } catch { show(error) }
+            await reloadMenu()
+        }
+    }
+
     func delete(_ thread: ChatThread) {
         threads.removeAll { $0.id == thread.id }
         if open == thread.id {

@@ -8,6 +8,11 @@ struct SunWidgetState: Equatable, Sendable {
     /// Vågornas förskjutning i radianer, så de glider ett litet steg vid varje uppdatering.
     let wavePhase: Double
 
+    /// Stilla standardläge som matchar app-ikonen exakt dygnet runt.
+    static var fixed: SunWidgetState {
+        SunWidgetState(date: Date(), sunRise: 0.88, wavePhase: 0)
+    }
+
     static func at(_ date: Date, calendar: Calendar = .current) -> SunWidgetState {
         let parts = calendar.dateComponents([.hour, .minute, .second], from: date)
         let hour = Double(parts.hour ?? 12) + Double(parts.minute ?? 0) / 60 + Double(parts.second ?? 0) / 3600

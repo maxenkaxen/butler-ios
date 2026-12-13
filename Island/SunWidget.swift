@@ -8,17 +8,15 @@ struct SunEntry: TimelineEntry {
 
 struct SunTimelineProvider: TimelineProvider {
     func placeholder(in context: Context) -> SunEntry {
-        SunEntry(state: SunWidgetState.forHour(9.5, date: Date()))
+        SunEntry(state: .fixed)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (SunEntry) -> Void) {
-        let state = context.isPreview ? SunWidgetState.forHour(10.0, date: Date()) : SunWidgetState.at(Date())
-        completion(SunEntry(state: state))
+        completion(SunEntry(state: .fixed))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<SunEntry>) -> Void) {
-        let entries = SunWidgetState.timeline(from: Date()).map(SunEntry.init)
-        completion(Timeline(entries: entries, policy: .atEnd))
+        completion(Timeline(entries: [SunEntry(state: .fixed)], policy: .never))
     }
 }
 
@@ -187,13 +185,13 @@ private struct SunWidgetView: View {
                     .position(x: w / 2, y: horizonY)
 
                 // Övre vågen.
-                WavePath(cycles: 2.55, phase: state.wavePhase, inverted: true)
+                WavePath(cycles: 2.65, phase: state.wavePhase, inverted: true)
                     .stroke(.white, style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
                     .frame(width: horizonWidth * 0.62, height: h * 0.085)
                     .position(x: w / 2, y: horizonY + h * 0.145)
 
                 // Undre vågen.
-                WavePath(cycles: 1.6, phase: -state.wavePhase * 0.75, inverted: false)
+                WavePath(cycles: 1.55, phase: -state.wavePhase * 0.75, inverted: false)
                     .stroke(.white, style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
                     .frame(width: horizonWidth * 0.34, height: h * 0.075)
                     .position(x: w / 2, y: horizonY + h * 0.285)

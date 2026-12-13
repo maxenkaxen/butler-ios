@@ -134,13 +134,19 @@ struct SideMenu: View {
     @State private var renaming: ChatThread?
     @State private var title = ""
     @State private var deleting: ChatThread?
+    @State private var resettingMain = false
 
-    /// Trådarna ligger under Idag, Igår och Tidigare.
+    /// Fästa chattar ligger först, sedan Idag, Igår och Tidigare.
     nonisolated static func sections(_ threads: [ChatThread], calendar: Calendar = .current) -> [(name: String, threads: [ChatThread])] {
-        let groups = Dictionary(grouping: threads) { thread in
+        var result: [(name: String, threads: [ChatThread])] = []
+        let pinned = threads.filter(\.isPinned)
+        if !pinned.isEmpty { result.append((name: "Fästa", threads: pinned)) }
+        let rest = threads.filter { !$0.isPinned }
+        let groups = Dictionary(grouping: rest) { thread in
             calendar.isDateInToday(thread.date) ? 0 : calendar.isDateInYesterday(thread.date) ? 1 : 2
         }
-        return ["Idag", "Igår", "Tidigare"].enumerated().compactMap { index, name in groups[index].map { (name: name, threads: $0) } }
+        result += ["Idag", "Igår", "Tidigare"].enumerated().compactMap { index, name in groups[index].map { (name: name, threads: $0) } }
+        return result
     }
 
     var body: some View {
@@ -194,6 +200,12 @@ struct SideMenu: View {
         } message: { thread in
             Text("\(thread.title) försvinner för alltid.")
         }
+        .alert("Återställ huvudchatten?", isPresented: $resettingMain) {
+            Button("Avbryt", role: .cancel) {}
+            Button("Återställ", role: .destructive) { chat.resetMain() }
+        } message: {
+            Text("Meddelandena i huvudchatten rensas. Dina sparade minnen, rutiner och andra chattar ligger kvar.")
+        }
     }
 
     private var chats: some View {
@@ -240,6 +252,12 @@ struct SideMenu: View {
             .padding(.bottom, 10)
 
             MenuRow(title: "Huvudchatten", unread: chat.mainUnread > 0, selected: chat.open == Server.main) { chat.go(Server.main) }
+                .contextMenu {
+                    Button("Återställ huvudchatten", systemImage: "arrow.counterclockwise", role: .destructive) {
+                        resettingMain = true
+                    }
+                    .disabled(chat.busy && chat.open == Server.main)
+                }
 
             if !chat.threadsReady {
                 Text("Egna chattar kommer när Butlern har uppdaterats.")
@@ -256,8 +274,11 @@ struct SideMenu: View {
                     .padding(.bottom, 2)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(section.threads) { thread in
-                    MenuRow(title: thread.title, place: chat.city(of: thread.id).name, unread: thread.unread > 0 && chat.open != thread.id, selected: chat.open == thread.id) { chat.go(thread.id) }
+                    MenuRow(title: thread.title, place: chat.city(of: thread.id).name, unread: thread.unread > 0 && chat.open != thread.id, selected: chat.open == thread.id, pinned: thread.isPinned) { chat.go(thread.id) }
                         .contextMenu {
+                            Button(thread.isPinned ? "Sluta fästa" : "Fäst", systemImage: thread.isPinned ? "pin.slash" : "pin") {
+                                chat.togglePin(thread)
+                            }
                             Button("Byt namn", systemImage: "pencil") {
                                 title = thread.title
                                 renaming = thread
@@ -277,6 +298,7 @@ private struct MenuRow: View {
     var place: String?
     let unread: Bool
     let selected: Bool
+    var pinned = false
     let action: () -> Void
 
     var body: some View {
@@ -287,6 +309,12 @@ private struct MenuRow: View {
                     if let place { Text(place).font(.footnote).foregroundStyle(.white.opacity(0.8)) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                if pinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .accessibilityHidden(true)
+                }
                 if unread { Circle().fill(.white).frame(width: 8, height: 8).accessibilityLabel("Oläst") }
             }
             .padding(.horizontal, 14)

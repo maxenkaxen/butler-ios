@@ -119,10 +119,16 @@ struct CodeView: View {
                 if writing { toEnd(reader) }
             }
             .onChange(of: keyboard) {
-                if keyboard && writing { toEnd(reader) }
+                if keyboard && writing {
+                    newest = true
+                    reader.scrollTo("end", anchor: .bottom)
+                }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { before, height in
-                if rising, height < before - 1 { toEnd(reader) }
+                if rising, height < before - 1 {
+                    newest = true
+                    reader.scrollTo("end", anchor: .bottom)
+                }
             }
             .task(id: rising) {
                 guard rising else { return }

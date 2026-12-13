@@ -33,4 +33,15 @@ final class EnhancementsTests: XCTestCase {
         let stagedCss = staged.directory.appendingPathComponent("css/style.css")
         XCTAssertEqual(try String(contentsOf: stagedCss, encoding: .utf8), "body { color: white; }")
     }
+
+    func testPinnedThreadsAppearInPinnedSectionFirst() {
+        let now = Date().timeIntervalSince1970 * 1000
+        let normal = ChatThread(id: "a", title: "Vanlig", model: "auto", updated: now, unread: 0, turn: nil, doing: nil, pinned: false)
+        let pinned = ChatThread(id: "b", title: "Viktig", model: "auto", updated: now - 86_400_000 * 5, unread: 0, turn: nil, doing: nil, pinned: true)
+        let sections = SideMenu.sections([normal, pinned])
+        XCTAssertEqual(sections.map(\.name), ["Fästa", "Idag"])
+        XCTAssertEqual(sections.first?.threads.map(\.id), ["b"])
+        XCTAssertEqual(SunWidgetState.fixed.wavePhase, 0)
+        XCTAssertEqual(SunWidgetState.fixed.sunRise, 0.88, accuracy: 0.001)
+    }
 }
