@@ -25,8 +25,13 @@ jobs:
           xcrun simctl bootstatus "$ID"
           xcodebuild test -project Butlern.xcodeproj -scheme Butlern -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee test.log | tail -60
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Butlern.app
+          xcrun simctl io "$ID" recordVideo --codec=h264 --force film.mp4 &
+          FILM=$!
+          sleep 2
           xcrun simctl launch "$ID" se.butlern.app -demo
-          sleep 6
+          sleep 22
+          kill -INT $FILM
+          wait $FILM || true
           xcrun simctl io "$ID" screenshot skarm.png
       - name: Bygg för telefonen, utan signatur (SideStore signerar)
         run: |
@@ -48,7 +53,7 @@ jobs:
               tail -60 $f.log >> logg/$f.txt
             fi
           done
-          cp skarm.png logg/ 2>/dev/null || true
+          cp skarm.png film.mp4 logg/ 2>/dev/null || true
           cd logg
           git init -q -b bygglogg
           git add -A

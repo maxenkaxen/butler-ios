@@ -22,15 +22,71 @@ final class ServerTests: XCTestCase {
         XCTAssertNil(ServerEvent(line: #"data: {"type":"state","bot":"butlern","state":"idle","turn":null}"#)?.turn)
     }
 
-    @MainActor func testTurnShowsWorkThenAnswer() async {
+    private func event(_ json: String) -> ServerEvent { ServerEvent(line: "data: " + json)! }
+    private func message(_ id: Int, _ role: String, _ text: String) -> Message { Message(id: id, bot: "butlern", role: role, text: text) }
+
+    @MainActor func testTurnShowsWorkThenLandsOnce() {
         let chat = ChatModel(demo: true)
-        let server = Server(link: "https://127.0.0.1:1/pair?token=x")!
-        await chat.handle(ServerEvent(line: #"data: {"type":"doing","bot":"butlern","text":"Kollar datorn"}"#)!, server)
-        XCTAssertEqual(chat.working, "Kollar datorn")
-        let reply = ServerEvent(line: #"data: {"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"Klart"}}"#)!
-        await chat.handle(reply, server)
-        await chat.handle(reply, server)
-        XCTAssertNil(chat.working)
-        XCTAssertEqual(chat.messages.filter { $0.id == 9 }.count, 1)
+        chat.handle(event(#"{"type":"state","bot":"butlern","turn":"dots"}"#))
+        XCTAssertTrue(chat.working)
+        XCTAssertNil(chat.doing)
+        chat.handle(event(#"{"type":"doing","bot":"butlern","text":"Kollar datorn"}"#))
+        chat.handle(event(#"{"type":"state","bot":"butlern","turn":"work"}"#))
+        XCTAssertEqual(chat.doing, "Kollar datorn")
+        let reply = event(#"{"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"Klart"}}"#)
+        chat.handle(reply)
+        chat.handle(reply)
+        XCTAssertFalse(chat.working)
+        XCTAssertEqual(chat.rows.count, 1)
+        XCTAssertEqual(chat.landing, chat.rows.last?.id)
+        chat.handle(event(#"{"type":"state","bot":"butlern","turn":null}"#))
+        XCTAssertNotNil(chat.landing, "landningen får inte avbrytas när turen tar slut")
+    }
+
+    @MainActor func testAnswerWithoutATurnJustAppears() {
+        let chat = ChatModel(demo: true)
+        chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"Hej"}}"#))
+        XCTAssertNil(chat.landing)
+        XCTAssertEqual(chat.rows.count, 1)
+    }
+
+    @MainActor func testSentBubbleKeepsItsIdentity() {
+        let chat = ChatModel(demo: true)
+        chat.send("Hej")
+        let id = chat.rows[0].id
+        XCTAssertEqual(chat.flying, id)
+        chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":5,"bot":"butlern","role":"user","text":"Hej"}}"#))
+        XCTAssertEqual(chat.rows.map(\.id), [id])
+        XCTAssertEqual(chat.rows[0].delivery, .sent)
+        chat.merge([message(5, "user", "Hej"), message(6, "assistant", "Hallå")])
+        XCTAssertEqual(chat.rows.map(\.message.id), [5, 6])
+        XCTAssertEqual(chat.rows[0].id, id)
+    }
+
+    @MainActor func testMergeKeepsUnsentAndAdoptsWhatTheServerGot() {
+        let chat = ChatModel(demo: true)
+        chat.send("Kom fram")
+        chat.send("Kom inte fram")
+        let ids = chat.rows.map(\.id)
+        chat.merge([message(1, "assistant", "Gammalt"), message(2, "user", "Kom fram")])
+        XCTAssertEqual(chat.rows.map(\.message.text), ["Gammalt", "Kom fram", "Kom inte fram"])
+        XCTAssertEqual(chat.rows.suffix(2).map(\.id), ids)
+        XCTAssertEqual(chat.rows.map(\.delivery), [.sent, .sent, .sending])
+    }
+
+    @MainActor func testLettersAreFoundInsideTheText() {
+        let letters = Letters(WorkText(text: "Öppnar kalendern"), width: 300, count: Flock.birds)
+        XCTAssertEqual(letters.points.count, Flock.birds)
+        XCTAssertTrue(letters.points.allSatisfy { $0.x < 200 && $0.y < letters.size.height })
+        XCTAssertEqual(letters.size.width, 300)
+    }
+
+    func testFlockRhythm() {
+        XCTAssertEqual([0, 1, 3, 3.4, 4].map(Flock.phase), [.form, .hold, .hold, .lift, .fly])
+        XCTAssertFalse(Flock.shouldWrite(nil, last: nil, flown: 60))
+        XCTAssertFalse(Flock.shouldWrite("a", last: nil, flown: 0.5))
+        XCTAssertTrue(Flock.shouldWrite("a", last: nil, flown: 1.2))
+        XCTAssertFalse(Flock.shouldWrite("a", last: "a", flown: 1.2))
+        XCTAssertTrue(Flock.shouldWrite("a", last: "a", flown: 5))
     }
 }

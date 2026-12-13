@@ -4,26 +4,22 @@ import Observation
 @MainActor @Observable
 final class ChatModel {
     private(set) var server: Server?
-    private(set) var messages: [Message] = []
-    /// Vad Butlern gör just nu, eller nil när han är klar.
-    private(set) var working: String?
+    private(set) var rows: [ChatRow] = []
+    private(set) var working = false
+    /// Vad Butlern gör just nu, om han har sagt det.
+    private(set) var doing: String?
+    /// Raden som stararna ska landa på.
+    private(set) var landing: ChatRow.ID?
+    /// Raden som just lyfte från skrivfältet.
+    private(set) var flying: ChatRow.ID?
     var problem: String?
-    private let demo: Bool
+    let demo: Bool
 
     var paired: Bool { server != nil || demo }
 
     init(demo: Bool = false) {
         self.demo = demo
-        guard !demo else {
-            messages = [
-                Message(id: 1, bot: "butlern", role: "user", text: "När börjar jag imorgon?"),
-                Message(id: 2, bot: "butlern", role: "assistant", text: "08:05 med engelska. Du är ledig från lunch."),
-                Message(id: 3, bot: "butlern", role: "user", text: "Rom i mars, vad finns?"),
-            ]
-            working = "Söker på nätet"
-            return
-        }
-        server = Keychain.load()
+        if !demo { server = Keychain.load() }
     }
 
     func pair(_ link: String) async {
@@ -32,7 +28,7 @@ final class ChatModel {
             return
         }
         do {
-            messages = try await candidate.messages()
+            merge(try await candidate.messages())
             problem = nil
             Keychain.save(candidate)
             server = candidate
@@ -45,12 +41,14 @@ final class ChatModel {
         while !Task.isCancelled {
             do {
                 let lines = try await server.events()
-                messages = try await server.messages()
+                merge(try await server.messages())
                 problem = nil
-                working = nil
+                rest()
                 await server.markRead()
                 for try await line in lines {
-                    if let event = ServerEvent(line: line) { await handle(event, server) }
+                    guard let event = ServerEvent(line: line) else { continue }
+                    handle(event)
+                    if event.type == "message", event.message?.role == "assistant" { await server.markRead() }
                 }
             } catch {
                 if Task.isCancelled { return }
@@ -61,46 +59,105 @@ final class ChatModel {
         }
     }
 
-    func handle(_ event: ServerEvent, _ server: Server) async {
+    func handle(_ event: ServerEvent) {
         guard event.bot == Server.bot else { return }
         switch event.type {
         case "message":
-            guard let message = event.message, !messages.contains(where: { $0.id == message.id }) else { return }
-            messages.append(message)
-            if message.role == "assistant" {
-                working = nil
-                await server.markRead()
-            }
+            if let message = event.message { receive(message) }
         case "state":
             switch event.turn {
-            case "dots": working = "Tänker"
-            case "work": working = event.doing ?? "Jobbar på det"
-            default: working = nil
+            case "dots":
+                landing = nil
+                working = true
+                doing = nil
+            case "work":
+                // Svaret kan redan ha kommit, då ska flocken inte lyfta igen.
+                guard landing == nil else { return }
+                working = true
+                doing = event.doing ?? doing ?? "Jobbar på det"
+            default: rest()
             }
         case "doing":
-            if let text = event.text { working = text }
+            if working, let text = event.text { doing = text }
         default: break
         }
     }
 
-    /// Sant om servern tog emot meddelandet.
-    func send(_ text: String) async -> Bool {
-        guard let server else { return false }
-        do {
-            try await server.send(text)
-            problem = nil
-            return true
-        } catch {
-            show(error)
-            return false
+    private func receive(_ message: Message) {
+        guard !rows.contains(where: { $0.delivery == .sent && $0.message.id == message.id }) else { return }
+        if message.role == "user", let index = rows.firstIndex(where: { $0.delivery != .sent && $0.message.text == message.text }) {
+            rows[index].message = message
+            rows[index].delivery = .sent
+            return
         }
+        let row = ChatRow(message)
+        if message.role == "assistant" {
+            if working { landing = row.id }
+            rest()
+        }
+        rows.append(row)
+    }
+
+    /// Byter till serverns meddelanden utan att rader som redan syns får nya nycklar.
+    func merge(_ messages: [Message]) {
+        var waiting = rows.filter { $0.delivery != .sent }
+        let known = Dictionary(rows.filter { $0.delivery == .sent }.map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let saved = messages.map { message -> ChatRow in
+            if let row = known[message.id] { return row }
+            if message.role == "user", let index = waiting.firstIndex(where: { $0.message.text == message.text }) {
+                var row = waiting.remove(at: index)
+                row.message = message
+                row.delivery = .sent
+                return row
+            }
+            return ChatRow(message)
+        }
+        rows = saved + waiting
+    }
+
+    func send(_ text: String) {
+        let row = ChatRow(draft: text)
+        flying = row.id
+        rows.append(row)
+        deliver(row)
+    }
+
+    func retry(_ row: ChatRow) {
+        guard let index = rows.firstIndex(where: { $0.id == row.id && $0.delivery == .failed }) else { return }
+        rows[index].delivery = .sending
+        deliver(rows[index])
+    }
+
+    private func deliver(_ row: ChatRow) {
+        guard let server else { return }
+        Task {
+            do {
+                try await server.send(row.message.text)
+                problem = nil
+            } catch {
+                if let index = rows.firstIndex(where: { $0.id == row.id && $0.delivery == .sending }) {
+                    rows[index].delivery = .failed
+                }
+                show(error)
+            }
+        }
+    }
+
+    func landed(_ id: ChatRow.ID) {
+        if landing == id { landing = nil }
+    }
+
+    private func rest() {
+        working = false
+        doing = nil
     }
 
     func unpair() {
         Keychain.save(nil)
         server = nil
-        messages = []
-        working = nil
+        rows = []
+        landing = nil
+        rest()
     }
 
     private func show(_ error: Error) {
