@@ -144,43 +144,40 @@ struct ChatView: View {
                     .tint(.white)
                     .lineLimit(1...6)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
-                    .padding(.vertical, 14)
+                    .padding(.vertical, 9)
                 if text.isEmpty {
                     Button("Prata", systemImage: "mic.fill") { voice.start(from: CGPoint(x: microphone.midX, y: microphone.midY)) }
                         .labelStyle(.iconOnly)
-                        .font(.system(size: 18))
+                        .font(.system(size: 16))
                         .foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 44, height: 44)
+                        .frame(width: 44, height: 40)
                         .contentShape(.circle)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { microphone = $0 }
-                        .padding(.bottom, 3)
                         .transition(.opacity)
                 } else {
                     Button("Skicka", systemImage: "arrow.up", action: send)
                         .labelStyle(.iconOnly)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.black)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 30, height: 30)
                         .background(.white, in: .circle)
-                        .padding(.bottom, 7)
+                        .contentShape(Rectangle().inset(by: -7))
+                        .padding(.bottom, 5)
+                        .padding(.trailing, 3)
                         .opacity(chat.busy ? 0.5 : 1)
                         .disabled(chat.busy)
                         .transition(.scale.combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.2), value: text.isEmpty)
-            .padding(.leading, 18)
-            .padding(.trailing, 8)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
-            // Appen måste förnyas varje vecka, så datumet ska gå att se.
-            if let expires = Signing.expires {
-                Text("Förnyas senast \(expires.formatted(.dateTime.weekday(.wide).day().month().hour().minute().locale(Locale(identifier: "sv_SE"))))")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.75))
-            }
+            .padding(.leading, 16)
+            .padding(.trailing, 2)
+            .glassEffect(.clear.interactive(), in: .rect(cornerRadius: 20))
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 22)
+        // Utan tangentbord får fältet gå ner mot skärmens kant, i höjd med hemstrecket.
+        .padding(.bottom, typing ? 8 : -14)
+        .animation(.smooth(duration: 0.25), value: typing)
     }
 
     private func send() {

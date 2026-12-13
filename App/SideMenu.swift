@@ -169,6 +169,16 @@ struct SideMenu: View {
             .animation(.smooth(duration: 0.3), value: chat.threads)
         }
         .scrollIndicators(.hidden)
+        .safeAreaInset(edge: .bottom) {
+            // Appen måste förnyas varje vecka, så datumet ska gå att se.
+            if let expires = Signing.expires {
+                Text("Förnyas senast \(expires.formatted(.dateTime.weekday(.wide).day().month().hour().minute().locale(Locale(identifier: "sv_SE"))))")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 28)
+            }
+        }
         .foregroundStyle(.white)
         .alert("Byt namn", isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }, presenting: renaming) { thread in
             TextField("Namn", text: $title)
