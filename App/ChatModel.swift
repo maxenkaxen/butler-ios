@@ -42,7 +42,13 @@ final class ChatModel {
     /// Var orden stod på skärmen om Max pratade in meddelandet.
     private(set) var spoken: CGRect?
     private(set) var creating = false
-    var brain = Brain.auto
+    var brain = Brain.auto { didSet { if brain != oldValue { model = brain.models.first } } }
+    /// Modellen inom företaget. Auto har ingen, då väljer Butlern.
+    var model: BrainModel?
+
+    /// Mejl som Max har ändrat men inte skickat än.
+    private(set) var edits: [Card.ID: Mail] = [:]
+    let routines = RoutineList()
 
     // Städerna
     private var cities: [String: City] = (UserDefaults.standard.dictionary(forKey: "städer") as? [String: String] ?? [:]).compactMapValues(City.init)
@@ -225,6 +231,7 @@ final class ChatModel {
     }
 
     func handle(_ event: ServerEvent) {
+        if let card = event.card { return put(card) }
         guard let open, event.bot == open else { return }
         if event.type != "doing" { heard += 1 }
         switch event.type {
@@ -391,7 +398,7 @@ final class ChatModel {
                     try await server.send(row.message.text, files: files, key: row.id, to: chat)
                     if !visible { AnswerWaiter.shared.wait(for: chat, on: server) }
                 } else {
-                    let thread = try await server.create(brain, text: row.message.text, files: files, key: row.id)
+                    let thread = try await server.create(model?.id ?? brain.rawValue, text: row.message.text, files: files, key: row.id)
                     errand.end()
                     if here == visit {
                         creating = false
@@ -439,6 +446,47 @@ final class ChatModel {
         }
     }
 
+    // MARK: Kort
+
+    /// Mejlet som det ser ut på kortet just nu, med Maxs egna ändringar.
+    func mail(on card: Card) -> Mail? { edits[card.id] ?? card.mail }
+    func edit(_ card: Card, to mail: Mail) { edits[card.id] = mail }
+
+    func answer(_ card: Card, yes: Bool) {
+        guard card.state == .waiting else { return }
+        let mail = yes ? mail(on: card) : nil
+        var next = card
+        next.state = demo ? (yes ? .done : .no) : .running
+        next.mail = mail ?? card.mail
+        put(next)
+        guard let server else { return }
+        let errand = Errand()
+        Task {
+            defer { errand.end() }
+            do {
+                put(try await server.answer(card.id, yes: yes, mail: mail))
+                edits[card.id] = nil
+                problem = nil
+            } catch {
+                // Svaret kan ha kommit bort på vägen fast det är gjort. Servern vet, och den gör aldrig samma sak två gånger.
+                put(card)
+                try? await refresh()
+                if case ServerError.missing = error { problem = "Kortet finns inte längre." } else { show(error) }
+            }
+        }
+    }
+
+    private func put(_ card: Card) {
+        heard += 1
+        func swap(_ rows: inout [ChatRow]) {
+            for row in rows.indices {
+                if let index = rows[row].message.cards?.firstIndex(where: { $0.id == card.id }) { rows[row].message.cards?[index] = card }
+            }
+        }
+        swap(&rows)
+        for chat in cache.keys { swap(&cache[chat]!) }
+    }
+
     func landed(_ id: ChatRow.ID) {
         if landing == id { landing = nil }
     }
@@ -454,6 +502,8 @@ final class ChatModel {
         open = Server.main
         rows = []
         cache = [:]
+        edits = [:]
+        routines.clear()
         threads = []
         landing = nil
         menuOpen = false
@@ -501,6 +551,17 @@ final class ChatModel {
                 Message(id: 2, bot: Server.main, role: "assistant",
                         text: "Två helger passar i kalendern:\n- **Rom** 5 till 8 mars, billigast\n- **Paris** 12 till 14 mars, närmast\nFlygen finns på https://www.sas.se.",
                         files: ["demo/rom", "demo/paris"]),
+            ])
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-kort") {
+            merge([
+                Message(id: 1, bot: Server.main, role: "user", text: "Svara Kim att jag kan på lördag"),
+                Message(id: 2, bot: Server.main, role: "assistant", text: "Så här skulle jag skriva. Inget skickas förrän du trycker.", cards: [
+                    Card(id: 1, title: "Mejl till Kim", text: "", state: .waiting,
+                         mail: Mail(to: "kim@example.com", subject: "Lördag passar bra", body: "Hej Kim!\nLördag funkar fint för mig. Ska vi säga klockan två vid stationen?")),
+                    Card(id: 2, title: "Påminn om lördag", text: "Jag säger till på lördag klockan 13.", state: .waiting),
+                ]),
             ])
             return
         }

@@ -11,6 +11,28 @@ struct Message: Codable, Identifiable, Equatable {
     var files: [String]?
     /// Appens eget märke på ett meddelande som Max skickade.
     var key: String?
+    /// Saker under svaret som väntar på att Max trycker.
+    var cards: [Card]?
+}
+
+struct Mail: Codable, Equatable {
+    var to: String
+    var subject: String
+    var body: String
+}
+
+/// Ett mejl som Max kan skicka, eller en fråga att svara ja eller nej på.
+struct Card: Codable, Identifiable, Equatable {
+    enum State: String, Codable {
+        case waiting = "väntar", running = "pågår", done = "klar", no = "nej", old = "gammal", failed = "fel"
+    }
+    let id: Int
+    let title: String
+    let text: String
+    var state: State
+    var mail: Mail?
+    /// Varför det inte går att säga ja just nu.
+    var blocked: String?
 }
 
 enum Brain: String, CaseIterable, Identifiable {
@@ -24,6 +46,32 @@ enum Brain: String, CaseIterable, Identifiable {
         case .gemini: "Gemini"
         }
     }
+    /// Det första är det som väljs tills Max har tryckt på ett annat.
+    var models: [BrainModel] {
+        switch self {
+        case .auto: []
+        case .claude: [
+            BrainModel(id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "Snabb och bra på det mesta"),
+            BrainModel(id: "claude-opus-5-5", name: "Opus 5.5", note: "Starkast, tar lite längre tid"),
+        ]
+        case .gpt: [
+            BrainModel(id: "gpt-6.1-terra", name: "6.1 Terra", note: "Lättast, för enkla frågor"),
+            BrainModel(id: "gpt-6.2-sol", name: "6.2 Sol", note: "Snabb och bra på det mesta"),
+            BrainModel(id: "gpt-6.3-astra", name: "6.3 Astra", note: "Starkast, för svåra saker"),
+        ]
+        case .gemini: [
+            BrainModel(id: "gemini-4-hydrogen", name: "Hydrogen", note: "Snabbast, runt 5 sekunder"),
+            BrainModel(id: "gemini-4-neon", name: "Neon", note: "Tänker mer, runt 7 sekunder"),
+            BrainModel(id: "gemini-4-carbon", name: "Carbon", note: "Starkast, runt 20 sekunder"),
+        ]
+        }
+    }
+}
+
+struct BrainModel: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let note: String
 }
 
 /// En egen chatt, med egen historik och modell.
@@ -56,6 +104,7 @@ struct ServerEvent: Decodable {
     let message: Message?
     let id: Int?
     let reaction: String?
+    let card: Card?
 
     /// En rad ur serverns händelseström. Pingar och annat än data ger nil.
     init?(line: String) {
@@ -158,12 +207,24 @@ struct Server: Codable, Equatable {
     }
 
     func threads() async throws -> [ChatThread] { try await get("/api/threads") }
-    func create(_ brain: Brain, text: String, files: [String] = [], key: String) async throws -> ChatThread {
-        let body: [String: Any] = ["model": brain.rawValue, "text": text, "files": files, "key": key]
+    func create(_ model: String, text: String, files: [String] = [], key: String) async throws -> ChatThread {
+        let body: [String: Any] = ["model": model, "text": text, "files": files, "key": key]
         return try JSONDecoder().decode(ChatThread.self, from: await load("POST", "/api/threads", body))
     }
     func rename(_ thread: String, to title: String) async throws { try await load("PATCH", "/api/threads/\(thread)", ["title": title]) }
     func delete(_ thread: String) async throws { try await load("DELETE", "/api/threads/\(thread)") }
+
+    /// Ett mejl skickas precis som det står här, alltså som Max såg det när han tryckte.
+    func answer(_ card: Int, yes: Bool, mail: Mail?) async throws -> Card {
+        struct Reply: Decodable { let card: Card }
+        var body: [String: Any] = ["yes": yes]
+        if let mail { body["mail"] = ["to": mail.to, "subject": mail.subject, "body": mail.body] }
+        return try JSONDecoder().decode(Reply.self, from: await load("POST", "/api/cards/\(card)", body)).card
+    }
+
+    func routines() async throws -> [Routine] { try await get("/api/routines") }
+    func change(routine: String, _ edits: [String: Any]) async throws { try await load("PATCH", "/api/routines/\(routine)", edits) }
+    func delete(routine: String) async throws { try await load("DELETE", "/api/routines/\(routine)") }
 
     /// Så länge appen syns behöver servern inte skicka notiser.
     func present(_ visible: Bool) async { _ = try? await load("POST", "/api/presence", ["visible": visible]) }

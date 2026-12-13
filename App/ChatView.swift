@@ -98,7 +98,7 @@ struct ChatView: View {
                         MineRow(row: row, server: chat.server, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
                                 retry: { chat.retry(row) }, react: { chat.react($0, to: row) })
                     } else {
-                        AnswerRow(row: row, server: chat.server, landing: row.id == chat.landing && !still, flock: flock, width: width,
+                        AnswerRow(row: row, chat: chat, server: chat.server, landing: row.id == chat.landing && !still, flock: flock, width: width,
                                   landed: { chat.landed(row.id) }, react: { chat.react($0, to: row) },
                                   measured: { height in
                                       // Ett svar som är längre än skärmen läses uppifrån, inte från slutet.
@@ -201,7 +201,7 @@ struct ChatView: View {
     private var composer: some View {
         VStack(spacing: 8) {
             if let problem = voice.problem ?? chat.problem { Text(problem).font(.footnote).foregroundStyle(.white) }
-            if chat.open == nil, chat.rows.isEmpty, !ready { Suggestions { chat.send($0) }.transition(.opacity) }
+            if chat.open == nil, chat.rows.isEmpty, !ready, chat.brain == .auto { Suggestions { chat.send($0) }.transition(.opacity) }
             if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in photos.removeAll { $0.id == photo.id } } }
             // Måtten är tagna från Harks skrivfält: 46 högt och 34 in från kanterna.
             HStack(alignment: .bottom, spacing: 0) {
@@ -222,6 +222,7 @@ struct ChatView: View {
             .frost(RoundedRectangle(cornerRadius: 23, style: .circular), white: 0.76)
         }
         .animation(.smooth(duration: 0.25), value: photos)
+        .animation(.smooth(duration: 0.25), value: chat.brain)
         .padding(.horizontal, 34)
         // Alltid samma avstånd: ändras det när tangentbordet kommer tappar rullningen det senaste meddelandet.
         .padding(.bottom, 34)
@@ -381,6 +382,7 @@ struct MineRow: View {
 /// Butlerns svar, utan bubbla. Stararna flyger längs raderna och lämnar orden efter sig.
 struct AnswerRow: View {
     let row: ChatRow
+    let chat: ChatModel
     let server: Server?
     let landing: Bool
     let flock: Flock
@@ -411,6 +413,13 @@ struct AnswerRow: View {
             if !row.photos.isEmpty {
                 PhotoPile(photos: row.photos, server: server)
                     .opacity(landing ? 0 : 1)
+                    .animation(.smooth(duration: 0.4), value: landing)
+            }
+            ForEach(row.message.cards ?? []) { card in
+                CardView(card: card, chat: chat)
+                    .padding(.top, 8)
+                    .opacity(landing ? 0 : 1)
+                    .allowsHitTesting(!landing)
                     .animation(.smooth(duration: 0.4), value: landing)
             }
         }

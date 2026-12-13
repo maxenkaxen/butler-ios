@@ -29,10 +29,42 @@ struct PairView: View {
     }
 }
 
+/// Några val bredvid varandra, där det valda är mörkt.
+struct Pills<Choice: Hashable>: View {
+    let choices: [(Choice, String)]
+    @Binding var choice: Choice
+    var wide = false
+    @Namespace private var glass
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(choices, id: \.0) { value, name in
+                let selected = choice == value
+                Button { withAnimation(.snappy(duration: 0.3)) { choice = value } } label: {
+                    Text(name)
+                        .font(.subheadline.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? .white : Color.ink.opacity(0.8))
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: wide ? .infinity : nil)
+                        .frame(height: 40)
+                        .background {
+                            if selected { Capsule().fill(Color.ink).matchedGeometryEffect(id: "vald", in: glass) }
+                        }
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .frost(Capsule(), white: 0.3)
+        .sensoryFeedback(.selection, trigger: choice)
+    }
+}
+
 /// Modellen väljs innan första meddelandet och gäller sedan hela chatten.
 struct BrainPicker: View {
-    let chat: ChatModel
-    @Namespace private var glass
+    @Bindable var chat: ChatModel
 
     var body: some View {
         VStack(spacing: 20) {
@@ -40,30 +72,49 @@ struct BrainPicker: View {
                 .font(.system(size: 30, design: .serif))
                 .shadow(color: .black.opacity(0.25), radius: 6)
                 .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 2) {
-                ForEach(Brain.allCases) { brain in
-                    let selected = chat.brain == brain
-                    Button { withAnimation(.snappy(duration: 0.3)) { chat.brain = brain } } label: {
-                        Text(brain.name)
-                            .font(.subheadline.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? .white : Color.ink.opacity(0.8))
-                            .padding(.horizontal, 14)
-                            .frame(height: 40)
-                            .background {
-                                if selected { Capsule().fill(Color.ink).matchedGeometryEffect(id: "vald", in: glass) }
-                            }
-                            .contentShape(.capsule)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+            VStack(spacing: 10) {
+                Pills(choices: Brain.allCases.map { ($0, $0.name) }, choice: $chat.brain)
+                if !chat.brain.models.isEmpty {
+                    models
+                        .id(chat.brain)
+                        .transition(.asymmetric(insertion: .scale(scale: 0.92, anchor: .top).combined(with: .opacity), removal: .opacity))
                 }
             }
-            .padding(2)
-            .frost(Capsule(), white: 0.3)
-            .sensoryFeedback(.selection, trigger: chat.brain)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity)
+    }
+
+    /// Kortet som vecklas ut under företaget.
+    private var models: some View {
+        VStack(spacing: 2) {
+            ForEach(chat.brain.models) { model in
+                let selected = chat.model == model
+                Button { withAnimation(.snappy(duration: 0.25)) { chat.model = model } } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(model.name).font(.subheadline.weight(.semibold))
+                            Text(model.note).font(.footnote).foregroundStyle(Color.ink.opacity(0.75))
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.semibold))
+                            .opacity(selected ? 1 : 0)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 52)
+                    .background(.white.opacity(selected ? 0.75 : 0), in: .rect(cornerRadius: 18))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(Press())
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(6)
+        .frame(width: 300)
+        .paper()
+        .sensoryFeedback(.selection, trigger: chat.model)
     }
 }
 

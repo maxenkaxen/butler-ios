@@ -113,7 +113,9 @@ struct SidePan: UIGestureRecognizerRepresentable {
 }
 
 struct SideMenu: View {
+    private enum Tab { case chats, routines }
     let chat: ChatModel
+    @State private var tab = Tab.chats
     @State private var renaming: ChatThread?
     @State private var title = ""
     @State private var deleting: ChatThread?
@@ -128,54 +130,22 @@ struct SideMenu: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                Button { chat.go(nil) } label: {
-                    Label("Ny chatt", systemImage: "square.and.pencil")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 14)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
-                .disabled(!chat.threadsReady)
-                .opacity(chat.threadsReady ? 1 : 0.5)
-                .padding(.bottom, 10)
-
-                MenuRow(title: "Huvudchatten", unread: chat.mainUnread > 0, selected: chat.open == Server.main) { chat.go(Server.main) }
-
-                if !chat.threadsReady {
-                    Text("Egna chattar kommer när Butlern har uppdaterats.")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(14)
-                }
-                ForEach(Self.sections(chat.threads), id: \.name) { section in
-                    Text(section.name)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .padding(.horizontal, 14)
-                        .padding(.top, 18)
-                        .padding(.bottom, 2)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(section.threads) { thread in
-                        MenuRow(title: thread.title, place: chat.city(of: thread.id).name, unread: thread.unread > 0 && chat.open != thread.id, selected: chat.open == thread.id) { chat.go(thread.id) }
-                            .contextMenu {
-                                Button("Byt namn", systemImage: "pencil") {
-                                    title = thread.title
-                                    renaming = thread
-                                }
-                                Button("Radera", systemImage: "trash", role: .destructive) { deleting = thread }
-                            }
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .animation(.smooth(duration: 0.3), value: chat.threads)
+            Group { if tab == .chats { chats } else { RoutinesView(chat: chat) } }
+                .padding(.horizontal, 14)
+                .padding(.top, 14)
+                .padding(.bottom, 20)
         }
+        .id(tab)
         .scrollIndicators(.hidden)
+        .safeAreaBar(edge: .top, spacing: 0) {
+            Pills(choices: [(Tab.chats, "Chattar"), (.routines, "Rutiner")], choice: $tab, wide: true)
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .task(id: [chat.menuOpen, tab == .routines]) {
+            if chat.menuOpen, tab == .routines { await chat.routines.load(from: chat.server) }
+        }
         .safeAreaInset(edge: .bottom) {
             // Appen måste förnyas varje vecka, så datumet ska gå att se.
             if let expires = Signing.expires {
@@ -187,7 +157,6 @@ struct SideMenu: View {
             }
         }
         .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.3), radius: 5)
         .alert("Byt namn", isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }, presenting: renaming) { thread in
             TextField("Namn", text: $title)
             Button("Avbryt", role: .cancel) {}
@@ -199,6 +168,54 @@ struct SideMenu: View {
         } message: { thread in
             Text("\(thread.title) försvinner för alltid.")
         }
+    }
+
+    private var chats: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { chat.go(nil) } label: {
+                Label("Ny chatt", systemImage: "square.and.pencil")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+            .disabled(!chat.threadsReady)
+            .opacity(chat.threadsReady ? 1 : 0.5)
+            .padding(.bottom, 10)
+
+            MenuRow(title: "Huvudchatten", unread: chat.mainUnread > 0, selected: chat.open == Server.main) { chat.go(Server.main) }
+
+            if !chat.threadsReady {
+                Text("Egna chattar kommer när Butlern har uppdaterats.")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(14)
+            }
+            ForEach(Self.sections(chat.threads), id: \.name) { section in
+                Text(section.name)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .padding(.horizontal, 14)
+                    .padding(.top, 18)
+                    .padding(.bottom, 2)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(section.threads) { thread in
+                    MenuRow(title: thread.title, place: chat.city(of: thread.id).name, unread: thread.unread > 0 && chat.open != thread.id, selected: chat.open == thread.id) { chat.go(thread.id) }
+                        .contextMenu {
+                            Button("Byt namn", systemImage: "pencil") {
+                                title = thread.title
+                                renaming = thread
+                            }
+                            Button("Radera", systemImage: "trash", role: .destructive) { deleting = thread }
+                        }
+                }
+            }
+        }
+        .shadow(color: .black.opacity(0.3), radius: 5)
+        .animation(.smooth(duration: 0.3), value: chat.threads)
     }
 }
 

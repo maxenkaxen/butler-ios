@@ -227,6 +227,70 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(Flock.writing(lines: 80), 3.2)
     }
 
+    private let mailCard = #"{"id":4,"kind":"mejl","title":"Mejl till Kim","text":"","state":"väntar","mail":{"to":"kim@example.com","subject":"Hej","body":"Lördag"}}"#
+
+    @MainActor func testCardsFollowTheServer() {
+        let chat = ChatModel(demo: true)
+        chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"Så här","cards":["# + mailCard + "]}}"))
+        XCTAssertEqual(chat.rows[0].message.cards?.first?.mail?.to, "kim@example.com")
+        chat.go("trad_1")
+        chat.handle(event(#"{"type":"card","card":"# + mailCard.replacingOccurrences(of: "väntar", with: "klar") + "}"))
+        chat.go(Server.main)
+        XCTAssertEqual(chat.rows[0].message.cards?.first?.state, .done, "kortet ändras även i en chatt som inte syns")
+    }
+
+    @MainActor func testAMailIsSentAsMaxSawItAndOnlyOnce() {
+        let chat = ChatModel(demo: true)
+        chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"","cards":["# + mailCard + "]}}"))
+        let card = chat.rows[0].message.cards![0]
+        chat.edit(card, to: Mail(to: "kim@example.com", subject: "Hej", body: "Söndag"))
+        XCTAssertEqual(chat.mail(on: card)?.body, "Söndag")
+        chat.answer(card, yes: true)
+        let sent = chat.rows[0].message.cards![0]
+        XCTAssertEqual(sent.state, .done)
+        XCTAssertEqual(sent.mail?.body, "Söndag")
+        chat.answer(sent, yes: false)
+        XCTAssertEqual(chat.rows[0].message.cards![0].state, .done)
+    }
+
+    @MainActor func testEachCompanyHasItsModels() {
+        XCTAssertEqual(Brain.allCases.map { $0.models.map(\.name) }, [[], ["Sonnet 5.5", "Opus 5.5"], ["6.1 Terra", "6.2 Sol", "6.3 Astra"], ["Hydrogen", "Neon", "Carbon"]])
+        let chat = ChatModel(demo: true)
+        chat.brain = .gemini
+        XCTAssertEqual(chat.model?.id, "gemini-4-hydrogen")
+        chat.model = chat.brain.models[2]
+        chat.brain = .claude
+        XCTAssertEqual(chat.model?.id, "claude-sonnet-5-5")
+        chat.brain = .auto
+        XCTAssertNil(chat.model)
+    }
+
+    func testRoutineFromTheServer() throws {
+        let json = #"{"id":"schema_a","kind":"schema","text":"Matlåda","when":"Mån–tors 15:30","next":1797172200000,"time":"15:30","days":[1,2,3,4],"editable":true,"removable":true}"#
+        let routine = try JSONDecoder().decode(Routine.self, from: Data(json.utf8))
+        XCTAssertEqual(routine.timing(), "Mån–tors 15:30")
+        XCTAssertEqual(Routine.clock(Routine.date("15:30")!), "15:30")
+        XCTAssertTrue(routine.edits(text: "Matlåda", time: "15:30", days: [1, 2, 3, 4], once: .now).isEmpty, "inget ändrat, inget skickas")
+        let edits = routine.edits(text: "Middag", time: "16:00", days: [5], once: .now)
+        XCTAssertEqual(edits["text"] as? String, "Middag")
+        XCTAssertEqual(edits["time"] as? String, "16:00")
+        XCTAssertEqual(edits["days"] as? [Int], [5])
+        XCTAssertNil(edits["once"])
+    }
+
+    func testOnceInWords() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Stockholm")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 20))!
+        func words(_ day: Int, _ hour: Int) -> String {
+            let date = calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: 5))!
+            return Routine(id: "a", kind: "schema", text: "", when: "En gång", once: date.timeIntervalSince1970 * 1000, editable: true, removable: true).timing(now: now, calendar: calendar)
+        }
+        XCTAssertEqual(words(13, 22), "Idag 22:05")
+        XCTAssertEqual(words(14, 7), "Imorgon 07:05")
+        XCTAssertEqual(words(18, 7), "Fredag 18 december 07:05")
+    }
+
     @MainActor func testIslandLinkOpensTheRightChat() {
         let chat = ChatModel(demo: true)
         chat.follow(ButlernActivity(chat: "trad_1", since: .now).link!)

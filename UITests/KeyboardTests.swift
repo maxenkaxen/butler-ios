@@ -147,6 +147,92 @@ import XCTest
         XCTAssert(app.staticTexts["Hur mår datorn?"].waitForExistence(timeout: 4))
     }
 
+    func testCards() {
+        app.launchArguments = ["-demo", "-kort", "-klockan", "12"]
+        app.launch()
+        let send = app.buttons["Skicka mejlet"]
+        XCTAssert(send.waitForExistence(timeout: 8))
+        sleep(3)
+        shot("18-kort")
+        app.buttons["Ändra"].tap()
+        XCTAssert(app.buttons["Klar"].waitForExistence(timeout: 4))
+        sleep(1)
+        shot("19-andra-mejl")
+        let subject = app.textFields["Ämne"]
+        subject.tap()
+        subject.typeText(" igen")
+        app.buttons["Klar"].tap()
+        XCTAssert(app.buttons["Klar"].waitForNonExistence(timeout: 4))
+        XCTAssert(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", " igen")).firstMatch.waitForExistence(timeout: 4), "ändringen syns inte på kortet")
+        XCTAssert(send.exists, "inget får skickas av att man ändrar")
+        send.tap()
+        XCTAssert(app.staticTexts["Skickat"].waitForExistence(timeout: 4))
+        XCTAssertFalse(send.exists)
+        app.buttons["Nej"].tap()
+        XCTAssert(app.staticTexts["Du sa nej"].waitForExistence(timeout: 4))
+        sleep(1)
+        shot("20-skickat")
+    }
+
+    func testRoutines() {
+        app.launchArguments = ["-demo", "-lang", "-klockan", "12"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        sleep(1)
+        // Som med tummen: ett svep åt höger var som helst i chatten.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+        XCTAssert(app.buttons["Rutiner"].waitForExistence(timeout: 4))
+        app.buttons["Rutiner"].tap()
+        let mine = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Påminn mig om gymväskan")).firstMatch
+        XCTAssert(mine.waitForExistence(timeout: 4))
+        sleep(2)
+        shot("21-rutiner")
+        let report = app.switches["Morgonrapport"]
+        XCTAssertEqual(report.value as? String, "1")
+        report.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
+        sleep(1)
+        XCTAssertEqual(report.value as? String, "0")
+        mine.tap()
+        XCTAssert(app.buttons["lördag"].waitForExistence(timeout: 4))
+        sleep(1)
+        shot("22-andra-rutin")
+        app.buttons["lördag"].tap()
+        XCTAssert(app.buttons["lördag"].isSelected)
+        app.buttons["Klar"].tap()
+        XCTAssert(app.buttons["Klar"].waitForNonExistence(timeout: 4))
+        mine.tap()
+        XCTAssert(app.buttons["lördag"].waitForExistence(timeout: 4))
+        XCTAssert(app.buttons["lördag"].isSelected, "ändringen sparades inte")
+        app.buttons["Ta bort"].tap()
+        app.alerts.buttons["Ta bort"].tap()
+        XCTAssert(mine.waitForNonExistence(timeout: 4))
+        sleep(1)
+        shot("23-borttagen")
+    }
+
+    func testModelsUnfold() {
+        app.launchArguments = ["-demo", "-lang", "-klockan", "18.6"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        app.buttons["Ny chatt"].firstMatch.tap()
+        XCTAssert(app.buttons["Gemini"].waitForExistence(timeout: 4))
+        app.buttons["Gemini"].tap()
+        let carbon = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Carbon")).firstMatch
+        XCTAssert(carbon.waitForExistence(timeout: 4))
+        carbon.tap()
+        XCTAssert(carbon.isSelected)
+        field.tap()
+        keyboard(true, "i en ny chatt")
+        XCTAssert(carbon.isHittable, "kortet göms av tangentbordet")
+        XCTAssertLessThan(carbon.frame.maxY, field.frame.minY)
+        shot("24-modeller")
+        app.buttons["ChatGPT"].tap()
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "6.3 Astra")).firstMatch.waitForExistence(timeout: 4))
+        sleep(1)
+        shot("25-modeller-gpt")
+    }
+
     func testTownRisesWithTheKeyboard() {
         app.launchArguments = ["-demo", "-lang", "-trad", "-klockan", "18.6"]
         app.launch()
