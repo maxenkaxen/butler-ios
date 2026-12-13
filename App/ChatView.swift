@@ -205,7 +205,7 @@ struct ChatView: View {
             if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in photos.removeAll { $0.id == photo.id } } }
             // Måtten är tagna från Harks skrivfält: 46 högt och 34 in från kanterna.
             HStack(alignment: .bottom, spacing: 0) {
-                TextField("Fråga vad som helst", text: $draft, prompt: Text("Fråga vad som helst").foregroundStyle(Color.hint), axis: .vertical)
+                TextField("Fråga vad som helst", text: $draft, prompt: Text("Fråga vad som helst").fontWeight(.medium).foregroundStyle(Color.hint), axis: .vertical)
                     .focused($typing)
                     .accessibilityIdentifier("skriv")
                     .font(.subheadline)
@@ -213,13 +213,13 @@ struct ChatView: View {
                     .tint(Color.ink)
                     .lineLimit(1...6)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
-                    .padding(.vertical, 14)
+                    .padding(.vertical, 13)
                 addButton
                 if ready { sendButton } else { talkButton }
             }
             .animation(.snappy(duration: 0.2), value: ready)
             .padding(.leading, 15)
-            .frost(RoundedRectangle(cornerRadius: 23, style: .continuous), white: 0.76)
+            .frost(RoundedRectangle(cornerRadius: 23, style: .circular), white: 0.76)
         }
         .animation(.smooth(duration: 0.25), value: photos)
         .padding(.horizontal, 34)
@@ -251,7 +251,7 @@ struct ChatView: View {
             Button("Bilder", systemImage: "photo.on.rectangle") { picking = true }
             Button("Filer", systemImage: "folder") { importing = true }
         } label: {
-            PlusSign().stroke(Color.sign, lineWidth: 1.8).frame(width: 13.7, height: 13.7)
+            PlusSign().stroke(Color.sign, lineWidth: 2).frame(width: 13.7, height: 13.7)
                 .padding(.trailing, 6)
                 .frame(width: 40, height: 46, alignment: .trailing)
                 .contentShape(.rect)
@@ -262,7 +262,7 @@ struct ChatView: View {
 
     private var talkButton: some View {
         Button { voice.start(from: CGPoint(x: microphone.midX, y: microphone.midY)) } label: {
-            MicSign().stroke(Color.sign, lineWidth: 1.8).frame(width: 16, height: 16)
+            MicSign().stroke(Color.sign, lineWidth: 2).frame(width: 16, height: 16)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { microphone = $0 }
                 .offset(x: -2.6)
                 .frame(width: 40, height: 46)

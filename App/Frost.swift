@@ -151,10 +151,14 @@ struct AnswerActions: View {
                 UIPasteboard.general.string = RichText.plain(row.message.text)
                 copied = true
             }
+            .accessibilityLabel(copied ? "Kopierat" : "Kopiera")
             .disabled(row.message.text.isEmpty)
             Button(reading ? "Sluta läsa" : "Läs upp", systemImage: reading ? "stop.fill" : "speaker.wave.2") { Speaker.shared.toggle(row) }
+                .accessibilityLabel(reading ? "Sluta läsa" : "Läs upp")
                 .disabled(row.message.text.isEmpty)
-            Button("Gör om svaret", systemImage: "arrow.clockwise", action: redo).disabled(busy)
+            Button("Gör om svaret", systemImage: "arrow.clockwise", action: redo)
+                .accessibilityLabel("Gör om svaret")
+                .disabled(busy)
         }
         .labelStyle(Sign())
         .buttonStyle(Press())

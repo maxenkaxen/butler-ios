@@ -158,7 +158,7 @@ struct PhotoPile: View {
             }
         }
         .padding(4)
-        .background(Color(red: 0.93, green: 0.95, blue: 0.97).opacity(0.92), in: .rect(cornerRadius: 22))
+        .background(Color(red: 0.93, green: 0.95, blue: 0.97), in: .rect(cornerRadius: 22))
         .shadow(color: .black.opacity(0.22), radius: 12, y: 8)
         .contentShape(.rect(cornerRadius: 22))
     }
@@ -187,12 +187,14 @@ struct Gallery: View {
             HStack {
                 Button("Stäng", systemImage: "xmark") { dismiss() }
                     .labelStyle(Sign())
+                    .accessibilityLabel("Stäng")
                 Spacer()
                 if let photo = photos.first(where: { $0.id == shown }), let image = Pictures.shared.ready(photo) {
                     ShareLink(item: Image(uiImage: image), preview: SharePreview("Bild från Butlern", image: Image(uiImage: image))) {
                         Label("Dela", systemImage: "square.and.arrow.up")
                     }
                     .labelStyle(Sign())
+                    .accessibilityLabel("Dela")
                 }
             }
             .buttonStyle(Press())
