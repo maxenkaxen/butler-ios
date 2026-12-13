@@ -11,8 +11,11 @@ struct SkyScene: Equatable {
     var menu: Double = 0
     /// Tangentbordet är uppe. Då lyfts horisonten så att staden inte göms bakom det.
     var typing = false
+    /// Sant när ett kodjobb arbetar. Då tänds supernovan i Kod-läget.
+    var working = false
 
     var northern: Double { place == .code ? 1 : 0 }
+    var energy: Double { place == .code && working ? 1 : 0 }
     var pan: Double { -0.42 * menu }
 
     func pitch(_ light: Daylight) -> Double {
@@ -48,9 +51,11 @@ struct Camera {
     var pan = Axis(value: 0)
     var dim = Axis(value: 0.35)
     var northern = Axis(value: 0)
+    var energy = Axis(value: 0)
 
     mutating func move(to scene: SkyScene, light: Daylight, seconds: Double) {
         let pace = scene.menu > 0 ? 6.5 : scene.typing && (scene.place == .chat || scene.place == .code) ? 5 : 2.3
+        let energyPace = scene.energy > energy.value ? 3.8 : 1.7
         var left = min(0.25, seconds)
         while left > 0 {
             let dt = min(left, 1 / 120)
@@ -58,6 +63,7 @@ struct Camera {
             pan.follow(scene.pan, pace: pace, dt)
             dim.follow(scene.dim, pace: pace, dt)
             northern.follow(scene.northern, pace: 10, dt)
+            energy.follow(scene.energy, pace: energyPace, dt)
             left -= dt
         }
     }
@@ -67,13 +73,15 @@ struct Camera {
         pan = Axis(value: scene.pan)
         dim = Axis(value: scene.dim)
         northern = Axis(value: scene.northern)
+        energy = Axis(value: scene.energy)
     }
 
     /// Så högt att ingen del av staden syns. Då går den att byta.
     var aboveTown: Bool { pitch.value > 0.82 }
     func resting(at scene: SkyScene, light: Daylight) -> Bool {
         abs(pitch.value - scene.pitch(light)) < 0.001 && abs(pan.value - scene.pan) < 0.001 &&
-            abs(pitch.speed) < 0.001 && abs(northern.value - scene.northern) < 0.001
+            abs(pitch.speed) < 0.001 && abs(northern.value - scene.northern) < 0.001 &&
+            abs(energy.value - scene.energy) < 0.001
     }
 }
 
@@ -174,11 +182,12 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         render(commands, to: target, size: size, values)
         commands.present(drawable)
         commands.commit()
-        // Molnen driver långsamt och klarar sig med halva takten. Kameran får hela.
+        // Molnen driver långsamt och klarar sig med halva takten. Kameran och supernovan får hela.
         let moving = camera.map { !$0.resting(at: scene, light: light) } ?? true
+        let nova = (camera?.energy.value ?? 0) > 0.01
         let info = ProcessInfo.processInfo
         let tired = info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let pace = still ? 10 : moving ? (tired ? 60 : 120) : tired ? 15 : 30
+        let pace = still ? 10 : (moving || nova) ? (tired ? 60 : 120) : tired ? 15 : 30
         if view.preferredFramesPerSecond != pace { view.preferredFramesPerSecond = pace }
     }
 
@@ -206,8 +215,9 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         var values = Values()
         values.view = SIMD4(Float(size.width), Float(size.height), Float(still ? 300 : now - began), Float(camera.pitch.value))
         let north = Float(camera.northern.value)
+        let energy = Float(camera.energy.value)
         values.look = SIMD4(Float(camera.pan.value), Float(camera.dim.value), ready ? presence * (1 - north) : 0, shown?.ground ?? 0)
-        values.mood = SIMD4(light.night + (1 - light.night) * north, light.glow, north, 0)
+        values.mood = SIMD4(light.night + (1 - light.night) * north, light.glow, north, energy)
         values.zenith = SIMD4(light.zenith, 0)
         values.middle = SIMD4(light.middle, 0)
         values.horizon = SIMD4(light.horizon, 0)

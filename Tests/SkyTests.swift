@@ -32,8 +32,15 @@ import XCTest
         XCTAssertLessThan(camera.northern.value, 1)
         camera.jump(to: scene, light: light)
         XCTAssertEqual(camera.northern.value, 1)
-        camera.jump(to: SkyScene(place: .voice), light: light)
+        XCTAssertEqual(camera.energy.value, 0)
+        let working = SkyScene(place: .code, working: true)
+        camera.move(to: working, light: light, seconds: 0.4)
+        XCTAssertGreaterThan(camera.energy.value, 0.3)
+        camera.jump(to: working, light: light)
+        XCTAssertEqual(camera.energy.value, 1)
+        camera.jump(to: SkyScene(place: .voice, working: true), light: light)
         XCTAssertEqual(camera.northern.value, 0)
+        XCTAssertEqual(camera.energy.value, 0)
     }
 
     func testCameraLandsSoftlyWithoutPassingTheGoal() {

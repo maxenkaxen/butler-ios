@@ -44,49 +44,208 @@ static float3 ray(constant Values &v, float2 u) {
     return float3(d.x * cy + d.z * sy, d.y, d.z * cy - d.x * sy);
 }
 
-// Tunna veck av ljus med en ljusare underkant. Samma sken speglas i vattnet.
-static float3 curtain(float x, float h, float time) {
-    float shift = time * 0.045;
-    float bend = 0.042 * sin(7.5 * x + 0.8 * sin(shift)) + 0.018 * sin(16.0 * x - 0.6 * cos(shift));
-    float edge = 0.385 + 0.18 * x + bend + 0.024 * sin(shift + 2.0 * x);
-    float along = x + h * 0.12 + 0.012 * sin(h * 8.0 + shift);
-    float veil = noise(float2(along * 32.0 + shift, shift * 0.5));
-    float rays = 0.58 + 0.25 * veil + 0.17 * noise(float2(along * 137.0 - shift, h * 2.0));
-    float t = h - edge;
-    float trail = exp(-abs(t) * (t > 0.0 ? 8.0 : 30.0));
-    float seam = exp(-abs(t) * 55.0);
-    float echo = exp(-abs(t - 0.105 + 0.075 * sin(x * 4.0 - shift)) * 17.0);
-    float strength = rays * (0.68 + 0.32 * sin(5.5 * x + shift + 1.4));
-    float3 mint = float3(0.06, 0.43, 0.32) * (trail * 0.83 + seam * 0.24);
-    float3 blue = float3(0.07, 0.13, 0.31) * echo;
-    float3 violet = float3(0.16, 0.06, 0.23) * exp(-abs(t - 0.18) * 13.0);
-    return (mint + blue + violet) * strength * ramp(0.08, 0.2, h);
+static float2 rot2(float2 p, float a) { float c = cos(a), s = sin(a); return float2(p.x * c - p.y * s, p.x * s + p.y * c); }
+
+// Enkelt, stilla morker i Kod innan nagot jobb har satt igang.
+static float3 codeIdle(float2 p, float2 u, float time) {
+    float3 top = float3(0.025, 0.030, 0.046);
+    float3 low = float3(0.052, 0.068, 0.112);
+    float3 c = mix(low, top, ramp(0.0, 0.88, u.y));
+    float mist = layers3(p * 3.2 + float2(time * 0.04, -time * 0.03));
+    float breathe = 0.72 + 0.28 * sin(time * 0.7);
+    c += float3(0.11, 0.18, 0.36) * exp(-length(p - float2(0.0, -0.22)) * 3.8) * (0.35 + 0.35 * mist) * breathe * 0.28;
+    c += float3(0.24, 0.11, 0.06) * exp(-length(p - float2(0.0, -0.34)) * 5.2) * breathe * 0.16;
+    return c;
 }
 
-static float4 north(float3 d, float time) {
-    float x = 2.0 * d.x;
-    float h = abs(d.y);
-    float wave = 0.0;
-    if (d.y < 0.0) {
-        float depth = 1.0 / (0.055 + h);
-        wave = noise(float2(x * depth * 2.0, depth * 21.0 + time * 0.36)) - 0.5;
-        h += wave * 0.085;
-        x += wave * 0.025;
+// 1. Orange soluppgangsglod: mork himmel och het brinnande sol bakom dimma.
+static float3 sceneSolar(float2 p, float t) {
+    float2 drift = float2(sin(t * 0.7) * 0.025, cos(t * 0.55) * 0.02);
+    float2 q = p + drift;
+    float haze = layers3(q * 4.5 + float2(t * 0.35, -t * 0.28));
+    float rise = ramp(0.26, -0.32, q.y + (haze - 0.5) * 0.18);
+    float3 bg = mix(float3(0.03, 0.025, 0.028), float3(0.86, 0.20, 0.03), pow(max(rise, 0.0), 1.25));
+    bg += float3(1.0, 0.44, 0.10) * ramp(0.15, -0.22, q.y) * (0.42 + 0.45 * haze) * exp(-abs(q.x) * 1.4);
+    float2 sunPos = float2(sin(t * 0.9) * 0.02, 0.02 + sin(t * 0.8) * 0.025);
+    float d = length(q - sunPos);
+    float core = 1.0 - ramp(0.055, 0.115, d + (haze - 0.5) * 0.022);
+    float rim = exp(-abs(d - 0.088) * 24.0) * ramp(-0.04, 0.06, q.y - sunPos.y + 0.04);
+    float3 sun = float3(1.0, 0.91, 0.78) * core * 0.95 + float3(1.0, 0.42, 0.08) * rim * 0.85;
+    sun += float3(1.0, 0.52, 0.16) * exp(-d * 6.5) * 0.55;
+    return bg + sun * ramp(-0.08, 0.05, q.y - sunPos.y + 0.09);
+}
+
+// 2. Svepande orange och isbla horisontbage genom djup rymd.
+static float3 sceneArc(float2 p, float t) {
+    float sweep = sin(t * 0.85) * 0.05;
+    float2 center = float2(0.42 + sweep, -0.42 - sweep * 0.6);
+    float radius = 0.64;
+    float2 rel = p - center;
+    float d = length(rel) - radius;
+    float n = layers3(p * 6.0 + float2(-t * 0.55, t * 0.42)) - 0.5;
+    float arc = abs(d + n * 0.014);
+    float angle = atan2(rel.y, rel.x);
+    float crest = exp(-pow(max(abs(angle - (2.32 + sin(t * 1.1) * 0.14)), 0.0), 2.0) * 14.0);
+    float lower = ramp(2.15, 2.78, angle);
+    float3 glow = float3(0.98, 0.32, 0.06) * exp(-arc * (11.0 - lower * 4.5)) * (0.85 + 0.65 * lower);
+    glow += float3(1.0, 0.62, 0.26) * exp(-arc * 24.0) * 0.75;
+    glow += float3(0.68, 0.88, 1.0) * exp(-arc * 20.0) * crest * 1.35;
+    glow += float3(1.0, 0.98, 0.95) * exp(-arc * 42.0) * crest * 0.95;
+    float3 dark = mix(float3(0.02, 0.018, 0.022), float3(0.07, 0.025, 0.014), exp(-max(-d, 0.0) * 6.0) * lower);
+    return dark + glow;
+}
+
+// 3. Formorkelseklot med orange nederkant, bla ovankant och linsstrale.
+static float3 sceneEclipse(float2 p, float t) {
+    float2 center = float2(0.0, 0.015 + sin(t * 0.9) * 0.015);
+    float2 q = p - center;
+    float r = length(q);
+    float rad = 0.092;
+    float n = layers3(p * 5.0 + float2(t * 0.35, -t * 0.25));
+    float3 mist = mix(float3(0.022, 0.026, 0.036), float3(0.18, 0.40, 0.92), ramp(0.18, -0.28, p.y + (n - 0.5) * 0.12));
+    mist = mix(mist, float3(0.24, 0.19, 0.15), ramp(-0.22, -0.50, p.y) * 0.55);
+    float flare = exp(-abs(q.y + 0.018) * 30.0) * exp(-abs(q.x) * 4.2) * (0.9 + 0.25 * sin(t * 2.2));
+    float leftBurst = exp(-length(q - float2(-rad * 0.85, -0.022)) * 12.0);
+    float3 outside = mist + float3(0.65, 0.82, 1.0) * flare * 0.9 + float3(1.0, 0.94, 0.86) * leftBurst * 0.85;
+    outside += float3(1.0, 0.42, 0.10) * exp(-abs(r - rad) * 28.0) * ramp(0.02, -0.08, q.y) * 1.15;
+    outside += float3(0.35, 0.65, 1.0) * exp(-abs(r - rad) * 22.0) * ramp(-0.02, 0.08, q.y) * 0.85;
+
+    float2 spun = rot2(q, sin(t * 0.8) * 0.35);
+    float topBlue = ramp(-0.02, rad * 0.95, spun.y + spun.x * 0.45);
+    float botFire = ramp(0.01, rad * 0.98, -spun.y);
+    float edge = ramp(rad * 0.58, rad, r);
+    float3 orb = float3(0.035, 0.038, 0.048);
+    orb = mix(orb, float3(0.26, 0.54, 1.0), topBlue * (0.55 + 0.45 * edge));
+    orb += float3(1.0, 0.96, 0.90) * pow(max(topBlue * edge, 0.0), 2.0) * 0.65;
+    orb += float3(1.0, 0.42, 0.08) * pow(max(botFire * edge, 0.0), 1.4) * 1.25;
+    orb += float3(1.0, 0.93, 0.84) * exp(-length(q - float2(-rad * 0.72, -0.018)) * 22.0) * 0.85;
+
+    float inside = 1.0 - ramp(rad - 0.004, rad + 0.005, r);
+    return mix(outside, orb, inside);
+}
+
+// 4. Kromatisk ljuscirkel med safirbla, smaragd och varm persikoglod.
+static float3 sceneHalo(float2 p, float t) {
+    float2 q = p - float2(0.0, 0.01);
+    float r = length(q);
+    float a = atan2(q.y, q.x) + t * 0.95;
+    float swirl = layers3(rot2(q * 6.5, t * 0.45)) - 0.5;
+    float rad = 0.185 + swirl * 0.016;
+    float body = 1.0 - ramp(rad * 0.55, rad * 1.18, r);
+    float rim = exp(-abs(r - rad * 0.94) * 26.0);
+    float3 colBlue = float3(0.26, 0.50, 0.98);
+    float3 colMint = float3(0.44, 0.88, 0.72);
+    float3 colPeach = float3(1.0, 0.46, 0.20);
+    float wBlue = 0.5 + 0.5 * cos(a - 2.1);
+    float wMint = pow(max(0.5 + 0.5 * cos(a - 0.15), 0.0), 2.2);
+    float wPeach = pow(max(0.5 + 0.5 * cos(a + 1.05), 0.0), 1.6);
+    float3 spectrum = colBlue * (0.45 + 0.75 * wBlue) + colMint * wMint * 0.75 + colPeach * wPeach * 1.15;
+    float shade = ramp(-0.18, 0.10, q.x * 0.7 + q.y * 0.7 + 0.06);
+    float pinch = exp(-r * 13.0) * (0.85 + 0.25 * sin(t * 2.4));
+    float3 c = float3(0.025, 0.032, 0.056) + spectrum * body * (0.38 + 0.62 * shade);
+    c += (spectrum * 0.7 + float3(0.55, 0.75, 1.0) * 0.55) * rim * (0.45 + 0.75 * shade);
+    c += float3(1.0, 0.95, 0.92) * pinch * 0.95;
+    return c;
+}
+
+// 5. Snabb diagonal prismavirvel med blatt, vitt, orange och smaragd.
+static float3 sceneSwirl(float2 p, float t) {
+    float warp = (layers3(p * 4.5 + float2(t * 0.45, -t * 0.55)) - 0.5) * 0.045;
+    float curve = sin(p.y * 5.2 + t * 1.55) * 0.105 - p.y * 0.34 + warp;
+    float d = p.x - curve;
+    float band = exp(-abs(d) * 14.0);
+    float wide = exp(-abs(d) * 5.2);
+    float leftWing = exp(-abs(d + 0.065) * 7.5);
+    float rightEdge = exp(-abs(d - 0.046) * 26.0);
+    float mintBand = exp(-abs(d - 0.072) * 16.0) * ramp(0.18, -0.25, p.y);
+    float3 c = float3(0.028, 0.034, 0.055);
+    c += float3(0.22, 0.46, 0.96) * (leftWing * 0.95 + wide * 0.42);
+    c += float3(0.86, 0.95, 1.0) * band * 1.05;
+    c += float3(1.0, 0.38, 0.08) * rightEdge * 1.25;
+    c += float3(0.24, 0.76, 0.54) * mintBand * 0.85;
+    return c;
+}
+
+// 6. Bla manhorisont med lysande mane och skimrande ljusreflektion.
+static float3 sceneMoon(float2 p, float t) {
+    float curve = -0.02 - p.x * 0.30 - p.x * p.x * 1.35 + sin(t * 0.8) * 0.015;
+    float dy = p.y - curve;
+    float n = layers3(p * 5.5 + float2(t * 0.32, -t * 0.45));
+    float3 space = float3(0.020, 0.032, 0.062);
+    float below = ramp(0.02, -0.22, dy);
+    float rightSpread = ramp(-0.22, 0.16, p.x - p.y * 0.35);
+    float3 surface = mix(float3(0.025, 0.045, 0.10), float3(0.16, 0.44, 0.98), below * (0.35 + 0.75 * rightSpread));
+    float horizon = exp(-abs(dy) * 26.0);
+    float atmo = exp(-max(dy, 0.0) * 14.0);
+    float3 c = mix(space, surface, ramp(0.015, -0.02, dy));
+    c += float3(0.32, 0.66, 1.0) * atmo * (0.45 + 0.35 * n);
+    c += float3(0.78, 0.90, 1.0) * horizon * (0.85 + 0.35 * rightSpread);
+
+    float2 moonPos = float2(sin(t * 0.7) * 0.018, 0.055);
+    float2 mq = p - moonPos;
+    float mr = length(mq);
+    float mRad = 0.044;
+    float moonMask = 1.0 - ramp(mRad - 0.003, mRad + 0.004, mr);
+    float bite = ramp(-0.018, 0.028, mq.x * 0.75 - mq.y * 0.65 + 0.012);
+    float3 moonCol = mix(float3(0.14, 0.34, 0.76), float3(1.0, 0.96, 0.92), bite);
+    c = mix(c, moonCol, moonMask);
+    c += float3(0.45, 0.74, 1.0) * exp(-mr * 14.0) * 0.55;
+
+    float reflX = abs((p.x - moonPos.x) + dy * 0.24);
+    float refl = exp(-reflX * 22.0) * exp(-max(-dy, 0.0) * 5.2) * ramp(0.01, -0.03, dy);
+    c += float3(0.88, 0.94, 1.0) * refl * (0.85 + 0.25 * n);
+    return c;
+}
+
+static float3 pickScene(int idx, float2 p, float t) {
+    switch (idx) {
+        case 0: return sceneSolar(p, t);
+        case 1: return sceneArc(p, t);
+        case 2: return sceneEclipse(p, t);
+        case 3: return sceneHalo(p, t);
+        case 4: return sceneSwirl(p, t);
+        case 5: return sceneMoon(p, t);
+        default: return sceneSolar(p, t);
     }
-    float3 sky = mix(float3(0.26, 0.40, 0.53), float3(0.045, 0.075, 0.17), ramp(0.0, 0.70, h));
-    sky += curtain(x, h, time);
-    float peaks = layers3(float2(x * 9.0, 6.7));
-    float summit = 0.038 + 0.080 * peaks + 0.042 * sin(x * 9.5 + 2.5);
-    float ridge = 0.016 + 0.060 * layers3(float2(x * 6.4, 12.0)) + 0.028 * cos(x * 6.8 + 1.2);
-    float stone = 1.0 - ramp(summit - 0.002, summit + 0.002, h);
-    float shade = 1.0 - ramp(ridge - 0.002, ridge + 0.002, h);
-    float3 peak = mix(float3(0.09, 0.16, 0.29), float3(0.19, 0.30, 0.44), peaks);
-    sky = mix(sky, peak, stone);
-    sky = mix(sky, float3(0.048, 0.099, 0.175), shade);
-    if (d.y < 0.0) {
-        sky = mix(sky * (0.73 + wave * 0.32), float3(0.025, 0.067, 0.14), ramp(0.01, 0.34, h) * 0.75);
-    }
-    return float4(sky, max(max(stone, shade), 0.38));
+}
+
+// Cinematisk supernova i Kod-laget: lugn mork vila, sedan snabba morfade ljusscener nar jobbet kors.
+static float4 supernova(constant Values &v, float2 u, float time) {
+    float aspect = v.view.x / max(v.view.y, 1.0);
+    float2 p = float2((u.x - 0.5) * aspect - v.look.x * 0.16, u.y - 0.5);
+    float e = saturate(v.mood.w);
+    float3 calm = codeIdle(p, u, time);
+    if (e < 0.002) return float4(calm, 0.55);
+
+    float phase = time * 0.52;
+    float whole = floor(phase);
+    float f = fract(phase);
+    int i0 = int(fmod(whole, 6.0));
+    if (i0 < 0) i0 += 6;
+    int i1 = (i0 + 1) % 6;
+
+    float blend = ramp(0.40, 0.98, f);
+    float pulse = sin(blend * 3.14159265);
+    float2 drift = float2(sin(time * 1.15), cos(time * 0.92)) * 0.014;
+    float2 p0 = rot2(p, blend * 0.34) * (1.0 - blend * 0.18) + drift;
+    float2 p1 = rot2(p, -(1.0 - blend) * 0.34) * (1.0 + (1.0 - blend) * 0.18) - drift;
+    float3 c = mix(pickScene(i0, p0, time), pickScene(i1, p1, time), blend);
+
+    // Energipuls och chockvag mitt i varje snabba scenbyte.
+    float dist = length(p);
+    float ring = exp(-abs(dist - blend * 0.44) * 18.0) * pulse;
+    float flash = exp(-dist * 5.2) * pulse * pulse;
+    c += float3(1.0, 0.62, 0.30) * ring * 0.32 + float3(0.84, 0.92, 1.0) * flash * 0.38;
+
+    // Explosiv tandning nar kodjobbet drar igang fran vila.
+    float ignite = e * (1.0 - e) * 4.0;
+    float wave = exp(-abs(dist - e * 0.52) * 15.0) * ignite;
+    c += float3(1.0, 0.56, 0.24) * wave * 0.62 + float3(0.88, 0.94, 1.0) * exp(-dist * 6.0) * ignite * 0.42;
+
+    float reveal = ramp(0.0, 1.0, e * 1.35 - dist * 0.55);
+    c = mix(calm, c, reveal);
+    c = c / (1.0 + c * 0.28);
+    return float4(c, mix(0.55, 0.90, reveal));
 }
 
 // Luften, molnen och havet. Alfa ar hur mycket moln som skymmer stjarnorna.
@@ -95,7 +254,7 @@ fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
     float2 u = float2(in.position.x / size.x, 1.0 - in.position.y / size.y);
     float time = v.view.z;
     float3 d = ray(v, u);
-    if (v.mood.z > 0.999) return north(d, time);
+    if (v.mood.z > 0.999) return supernova(v, u, time);
     float e = max(d.y, 0.0);
     float3 c = glowing(v, e, d.x);
     float cover = 1.0;
@@ -127,7 +286,7 @@ fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
         c += v.horizon.rgb * v.mood.y * ramp(0.12, 0.46, w) * 0.26 * exp(-d.x * d.x * 7.0) * (1.0 - ramp(0.0, 0.42, z));
         c = mix(glowing(v, 0.0, d.x) * 0.93, c, ramp(0.0, 0.018, z));
     }
-    if (v.mood.z > 0.001) return mix(float4(c, cover), north(d, time), v.mood.z);
+    if (v.mood.z > 0.001) return mix(float4(c, cover), supernova(v, u, time), v.mood.z);
     return float4(c, cover);
 }
 
@@ -184,7 +343,19 @@ fragment float4 town(Corner in [[stage_in]], constant Values &v [[buffer(0)]],
     }
     float bright = dot(c, float3(0.3, 0.59, 0.11));
     c = mix(c, c * mix(mix(0.80, 0.60, ramp(0.3, 0.8, bright)), 0.92, night), dim * ramp(0.02, 0.55, 1.0 - u.y));
-    c += (hash(in.position.xy + fract(time)) - 0.5) / 200.0;
+    if (v.mood.z > 0.001) {
+        // Mjuk lasbarhetsdampning pa de allra ljusaste supernovakarnorna och skarpt 35mm-filmkorn i 24fps.
+        c *= 1.0 - 0.22 * v.mood.z * saturate(v.mood.w) * ramp(0.45, 0.95, bright);
+        float frame = floor(time * 24.0);
+        float g1 = hash(in.position.xy + float2(frame * 17.13, frame * 31.71)) - 0.5;
+        float g2 = hash(floor(in.position.xy * 0.5) + float2(frame * 9.37, frame * 53.19)) - 0.5;
+        float grain = g1 * 0.68 + g2 * 0.32;
+        float weight = 0.55 + 0.55 * (1.0 - abs(saturate(bright) * 2.0 - 1.0));
+        float strength = mix(0.075, 0.155, saturate(v.mood.w));
+        c = saturate(c + grain * strength * weight * v.mood.z);
+    } else {
+        c += (hash(in.position.xy + fract(time)) - 0.5) / 200.0;
+    }
     return float4(c, 1.0);
 }
 """

@@ -150,7 +150,15 @@ final class CodeWorkspace {
     private(set) var selected: CodeProject?
     private(set) var ready = true
     private(set) var saving = false
+    private(set) var starting = false
     private(set) var loading = false
+
+    /// Sant medan en koduppgift håller på att startas eller körs, så bakgrunden tänder supernovan direkt.
+    var working: Bool {
+        if starting { return true }
+        if let selected { return selected.running }
+        return projects?.contains(where: \.running) == true
+    }
     var problem: String?
     var search = ""
     var panel: CodePanel? {
@@ -191,6 +199,7 @@ final class CodeWorkspace {
         problem = nil
         ready = true
         saving = false
+        starting = false
         opening = false
         loading = false
         needsReload = false
@@ -341,6 +350,8 @@ final class CodeWorkspace {
         let prompt = draft
         guard let selected, selected.id == id, !selected.running, prompt.utf16.count <= 8000,
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        starting = true
+        defer { starting = false }
         let ok = await save("run", project: selected, fields: ["prompt": prompt], at: server)
         if ok, drafts[id] == prompt { drafts[id] = nil }
     }

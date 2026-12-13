@@ -21,7 +21,7 @@ struct RootView: View {
             let open = x / menu
             let keyboard = space.safeAreaInsets.bottom > 100
             ZStack(alignment: .leading) {
-                SkyView(scene: SkyScene(place: place, city: chat.screen == .code ? nil : chat.city, menu: open, typing: keyboard)).ignoresSafeArea()
+                SkyView(scene: SkyScene(place: place, city: chat.screen == .code ? nil : chat.city, menu: open, typing: keyboard, working: chat.screen == .code && chat.code.working)).ignoresSafeArea()
                 // Menyn och chatten sitter ihop och glider förbi som när kameran vrids åt sidan.
                 SideMenu(chat: chat)
                     .frame(width: menu)
