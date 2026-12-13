@@ -19,6 +19,23 @@ import XCTest
         XCTAssertEqual(Daylight.at(12).view, 0)
     }
 
+    func testCodeHasItsOwnSkyAndReturnsToChat() {
+        let scene = SkyScene(place: .code)
+        let light = Daylight.at(12)
+        XCTAssertEqual(scene.pitch(light), scene.pitch(.at(23)))
+        XCTAssertLessThan(SkyScene(place: .code, typing: true).pitch(light), scene.pitch(light))
+        var camera = Camera()
+        camera.jump(to: SkyScene(), light: light)
+        XCTAssertEqual(camera.northern.value, 0)
+        camera.move(to: scene, light: light, seconds: 0.12)
+        XCTAssertGreaterThan(camera.northern.value, 0)
+        XCTAssertLessThan(camera.northern.value, 1)
+        camera.jump(to: scene, light: light)
+        XCTAssertEqual(camera.northern.value, 1)
+        camera.jump(to: SkyScene(place: .voice), light: light)
+        XCTAssertEqual(camera.northern.value, 0)
+    }
+
     func testCameraLandsSoftlyWithoutPassingTheGoal() {
         let light = Daylight.at(12)
         let scene = SkyScene(city: .rome)

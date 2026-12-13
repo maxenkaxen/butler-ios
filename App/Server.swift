@@ -46,6 +46,17 @@ enum Brain: String, CaseIterable, Identifiable {
         case .gemini: "Gemini"
         }
     }
+    /// Samma namn i modellväljaren och under rutinerna.
+    static func displayName(_ id: String) -> String {
+        if let company = Brain(rawValue: id) { return company.name }
+        for company in allCases {
+            if let model = company.models.first(where: { $0.id == id }) {
+                return "\(company.name) \(model.name)"
+            }
+        }
+        return id
+    }
+
     /// Det som väljs tills Max trycker på ett annat: samma modell som Butlern annars använder hos företaget.
     var usual: BrainModel? { self == .gpt ? models.last : models.first }
     var models: [BrainModel] {
@@ -228,6 +239,24 @@ struct Server: Codable, Equatable {
     func delete(routine: String) async throws { try await load("DELETE", "/api/routines/\(routine)") }
 
     func ongoing() async throws -> OngoingSnapshot { try await get("/api/ongoing") }
+
+    func call(_ text: String, history: [CallPair], localVoice: Bool) async throws -> CallReply {
+        let earlier = history.suffix(6).map { ["question": $0.question, "answer": $0.answer] }
+        let body: [String: Any] = ["text": text, "history": earlier, "localVoice": localVoice]
+        let result = try await load("POST", "/api/call", body)
+        return try JSONDecoder().decode(CallReply.self, from: result)
+    }
+
+    func projects() async throws -> [CodeProject] { try await get("/api/code") }
+    func project(_ id: String) async throws -> CodeProject { try await get("/api/code/\(id)") }
+    func archive(_ project: CodeProject) async throws -> Data {
+        try await load("GET", "/api/code/\(project.id)/archive?revision=\(project.revision)")
+    }
+    func updateCode(_ id: String?, _ body: [String: Any]) async throws -> CodeProject? {
+        let path = id.map { "/api/code/\($0)" } ?? "/api/code"
+        let data = try await load("POST", path, body)
+        return try JSONDecoder().decode(CodeProject?.self, from: data)
+    }
     func stop(job: Int) async throws -> OngoingSnapshot {
         try JSONDecoder().decode(OngoingSnapshot.self, from: await load("POST", "/api/ongoing/jobs/\(job)/stop"))
     }

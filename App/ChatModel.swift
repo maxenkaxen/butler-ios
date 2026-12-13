@@ -22,13 +22,15 @@ final class Errand {
 
 @MainActor @Observable
 final class ChatModel {
-    enum Screen: Hashable { case chat, ongoing }
+    enum Screen: Hashable { case chat, code }
 
     private(set) var server: Server?
     var problem: String?
     let demo: Bool
-    /// Växlaren högst upp: chatten eller översikten Pågår.
+    /// Pågår öppnas separat från menyn så man kan återgå till sitt projekt.
     var screen = Screen.chat
+    var showOngoing = false
+    let code = CodeWorkspace()
 
     // Chatten som är öppen
     /// Huvudchatten, en tråds id, eller nil för en ny chatt som inte har något meddelande än.
@@ -53,6 +55,7 @@ final class ChatModel {
     /// Mejl som Max har ändrat men inte skickat än.
     private(set) var edits: [Card.ID: Mail] = [:]
     let routines = RoutineList()
+    private(set) var routineVersion = 0
     let ongoing = OngoingList()
 
     // Städerna
@@ -60,7 +63,7 @@ final class ChatModel {
     private var nextCity = City.rome
     func city(of thread: String) -> City { cities[thread] ?? City.of(thread) }
     /// Staden i den öppna chatten. Huvudchatten har ingen, där är det himmel och hav.
-    var city: City? { open == Server.main ? nil : open.map(city(of:)) ?? nextCity }
+    var city: City? { self.open == Server.main ? nil : self.open.map(city(of:)) ?? nextCity }
 
     // Sidomenyn
     var menuOpen = false
@@ -122,14 +125,17 @@ final class ChatModel {
                 let lines = try await server.events()
                 try await refresh()
                 await reloadMenu()
-                if screen == .ongoing { reloadOngoingSoon() }
+                if menuOpen { routineVersion += 1 }
+                if showOngoing { reloadOngoingSoon() }
+                if screen == .code { code.reloadSoon(from: server) }
                 problem = nil
                 for try await line in lines {
                     guard let event = ServerEvent(line: line) else { continue }
                     handle(event)
                     if event.type == "ongoing" { reloadOngoingSoon() }
+                    if event.type == "code", screen == .code { code.reloadSoon(from: server) }
                     if event.type == "threads" || event.type == "message" {
-                        let read = visible && event.message?.role == "assistant" && event.bot == open
+                        let read = reading && event.message?.role == "assistant" && event.bot == open
                         reloadMenuSoon(read: read ? open : nil)
                     }
                 }
@@ -155,7 +161,7 @@ final class ChatModel {
             if !visible { openedAt = .now }
             visible = true
             // Svar som kom medan appen låg i bakgrunden ses först nu.
-            if holding, let server, let open { Task { await server.markRead(open) } }
+            if holding, reading, let server, let open { Task { await server.markRead(open) } }
             Island.shared.clear()
         case .inactive:
             // Skickas meddelandet fortfarande har servern inget att svara på än. Då startar väntan i deliver.
@@ -210,7 +216,7 @@ final class ChatModel {
                 working = true
                 doing = turn.1 ?? (turn.0 == "work" ? "Jobbar på det" : nil)
             } else { rest() }
-            if visible { await server.markRead(open) }
+            if reading { await server.markRead(open) }
         } catch ServerError.missing {
             // Tråden raderades på ett annat ställe.
             if here == visit, open != Server.main { go(Server.main) }
@@ -229,9 +235,16 @@ final class ChatModel {
         }
     }
 
+    private var reading: Bool { visible && screen == .chat && !showOngoing && !Voice.shared.inCall }
+
+    func markVisibleChat() {
+        guard reading, let open, !demo else { return }
+        reloadMenuSoon(read: open)
+    }
+
     private func reloadMenu() async {
         guard let server else { return }
-        if let status = try? await server.mainStatus() { mainUnread = open == Server.main ? 0 : status.unread }
+        if let status = try? await server.mainStatus() { mainUnread = reading && open == Server.main ? 0 : status.unread }
         do {
             threads = try await server.threads()
             threadsReady = true
@@ -239,15 +252,16 @@ final class ChatModel {
     }
 
     private func reloadOngoingSoon() {
-        guard let server, screen == .ongoing else { return }
+        guard let server, showOngoing || menuOpen else { return }
         ongoingReload?.cancel()
         ongoingReload = Task {
             try? await Task.sleep(for: .milliseconds(150))
-            if !Task.isCancelled, screen == .ongoing { await ongoing.load(from: server) }
+            if !Task.isCancelled, showOngoing || menuOpen { await ongoing.load(from: server) }
         }
     }
 
     func handle(_ event: ServerEvent) {
+        if event.type == "routines" { routineVersion += 1; return }
         if let card = event.card { return put(card) }
         guard let open, event.bot == open else { return }
         if event.type != "doing" { heard += 1 }
@@ -285,7 +299,7 @@ final class ChatModel {
         }
         let row = ChatRow(message)
         if message.role == "assistant" {
-            if working { landing = row.id }
+            if working, screen == .chat, !showOngoing, !Voice.shared.inCall { landing = row.id }
             if !visible { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text)) }
             rest()
         }
@@ -320,6 +334,7 @@ final class ChatModel {
     /// Öppnar huvudchatten eller en tråd. Nil börjar en ny chatt.
     func go(_ chat: String?) {
         menuOpen = false
+        showOngoing = false
         screen = .chat
         guard chat == nil || chat != open else { return }
         if let open { cache[open] = rows }
@@ -525,6 +540,9 @@ final class ChatModel {
         edits = [:]
         routines.clear()
         ongoing.clear()
+        showOngoing = false
+        code.clear()
+        Voice.shared.hangUp()
         screen = .chat
         threads = []
         landing = nil

@@ -44,12 +44,58 @@ static float3 ray(constant Values &v, float2 u) {
     return float3(d.x * cy + d.z * sy, d.y, d.z * cy - d.x * sy);
 }
 
+// Tunna veck av ljus med en ljusare underkant. Samma sken speglas i vattnet.
+static float3 curtain(float x, float h, float time) {
+    float shift = time * 0.045;
+    float bend = 0.042 * sin(7.5 * x + 0.8 * sin(shift)) + 0.018 * sin(16.0 * x - 0.6 * cos(shift));
+    float edge = 0.385 + 0.18 * x + bend + 0.024 * sin(shift + 2.0 * x);
+    float along = x + h * 0.12 + 0.012 * sin(h * 8.0 + shift);
+    float veil = noise(float2(along * 32.0 + shift, shift * 0.5));
+    float rays = 0.58 + 0.25 * veil + 0.17 * noise(float2(along * 137.0 - shift, h * 2.0));
+    float t = h - edge;
+    float trail = exp(-abs(t) * (t > 0.0 ? 8.0 : 30.0));
+    float seam = exp(-abs(t) * 55.0);
+    float echo = exp(-abs(t - 0.105 + 0.075 * sin(x * 4.0 - shift)) * 17.0);
+    float strength = rays * (0.68 + 0.32 * sin(5.5 * x + shift + 1.4));
+    float3 mint = float3(0.06, 0.43, 0.32) * (trail * 0.83 + seam * 0.24);
+    float3 blue = float3(0.07, 0.13, 0.31) * echo;
+    float3 violet = float3(0.16, 0.06, 0.23) * exp(-abs(t - 0.18) * 13.0);
+    return (mint + blue + violet) * strength * ramp(0.08, 0.2, h);
+}
+
+static float4 north(float3 d, float time) {
+    float x = 2.0 * d.x;
+    float h = abs(d.y);
+    float wave = 0.0;
+    if (d.y < 0.0) {
+        float depth = 1.0 / (0.055 + h);
+        wave = noise(float2(x * depth * 2.0, depth * 21.0 + time * 0.36)) - 0.5;
+        h += wave * 0.085;
+        x += wave * 0.025;
+    }
+    float3 sky = mix(float3(0.26, 0.40, 0.53), float3(0.045, 0.075, 0.17), ramp(0.0, 0.70, h));
+    sky += curtain(x, h, time);
+    float peaks = layers3(float2(x * 9.0, 6.7));
+    float summit = 0.038 + 0.080 * peaks + 0.042 * sin(x * 9.5 + 2.5);
+    float ridge = 0.016 + 0.060 * layers3(float2(x * 6.4, 12.0)) + 0.028 * cos(x * 6.8 + 1.2);
+    float stone = 1.0 - ramp(summit - 0.002, summit + 0.002, h);
+    float shade = 1.0 - ramp(ridge - 0.002, ridge + 0.002, h);
+    float3 peak = mix(float3(0.09, 0.16, 0.29), float3(0.19, 0.30, 0.44), peaks);
+    sky = mix(sky, peak, stone);
+    sky = mix(sky, float3(0.048, 0.099, 0.175), shade);
+    if (d.y < 0.0) {
+        sky = mix(sky * (0.73 + wave * 0.32), float3(0.025, 0.067, 0.14), ramp(0.01, 0.34, h) * 0.75);
+    }
+    return float4(sky, max(max(stone, shade), 0.38));
+}
+
 // Luften, molnen och havet. Alfa ar hur mycket moln som skymmer stjarnorna.
 fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
     float2 size = floor(v.view.xy * 0.42);
     float2 u = float2(in.position.x / size.x, 1.0 - in.position.y / size.y);
     float time = v.view.z;
     float3 d = ray(v, u);
+    if (v.mood.z > 0.999) return north(d, time);
     float e = max(d.y, 0.0);
     float3 c = glowing(v, e, d.x);
     float cover = 1.0;
@@ -81,6 +127,7 @@ fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
         c += v.horizon.rgb * v.mood.y * ramp(0.12, 0.46, w) * 0.26 * exp(-d.x * d.x * 7.0) * (1.0 - ramp(0.0, 0.42, z));
         c = mix(glowing(v, 0.0, d.x) * 0.93, c, ramp(0.0, 0.018, z));
     }
+    if (v.mood.z > 0.001) return mix(float4(c, cover), north(d, time), v.mood.z);
     return float4(c, cover);
 }
 

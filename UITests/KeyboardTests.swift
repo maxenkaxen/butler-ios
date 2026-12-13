@@ -25,6 +25,12 @@ import XCTest
         sleep(1)
     }
 
+    private func expanded(_ input: XCUIElement, resting: CGRect, line: UInt = #line) {
+        XCTAssertGreaterThan(input.frame.width, resting.width + 38, "Skrivfältet ska bli bredare", line: line)
+        let gap = app.keyboards.firstMatch.frame.minY - app.buttons["Prata"].frame.maxY
+        XCTAssert((0...15).contains(gap), "Glapp till tangentbordet \(gap)", line: line)
+    }
+
     func testChatAndKeyboard() {
         app.launchArguments = ["-demo", "-lang"]
         app.launch()
@@ -36,6 +42,7 @@ import XCTest
         field.tap()
         keyboard(true, "trycket ska öppna tangentbordet")
         newestIsJustAboveTheField("2-tangentbord")
+        expanded(field, resting: resting)
         XCTAssertEqual(field.frame.height, resting.height, accuracy: 1)
         app.typeText("Hej du")
         newestIsJustAboveTheField("3-skrivet")
@@ -44,6 +51,7 @@ import XCTest
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3)).tap()
         keyboard(false, "ett tryck utanför ska stänga tangentbordet")
         newestIsJustAboveTheField("4-tryckt-bort")
+        XCTAssertEqual(field.frame.width, resting.width, accuracy: 1)
         XCTAssertEqual(field.frame.minY, resting.minY, accuracy: 1)
 
         field.tap()
@@ -52,6 +60,7 @@ import XCTest
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.95)), withVelocity: 400, thenHoldForDuration: 0.1)
         keyboard(false, "ett drag neråt ska stänga tangentbordet")
         shot("5-dragen-bort")
+        XCTAssertEqual(field.frame.width, resting.width, accuracy: 1)
         XCTAssertEqual(field.frame.minY, resting.minY, accuracy: 1)
 
         // Draget rullade listan en bit. Nästa gång tangentbordet kommer ska det senaste ändå synas.
@@ -86,6 +95,28 @@ import XCTest
         sleep(2)
         XCTAssertLessThan(app.staticTexts["Nytt"].frame.maxY, field.frame.minY)
         shot("7-skickat")
+    }
+
+    func testJumpIsCenteredAndWaitsForALongerScroll() {
+        app.launchArguments = ["-demo", "-lang", "-klockan", "18.6"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        let jump = app.buttons["Hoppa längst ner"]
+        XCTAssertFalse(jump.exists)
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
+        let small = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54))
+        from.press(forDuration: 0.08, thenDragTo: small, withVelocity: 180, thenHoldForDuration: 0.35)
+        XCTAssertFalse(jump.exists)
+        shot("35-kort-rullning")
+        app.swipeDown()
+        XCTAssert(jump.waitForExistence(timeout: 4))
+        XCTAssertEqual(jump.frame.midX, app.frame.midX, accuracy: 3)
+        XCTAssertLessThan(jump.frame.maxY, field.frame.minY)
+        shot("36-mittpil")
+        jump.tap()
+        XCTAssert(jump.waitForNonExistence(timeout: 4))
+        sleep(1)
+        newestIsJustAboveTheField("37-till-slutet")
     }
 
     func testLongAnswerIsReadFromTheTop() {
@@ -188,6 +219,8 @@ import XCTest
         app.buttons["Rutiner"].tap()
         let mine = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Påminn mig om gymväskan")).firstMatch
         XCTAssert(mine.waitForExistence(timeout: 4))
+        XCTAssert(mine.label.contains("Gemini Neon"))
+        XCTAssert(mine.label.contains("Reserv senast · ChatGPT 6.3 Astra"))
         sleep(2)
         shot("21-rutiner")
         let report = app.switches["Morgonrapport"]
@@ -253,6 +286,7 @@ import XCTest
         XCTAssert(last.waitForExistence(timeout: 8))
         sleep(1)
 
+        app.buttons["Meny"].tap()
         let ongoingTab = app.buttons["Pågår"]
         XCTAssert(ongoingTab.waitForExistence(timeout: 4))
         ongoingTab.tap()
@@ -296,16 +330,88 @@ import XCTest
         XCTAssert(app.buttons["Kör om"].waitForNonExistence(timeout: 4))
         XCTAssert(app.buttons["Stoppa Kolla väder och packlista"].waitForExistence(timeout: 4))
 
-        app.buttons["Chatt"].tap()
+        app.buttons["Stäng"].tap()
         XCTAssert(last.waitForExistence(timeout: 4))
 
-        // Svep åt vänster i chatten ska glida till Pågår, och åt höger tillbaka.
+        // Svep åt vänster i chatten ska glida till Kod, och åt höger tillbaka.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
-        XCTAssert(app.staticTexts["Aktiva bevakningar"].waitForExistence(timeout: 4))
+        XCTAssert(app.buttons["Min väderapp"].waitForExistence(timeout: 4))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
         XCTAssert(last.waitForExistence(timeout: 4))
+    }
+
+    func testCallIsSeparateFromChat() {
+        app.launchArguments = ["-demo", "-lang", "-klockan", "18.6"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        app.buttons["Lägg till bild"].tap()
+        app.buttons["Starta röstsamtal"].tap()
+        let hangUp = app.buttons["Lägg på"]
+        XCTAssert(hangUp.waitForExistence(timeout: 5))
+        XCTAssertFalse(field.isHittable)
+        let pause = app.buttons["Pausa samtalet"]
+        XCTAssert(pause.waitForExistence(timeout: 4))
+        pause.tap()
+        let resume = app.buttons["Fortsätt samtalet"]
+        XCTAssert(resume.waitForExistence(timeout: 3))
+        shot("33-samtal-pausat")
+        resume.tap()
+        let interrupt = app.buttons["Avbryt svaret och prata"]
+        XCTAssert(interrupt.waitForExistence(timeout: 8))
+        shot("34-samtal-svar")
+        interrupt.tap()
+        XCTAssert(pause.waitForExistence(timeout: 4))
+        hangUp.tap()
+        XCTAssert(hangUp.waitForNonExistence(timeout: 4))
+        XCTAssert(last.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["Är det här ett röstsamtal?"].exists)
+    }
+
+    func testCodeProjectConversation() {
+        app.launchArguments = ["-demo", "-lang", "-klockan", "18.6"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        app.buttons["Kod"].tap()
+        let weather = app.buttons["Min väderapp"]
+        XCTAssert(weather.waitForExistence(timeout: 4))
+        shot("30-projekt")
+        weather.tap()
+        let menu = app.buttons["Projektmeny"]
+        XCTAssert(menu.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["Bygg"].exists || app.buttons["Granska"].exists || app.buttons["Planera"].exists)
+        XCTAssertFalse(app.staticTexts["Gemini Neon"].exists || app.staticTexts["ChatGPT 6.3 Astra"].exists)
+        menu.tap()
+        app.buttons["Ändra team och namn"].tap()
+        let helper = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Neon")).firstMatch
+        XCTAssert(helper.waitForExistence(timeout: 4))
+        XCTAssertTrue(helper.isSelected)
+        helper.tap()
+        app.buttons["Klar"].tap()
+        let job = app.descendants(matching: .any).matching(identifier: "koduppgift").firstMatch
+        XCTAssert(job.waitForExistence(timeout: 4))
+        let resting = job.frame
+        job.tap()
+        keyboard(true, "skriv i Kod")
+        expanded(job, resting: resting)
+        shot("30-kod-tangentbord")
+        app.typeText("Byt hälsning")
+        app.buttons["Starta uppgift"].tap()
+        XCTAssert(app.staticTexts["Jag har kortat hälsningen."].waitForExistence(timeout: 5))
+        XCTAssert(job.exists)
+        XCTAssertFalse(app.buttons["Visa ändringar"].exists || app.buttons["Spara i projekt"].exists)
+        shot("31-kodsvar")
+        menu.tap()
+        XCTAssert(app.buttons["Ångra filändring"].waitForExistence(timeout: 4))
+        for label in ["Spara i projekt", "Förkasta förslag", "Visa svar och råd", "Filer", "Visa ändringar"] {
+            XCTAssertFalse(app.buttons[label].exists)
+        }
+        shot("32-projektmeny")
+        app.buttons["Ångra filändring"].tap()
+        app.alerts.buttons["Ångra"].tap()
+        XCTAssert(app.staticTexts["Ångrat"].waitForExistence(timeout: 4))
+        XCTAssert(job.waitForExistence(timeout: 4))
     }
 
     func testChatDetails() {

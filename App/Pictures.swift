@@ -98,7 +98,9 @@ struct PhotoView<Content: View>: View {
             do {
                 image = try await Pictures.shared.load(photo, from: server)
             } catch ServerError.missing {
-                problem = "Bilden finns inte kvar. Butlern sparar bilder i en vecka."
+                problem = photo.file?.hasPrefix("/api/files/code/") == true
+                    ? "Förhandsvisningen finns inte kvar."
+                    : "Bilden finns inte kvar. Butlern sparar bilder i en vecka."
             } catch {
                 if !Task.isCancelled { problem = "Bilden gick inte att hämta." }
             }
@@ -111,6 +113,7 @@ struct PhotoPile: View {
     let photos: [Photo]
     let server: Server?
     var mine = false
+    var portrait = false
     @State private var open: Photo?
     @Namespace private var zoom
 
@@ -119,7 +122,10 @@ struct PhotoPile: View {
     private static let across: [CGFloat] = [0, 142, 66]
     private static let down: [CGFloat] = [4, 34, 78]
     private var several: Bool { photos.count > 1 }
-    private var card: CGSize { several ? CGSize(width: 204, height: 176) : CGSize(width: 262, height: 190) }
+    private var card: CGSize {
+        if several { return CGSize(width: 204, height: 176) }
+        return portrait ? CGSize(width: 166, height: 290) : CGSize(width: 262, height: 190)
+    }
     private var height: CGFloat { several ? card.height + (photos.count > 2 ? 86 : 42) : card.height }
 
     var body: some View {

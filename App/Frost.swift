@@ -71,11 +71,11 @@ private extension View {
     func roundButton() -> some View { frame(width: 44, height: 44).frost(Circle(), white: 0.3).contentShape(.circle) }
 }
 
-/// Knapparna högst upp: menyn till vänster, växlaren Chatt | Pågår i mitten och ny chatt till höger.
+/// Samma plats för ny chatt och nytt projekt.
 struct TopBar: View {
     @Bindable var chat: ChatModel
 
-    private var news: Bool { chat.mainUnread > 0 || chat.threads.contains { $0.unread > 0 && $0.id != chat.open } }
+    private var news: Bool { chat.mainUnread > 0 || chat.threads.contains { $0.unread > 0 && ($0.id != chat.open || chat.screen == .code) } }
 
     var body: some View {
         HStack {
@@ -90,7 +90,19 @@ struct TopBar: View {
             }
             .accessibilityLabel(news ? "Meny, något är oläst" : "Meny")
             Spacer(minLength: 8)
-            if chat.screen == .chat, chat.threadsReady, chat.open != nil {
+            if chat.screen == .code {
+                Button {
+                    if chat.code.selected == nil { chat.code.newProject() }
+                    else { chat.code.back() }
+                } label: {
+                    Image(systemName: chat.code.selected == nil ? "folder.badge.plus" : "folder")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Color.ink)
+                        .roundButton()
+                }
+                .disabled(!chat.code.ready || chat.code.saving || (chat.code.loading && chat.code.selected == nil))
+                .accessibilityLabel(chat.code.selected == nil ? "Nytt projekt" : "Alla projekt")
+            } else if chat.threadsReady, chat.open != nil {
                 Button { chat.go(nil) } label: {
                     Image(systemName: "square.and.pencil")
                         .font(.system(size: 17, weight: .medium))
@@ -105,7 +117,7 @@ struct TopBar: View {
             }
         }
         .overlay {
-            Pills(choices: [(ChatModel.Screen.chat, "Chatt"), (.ongoing, "Pågår")], choice: $chat.screen)
+            Pills(choices: [(ChatModel.Screen.chat, "Chatt"), (.code, "Kod")], choice: $chat.screen)
         }
         .buttonStyle(Press())
         .padding(.horizontal, 16)

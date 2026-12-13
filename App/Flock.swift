@@ -31,7 +31,13 @@ struct Letters {
                 ink.append(CGPoint(x: CGFloat(x) / 2, y: CGFloat(y) / 2))
             }
         }
-        points = Array(ink.shuffled().prefix(count))
+        // Vi behöver bara blanda de punkter som faktiskt får en fågel.
+        let needed = min(ink.count, count)
+        for i in 0..<needed {
+            let index = Int.random(in: i..<ink.count)
+            ink.swapAt(i, index)
+        }
+        points = Array(ink.prefix(needed))
     }
 }
 

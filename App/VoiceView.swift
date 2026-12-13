@@ -27,6 +27,8 @@ final class VoiceFlock {
     }
 
     private(set) var words: [Word] = []
+    private var measured: [String: [(text: String, width: CGFloat)]] = [:]
+    private var measuredWidth: CGFloat = 0
     private var flock: [Bird] = []
     private var began = Date.now
     private var previous = Date.now
@@ -36,6 +38,7 @@ final class VoiceFlock {
 
     func start(from source: CGPoint, now: Date = .now) {
         words = []
+        measured.removeAll()
         left = nil
         lift = 0
         level = 0
@@ -51,14 +54,51 @@ final class VoiceFlock {
         }
     }
 
+    /// Dela långa ord vid en teckengräns, bara när vi ritar dem. Talets text är orörd.
+    @MainActor private func pieces(_ word: String, available: CGFloat) -> [(text: String, width: CGFloat)] {
+        if let result = measured[word] { return result }
+        func measure(_ part: String) -> CGFloat {
+            ceil((part as NSString).size(withAttributes: [.font: Self.uiFont]).width)
+        }
+        let wide = measure(word)
+        if wide <= available {
+            measured[word] = [(word, wide)]
+            return [(word, wide)]
+        }
+        var result: [(text: String, width: CGFloat)] = []
+        var part = ""
+        for symbol in word {
+            let next = part + String(symbol)
+            if !part.isEmpty, measure(next) > available {
+                result.append((part, min(available, measure(part))))
+                part = String(symbol)
+            } else { part = next }
+        }
+        if !part.isEmpty { result.append((part, min(available, measure(part)))) }
+        measured[word] = result
+        return result
+    }
+
     /// Byter ut det som har ändrats och skriver det som är nytt.
     @MainActor func hear(_ heard: [String], width: CGFloat, now: Date = .now) {
+        let available = width - 2 * Self.margin
+        guard available > 0 else { return }
+        if width != measuredWidth || heard.isEmpty {
+            measured.removeAll()
+            measuredWidth = width
+        }
+        if heard.isEmpty { lift = 0 }
         let t = now.timeIntervalSince(began)
-        words.removeLast(max(0, words.count - heard.count))
-        for (i, text) in heard.enumerated() {
-            if i < words.count, words[i].text == text { continue }
-            let wide = (text as NSString).size(withAttributes: [.font: Self.uiFont]).width
-            let points = Letters(Text(text).font(Self.font), width: ceil(wide) + 4, count: 400).points
+        let display = heard.flatMap { pieces($0, available: available) }
+        words.removeLast(max(0, words.count - display.count))
+        let first = max(0, display.count - 2 * (Self.birds / Self.writers))
+        for (i, part) in display.enumerated() {
+            let (text, wide) = part
+            if i < words.count, words[i].text == text, words[i].width == wide {
+                if i < first, !words[i].points.isEmpty { words[i].points = [] }
+                continue
+            }
+            let points = i < first ? [] : Letters(Text(text).font(Self.font), width: wide + 4, count: Self.writers).points
             if i < words.count {
                 words[i].text = text
                 words[i].width = wide
@@ -198,9 +238,10 @@ final class VoiceFlock {
         guard opacity > 0 else { return }
         var ink = context
         ink.addFilter(.shadow(color: .black.opacity(0.35), radius: 4, y: 1))
-        for word in words {
+        for word in words.reversed() {
             let y = origin.y + word.place.y
             // Rader som har skjutits upp i flocken tonas bort.
+            if word.place.y < CGFloat(lift) - 60 { break }
             let high = Self.smooth(Double(y - origin.y - CGFloat(lift) + 60) / 40)
             let shown = Self.smooth((t - word.at - 0.12) / 0.28) * opacity * high
             guard shown > 0 else { continue }
@@ -222,7 +263,7 @@ struct VoiceView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             GeometryReader { space in
-                TimelineView(.animation) { timeline in
+                TimelineView(.animation(minimumInterval: still ? 1.0 / 15 : 1.0 / 60)) { timeline in
                     Canvas { context, size in
                         flock.draw(&context, size: size, loudness: voice.level.value, birds: !still, now: timeline.date)
                     }
@@ -233,8 +274,14 @@ struct VoiceView: View {
                     flock.hear(voice.words, width: space.size.width)
                 }
                 .onChange(of: voice.words) { flock.hear(voice.words, width: space.size.width) }
+                .onChange(of: space.size.width) { flock.hear(voice.words, width: space.size.width) }
                 .onChange(of: voice.state) {
                     guard voice.state == .sent else { return }
+                    if let id = voice.project {
+                        chat.code.dictate(voice.text, to: id)
+                        voice.close()
+                        return
+                    }
                     chat.send(voice.text, spoken: flock.block(in: space.size))
                     flock.leave(to: next)
                     Task {
@@ -245,11 +292,79 @@ struct VoiceView: View {
             }
             .ignoresSafeArea()
             .accessibilityElement()
-            .accessibilityLabel(voice.words.isEmpty ? "Lyssnar" : voice.text)
+            .accessibilityLabel(voice.words.isEmpty ? (voice.inCall ? callStatus : "Lyssnar") : voice.text)
 
-            if voice.state == .listening { controls.transition(.opacity) }
+            if voice.inCall {
+                callControls
+                    .onAppear { voice.callVisible(true) }
+                    .onDisappear { voice.callVisible(false) }
+            } else if voice.state == .listening { controls.transition(.opacity) }
         }
         .animation(.smooth(duration: 0.25), value: voice.state)
+    }
+
+    private var callStatus: String {
+        switch voice.state {
+        case .connecting: "Gör dig redo"
+        case .listening: "Lyssnar"
+        case .thinking: "Tänker"
+        case .speaking: voice.phoneSpeaking ? "Svarar med telefonens röst" : "Svarar"
+        case .paused: voice.callNote ?? "Pausat"
+        default: "Butlern"
+        }
+    }
+
+    private var callControls: some View {
+        VStack(spacing: 8) {
+            Text("Butlern")
+                .font(.system(size: 26, design: .serif))
+            Text(callStatus)
+                .font(.subheadline.weight(.medium))
+                .multilineTextAlignment(.center)
+                .contentTransition(.opacity)
+                .accessibilityIdentifier("samtalsstatus")
+            if voice.state == .paused, voice.retryQuestion != nil {
+                Button("Försök igen") { voice.retryCall() }
+                    .buttonStyle(CardButton())
+            }
+            Spacer()
+            HStack(spacing: 22) {
+                Menu {
+                    Toggle("Använd bara telefonens röst", isOn: Binding(get: { voice.localVoice }, set: { voice.localVoice = $0 }))
+                    Text("Med Fish Audio skickas Butlerns svarstext dit för uppläsning.")
+                } label: {
+                    Image(systemName: "waveform").frame(width: 50, height: 50)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Välj röst")
+
+                Button { voice.hangUp() } label: {
+                    Image(systemName: "phone.down.fill")
+                        .font(.title2)
+                        .frame(width: 66, height: 66)
+                        .background(Color(red: 0.84, green: 0.2, blue: 0.22), in: .circle)
+                }
+                .accessibilityLabel("Lägg på")
+
+                Button {
+                    if voice.state == .paused || voice.state == .speaking { voice.resumeCall() }
+                    else { voice.pauseCall() }
+                } label: {
+                    Image(systemName: voice.state == .paused || voice.state == .speaking ? "mic.fill" : "pause.fill")
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 50, height: 50)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(voice.state == .speaking ? "Avbryt svaret och prata" : voice.state == .paused ? "Fortsätt samtalet" : "Pausa samtalet")
+            }
+            .font(.title3)
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.25), radius: 5)
+        .padding(.horizontal, 22)
+        .padding(.top, 14)
+        .padding(.bottom, 40)
     }
 
     private var controls: some View {
@@ -260,7 +375,7 @@ struct VoiceView: View {
                 .frame(height: 50)
                 .glassEffect(.regular.interactive(), in: .capsule)
             Spacer()
-            Button("Skicka", systemImage: "arrow.up") { voice.finish() }
+            Button(voice.project == nil ? "Skicka" : "Lägg i skrivfältet", systemImage: voice.project == nil ? "arrow.up" : "checkmark") { voice.finish() }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(.black)

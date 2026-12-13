@@ -264,7 +264,8 @@ private struct RecentJobRow: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: icon)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.ink.opacity(job.status == "klar" ? 0.75 : 0.9))
+                    .foregroundStyle(job.status == "klar" ? Color(red: 0.13, green: 0.44, blue: 0.35) :
+                                        job.status == "misslyckad" ? Color(red: 0.66, green: 0.3, blue: 0.12) : Color.sign)
                     .frame(width: 20, alignment: .center)
                     .padding(.top, 2)
                     .accessibilityHidden(true)

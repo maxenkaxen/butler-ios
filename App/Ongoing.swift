@@ -106,13 +106,14 @@ final class OngoingList {
             let active = Set(fresh.jobs.map(\.id))
             stopping = stopping.intersection(active)
         } catch ServerError.missing {
-            ready = false
+            if mine == latest { ready = false }
         } catch {
             if mine == latest, !Task.isCancelled { problem = Self.words(for: error) }
         }
     }
 
     func clear() {
+        latest += 1
         snapshot = nil
         stopping = []
         problem = nil

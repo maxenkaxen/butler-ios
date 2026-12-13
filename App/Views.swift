@@ -75,7 +75,7 @@ struct BrainPicker: View {
             VStack(spacing: 10) {
                 Pills(choices: Brain.allCases.map { ($0, $0.name) }, choice: $chat.brain)
                 if !chat.brain.models.isEmpty {
-                    models
+                    ModelOptions(models: chat.brain.models, picked: chat.model.map { [$0.id] } ?? [], disabled: []) { chat.model = $0 }
                         .id(chat.brain)
                         .transition(.asymmetric(insertion: .scale(scale: 0.92, anchor: .top).combined(with: .opacity), removal: .opacity))
                 }
@@ -84,13 +84,20 @@ struct BrainPicker: View {
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity)
     }
+}
 
-    /// Kortet som vecklas ut under företaget.
-    private var models: some View {
+/// Kortet som vecklas ut under företaget, både i en ny chatt och i Kod.
+struct ModelOptions: View {
+    let models: [BrainModel]
+    let picked: [String]
+    let disabled: [String]
+    let choose: (BrainModel) -> Void
+
+    var body: some View {
         VStack(spacing: 2) {
-            ForEach(chat.brain.models) { model in
-                let selected = chat.model == model
-                Button { withAnimation(.snappy(duration: 0.25)) { chat.model = model } } label: {
+            ForEach(models) { model in
+                let selected = picked.contains(model.id)
+                Button { withAnimation(.snappy(duration: 0.25)) { choose(model) } } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(model.name).font(.subheadline.weight(.semibold))
@@ -108,13 +115,15 @@ struct BrainPicker: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(Press())
+                .disabled(disabled.contains(model.id))
+                .opacity(disabled.contains(model.id) ? 0.45 : 1)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(6)
         .frame(width: 300)
         .paper()
-        .sensoryFeedback(.selection, trigger: chat.model)
+        .sensoryFeedback(.selection, trigger: picked)
     }
 }
 

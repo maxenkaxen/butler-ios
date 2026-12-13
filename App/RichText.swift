@@ -17,7 +17,38 @@ enum RichText {
         let text: AttributedString
         init(_ text: AttributedString) { self.text = text }
     }
-    private static let cache = NSCache<NSString, Box>()
+    private static let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 200
+        return cache
+    }()
+    /// Ett långt svar ritas om många gånger medan flocken skriver det. Dela bara upp texten en gång.
+    final class Parts {
+        let blocks: [Block]
+        let links: [LinkItem]
+        let hasCode: Bool
+
+        init(_ text: String) {
+            blocks = RichText.blocks(text)
+            links = RichText.webLinks(text)
+            hasCode = blocks.contains { if case .code = $0 { return true }; return false }
+        }
+    }
+
+    private static let saved: NSCache<NSString, Parts> = {
+        let cache = NSCache<NSString, Parts>()
+        cache.countLimit = 200
+        cache.totalCostLimit = 2_000_000
+        return cache
+    }()
+
+    static func parts(_ text: String) -> Parts {
+        let key = text as NSString
+        if let result = saved.object(forKey: key) { return result }
+        let result = Parts(text)
+        saved.setObject(result, forKey: key, cost: text.utf8.count)
+        return result
+    }
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     static func make(_ source: String) -> AttributedString {

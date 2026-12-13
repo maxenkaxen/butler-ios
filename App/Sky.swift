@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Vart kameran tittar. Alla lägen delar samma himmel, så att den kan åka mellan dem.
 struct SkyScene: Equatable {
-    enum Place { case chat, new, voice }
+    enum Place { case chat, new, voice, code }
     var place = Place.chat
     /// Staden i chatten. Nil är huvudchatten, där himlen ligger över havet.
     var city: City?
@@ -12,12 +12,14 @@ struct SkyScene: Equatable {
     /// Tangentbordet är uppe. Då lyfts horisonten så att staden inte göms bakom det.
     var typing = false
 
+    var northern: Double { place == .code ? 1 : 0 }
     var pan: Double { -0.42 * menu }
 
     func pitch(_ light: Daylight) -> Double {
         let here: Double = switch place {
         case .new: 0.98
         case .voice: 1.10
+        case .code: typing ? 0.02 : 0.27
         case .chat: city == nil ? 0.50 + ((typing ? 0.03 : 0.245) - 0.50) * Double(light.view) : typing ? -0.03 : 0.134
         }
         return here + (0.86 - here) * menu
@@ -45,15 +47,17 @@ struct Camera {
     var pitch = Axis(value: 0.9)
     var pan = Axis(value: 0)
     var dim = Axis(value: 0.35)
+    var northern = Axis(value: 0)
 
     mutating func move(to scene: SkyScene, light: Daylight, seconds: Double) {
-        let pace = scene.menu > 0 ? 6.5 : scene.typing && scene.place == .chat ? 5 : 2.3
+        let pace = scene.menu > 0 ? 6.5 : scene.typing && (scene.place == .chat || scene.place == .code) ? 5 : 2.3
         var left = min(0.25, seconds)
         while left > 0 {
             let dt = min(left, 1 / 120)
             pitch.follow(scene.pitch(light), pace: pace, dt)
             pan.follow(scene.pan, pace: pace, dt)
             dim.follow(scene.dim, pace: pace, dt)
+            northern.follow(scene.northern, pace: 10, dt)
             left -= dt
         }
     }
@@ -62,12 +66,14 @@ struct Camera {
         pitch = Axis(value: scene.pitch(light))
         pan = Axis(value: scene.pan)
         dim = Axis(value: scene.dim)
+        northern = Axis(value: scene.northern)
     }
 
     /// Så högt att ingen del av staden syns. Då går den att byta.
     var aboveTown: Bool { pitch.value > 0.82 }
     func resting(at scene: SkyScene, light: Daylight) -> Bool {
-        abs(pitch.value - scene.pitch(light)) < 0.001 && abs(pan.value - scene.pan) < 0.001 && abs(pitch.speed) < 0.001
+        abs(pitch.value - scene.pitch(light)) < 0.001 && abs(pan.value - scene.pan) < 0.001 &&
+            abs(pitch.speed) < 0.001 && abs(northern.value - scene.northern) < 0.001
     }
 }
 
@@ -104,7 +110,7 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
     struct Values {
         var view = SIMD4<Float>() // bredd, höjd, tid, lutning
         var look = SIMD4<Float>() // panorering, nedtoning, stad, mark
-        var mood = SIMD4<Float>() // natt, glöd
+        var mood = SIMD4<Float>() // natt, glöd, norrsken
         var zenith = SIMD4<Float>()
         var middle = SIMD4<Float>()
         var horizon = SIMD4<Float>()
@@ -199,8 +205,9 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
 
         var values = Values()
         values.view = SIMD4(Float(size.width), Float(size.height), Float(still ? 300 : now - began), Float(camera.pitch.value))
-        values.look = SIMD4(Float(camera.pan.value), Float(camera.dim.value), ready ? presence : 0, shown?.ground ?? 0)
-        values.mood = SIMD4(light.night, light.glow, 0, 0)
+        let north = Float(camera.northern.value)
+        values.look = SIMD4(Float(camera.pan.value), Float(camera.dim.value), ready ? presence * (1 - north) : 0, shown?.ground ?? 0)
+        values.mood = SIMD4(light.night + (1 - light.night) * north, light.glow, north, 0)
         values.zenith = SIMD4(light.zenith, 0)
         values.middle = SIMD4(light.middle, 0)
         values.horizon = SIMD4(light.horizon, 0)

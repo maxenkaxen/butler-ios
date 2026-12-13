@@ -16,7 +16,11 @@ struct RoutinesView: View {
                 if let problem = list.problem { note(problem) }
                 header("Dina")
                 if mine.isEmpty { note("Du har inga egna rutiner än.") } else { group(mine) }
-                note("Vill du ha en ny? Be Butlern i chatten, till exempel \"påminn mig om träningen varje tisdag klockan fem\".")
+                if mine.contains(where: { $0.model != nil }) {
+                    note("Be Butlern i en chatt om du vill ha en ny rutin. Den använder modellen du väljer där.")
+                } else {
+                    note("Be Butlern i chatten om du vill ha en ny rutin.")
+                }
                 header("Butlerns egna").padding(.top, 14)
                 group(all.filter { !$0.mine })
             } else if let problem = list.problem {
@@ -95,11 +99,29 @@ private struct RoutineRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(routine.text).font(.subheadline.weight(.semibold)).lineLimit(3)
             Text(routine.blocked ?? routine.timing()).font(.footnote).foregroundStyle(Color.ink.opacity(0.75))
+            RoutineModel(routine: routine)
         }
         .multilineTextAlignment(.leading)
         .opacity(routine.on == false ? 0.6 : 1)
         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
         .contentShape(.rect)
+    }
+}
+
+private struct RoutineModel: View {
+    let routine: Routine
+
+    var body: some View {
+        if let name = routine.modelName {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.caption.weight(.medium))
+                if let lastRun = routine.lastRun {
+                    Text(lastRun).font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .foregroundStyle(Color.ink.opacity(0.7))
+            .padding(.top, 2)
+        }
     }
 }
 
@@ -145,6 +167,7 @@ struct RoutineSheet: View {
                     Text(detail).foregroundStyle(Color.ink.opacity(0.8))
                 }
                 timing
+                RoutineModel(routine: routine)
                 if let problem { Text(problem).font(.subheadline.weight(.medium)) }
                 if routine.removable {
                     Button("Ta bort") { removing = true }

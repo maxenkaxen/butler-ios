@@ -1,8 +1,11 @@
 import PhotosUI
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 struct ChatView: View {
     let chat: ChatModel
+    let keyboard: Bool
     private let voice = Voice.shared
     @State private var draft = ""
     /// Bilderna som ska med i nästa meddelande.
@@ -24,8 +27,9 @@ struct ChatView: View {
     @State private var arrived = false
     /// Var texten i skrivfältet står på skärmen. Därifrån lyfter meddelandet.
     @State private var field: CGRect = .zero
-    @State private var microphone: CGRect = .zero
-    /// Hur mycket skärmen följer fingret när Max sveper mellan Chatt och Pågår.
+    @State private var composerHeight: CGFloat = 80
+    @State private var fieldHeight: CGFloat = 80
+    /// Hur mycket skärmen följer fingret när Max sveper mellan Chatt och Kod.
     @State private var screenDrag: CGFloat = 0
     @FocusState private var typing: Bool
     @Environment(\.scenePhase) private var phase
@@ -35,29 +39,29 @@ struct ChatView: View {
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var ready: Bool { !text.isEmpty || !photos.isEmpty }
     private static let most = 4
-    private var listening: Bool { voice.state == .listening }
+    private var listening: Bool { voice.inCall || voice.state == .listening }
     private var online: Bool { phase != .background || chat.holding }
 
     var body: some View {
         ZStack {
             if chat.screen == .chat {
-                VStack(spacing: 0) {
-                    messages
-                        .id(chat.visit)
-                        .transition(.opacity)
-                        .animation(.smooth(duration: 0.25), value: chat.visit)
-                    composer
-                }
-                .offset(x: screenDrag)
-                .transition(.move(edge: .leading).combined(with: .opacity))
+                messages
+                    .id(chat.visit)
+                    .animation(.smooth(duration: 0.25), value: chat.visit)
+                    .safeAreaBar(edge: .bottom, spacing: 0) {
+                        composer
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+                    }
+                    .offset(x: screenDrag)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
             } else {
-                OngoingView(chat: chat)
+                CodeView(chat: chat, workspace: chat.code, keyboard: keyboard)
                     .offset(x: screenDrag)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .clipped()
-        .animation(.snappy(duration: 0.32), value: chat.screen)
+        .animation(still ? nil : .snappy(duration: 0.32), value: chat.screen)
         .gesture(ScreenPan(screen: chat.screen, enabled: !chat.menuOpen && Voice.shared.state == .off) { moved in
             let clamped = chat.screen == .chat ? min(0, moved) : max(0, moved)
             screenDrag = clamped * 0.35
@@ -73,26 +77,45 @@ struct ChatView: View {
         .ignoresSafeArea(.container, edges: .bottom)
         .opacity(listening ? 0 : 1)
         .allowsHitTesting(!listening)
+        .accessibilityHidden(listening)
         .animation(.smooth(duration: 0.35), value: listening)
         .overlay {
             if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 18 + Flock.ring, y: field.minY - 58)) }
         }
-        .onChange(of: voice.state) {
+        .onChange(of: listening, initial: true) {
             guard listening else { return }
             typing = false
             chat.menuOpen = false
-            chat.screen = .chat
-            // Action button öppnade appen: då är det huvudchatten som gäller, inte tråden som råkade ligga framme.
-            if voice.source == nil, Date.now.timeIntervalSince(chat.openedAt) < 4 { chat.go(Server.main) }
         }
+        .onChange(of: voice.inCall) { if !voice.inCall { chat.markVisibleChat() } }
         .onChange(of: voice.leftover) {
-            guard let words = voice.leftover else { return }
-            draft = words
+            guard let note = voice.leftover else { return }
+            if let id = note.project { chat.code.dictate(note.words, to: id) }
+            else { draft = draft.isEmpty ? note.words : draft + " " + note.words }
             voice.leftover = nil
         }
         .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
         .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
-        .onChange(of: chat.screen) { if chat.screen == .ongoing { typing = false } }
+        .onChange(of: chat.screen) {
+            if chat.screen == .code {
+                typing = false
+                Speaker.shared.stop()
+            } else { chat.markVisibleChat() }
+        }
+        .sheet(isPresented: Binding(get: { chat.showOngoing }, set: { chat.showOngoing = $0 }), onDismiss: { chat.markVisibleChat() }) {
+            OngoingView(chat: chat)
+                .overlay(alignment: .top) {
+                    HStack {
+                        Text("Pågår").font(.system(size: 26, design: .serif))
+                        Spacer()
+                        Button("Stäng") { chat.showOngoing = false }.buttonStyle(CardButton())
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.top, 12)
+                }
+                .presentationBackground(.thinMaterial)
+                .presentationDragIndicator(.visible)
+        }
         .onChange(of: chat.visit) {
             draft = ""
             photos = []
@@ -103,6 +126,7 @@ struct ChatView: View {
             typing = chat.open == nil && !chat.demo
         }
         .onChange(of: phase, initial: true) {
+            if phase == .inactive, voice.inCall, voice.state != .connecting { voice.pauseCall() }
             if phase == .background {
                 voice.leave()
                 Speaker.shared.stop()
@@ -124,21 +148,21 @@ struct ChatView: View {
                         MineRow(row: row, server: chat.server, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
                                 retry: { chat.retry(row) }, react: { chat.react($0, to: row) })
                     } else {
-                        AnswerRow(row: row, chat: chat, server: chat.server, landing: row.id == chat.landing && !still, flock: flock, width: width,
+                        AnswerRow(row: row, chat: chat, server: chat.server, landing: row.id == chat.landing, flock: flock, width: width,
                                   landed: { chat.landed(row.id) }, react: { chat.react($0, to: row) },
                                   measured: { height in
                                       // Ett svar som är längre än skärmen läses uppifrån, inte från slutet.
-                                      if newest, height > window - 150 { withAnimation(Self.glide) { reader.scrollTo(row.id, anchor: .top) } }
+                                      if newest, window > 0, height > window - composerHeight - 150 {
+                                          withAnimation(still ? nil : Self.glide) { reader.scrollTo(row.id, anchor: .top) }
+                                      }
                                   })
                     } }
-                    // Meddelandet blir suddigt medan det försvinner upp mot klockan.
-                    .visualEffect { content, row in content.blur(radius: min(7, max(0, (134 - row.frame(in: .global).maxY) / 5))) }
                 }
                 if let last = chat.rows.last, !last.mine, !chat.working {
                     AnswerActions(row: last, busy: chat.busy) { chat.send("Gör om svaret") }
                         .padding(.top, -12)
-                        .opacity(chat.landing == nil ? 1 : 0)
-                        .animation(.smooth(duration: 0.3), value: chat.landing == nil)
+                        .opacity(still || chat.landing == nil ? 1 : 0)
+                        .animation(still ? nil : .smooth(duration: 0.3), value: chat.landing == nil)
                         .transition(.opacity)
                 }
                 if chat.working { workRow }
@@ -151,8 +175,7 @@ struct ChatView: View {
             .animation(chat.rows.count > 1 && arrived ? Self.glide : nil, value: chat.rows.map(\.id))
             .animation(Self.glide, value: chat.working)
         }
-        // Rullningen slutar ovanför skrivfältet. Ankaret håller då kvar det senaste meddelandet av sig självt
-        // när chatten laddas, när den växer och när tangentbordet kommer eller går.
+        // Raderna kan nu passera bakom glaset. Den sista stannar ovanför skrivfältet.
         .defaultScrollAnchor(.bottom)
         .scrollPosition($place)
         // Ankaret följer bara med om listan redan står längst ner, och det gör den inte efter ett drag.
@@ -162,13 +185,12 @@ struct ChatView: View {
             window = height
             if rising, height < before - 1 { toNewest() }
         }
-        // Ett nytt svar gör listan längre innan den har hunnit rulla. Det betyder inte att Max läser högre upp.
-        .onScrollGeometryChange(for: Reading.self) { Reading(length: $0.contentSize.height, newest: $0.visibleRect.maxY > $0.contentSize.height - 80) }
-            action: { before, now in if before.length == now.length { newest = now.newest } }
         .onChange(of: typing) {
             rising = typing
             if typing { toNewest() }
         }
+        // När marginalen krymper mäter rullvyn om innehållet en gång till.
+        .onChange(of: keyboard) { if keyboard && typing { toNewest() } }
         .task(id: rising) {
             guard rising else { return }
             try? await Task.sleep(for: .seconds(0.8))
@@ -177,17 +199,10 @@ struct ChatView: View {
         .scrollDismissesKeyboard(.interactively)
         // Högst upp blir chatten suddig och tonas bort innan den når klockan och batteriet.
         .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 56) }
-        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollBounceBehavior(.basedOnSize)
         .simultaneousGesture(TapGesture().onEnded { typing = false })
-        .mask {
-            VStack(spacing: 0) {
-                LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 118)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
-            }
-            .ignoresSafeArea(edges: .top)
-        }
+        .modifier(ChatEdges(newest: $newest, composerHeight: chat.rows.isEmpty ? 0 : composerHeight,
+                            fieldHeight: fieldHeight, jump: toNewest))
         .onChange(of: chat.rows.map(\.id)) { before, _ in
             // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
             if !before.isEmpty, chat.rows.last?.mine == true { toNewest() }
@@ -195,86 +210,50 @@ struct ChatView: View {
         }
         .overlay {
             ZStack {
-                if chat.open == nil, chat.rows.isEmpty { BrainPicker(chat: chat).transition(.opacity) }
+                if chat.open == nil, chat.rows.isEmpty {
+                    BrainPicker(chat: chat).padding(.bottom, composerHeight).padding(.top, 56).transition(.opacity)
+                }
             }
             .animation(.smooth(duration: 0.3), value: chat.rows.isEmpty)
         }
-        .overlay(alignment: .bottomTrailing) {
-            Group {
-                if !newest, !chat.rows.isEmpty {
-                    Button(action: toNewest) {
-                        Image(systemName: "arrow.down")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Color.ink)
-                            .frame(width: 40, height: 40)
-                            .frost(Circle(), white: 0.48)
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(Press())
-                    .accessibilityLabel("Hoppa längst ner")
-                    .padding(.trailing, 20)
-                    .padding(.bottom, 12)
-                    .transition(.scale(scale: 0.7).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy(duration: 0.22), value: newest)
-        } }
+        }
     }
 
     private func toNewest() {
         newest = true
-        withAnimation(Self.glide) { place.scrollTo(edge: .bottom) }
+        withAnimation(still ? nil : Self.glide) { place.scrollTo(edge: .bottom) }
     }
 
     private var workRow: some View {
-        Group {
-            if still {
-                WorkText(text: chat.doing ?? "Tänker").foregroundStyle(.white)
-            } else {
-                Color.clear.overlay(alignment: .topLeading) { FlockView(flock: flock, width: width) }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: Flock.rowHeight)
-        .onAppear {
-            flock.start()
-            flock.say(chat.doing, width: width)
-        }
-        .onChange(of: chat.doing) { flock.say(chat.doing, width: width) }
-        .accessibilityElement()
-        .accessibilityLabel(chat.doing ?? "Butlern tänker")
-        // Bubblan ovanför hinner glida undan innan flocken syns.
-        .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.3).delay(0.3)), removal: .identity))
+        WorkLine(flock: flock, width: width, text: chat.doing)
+            // Bubblan ovanför hinner glida undan innan flocken syns.
+            .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.3).delay(0.3)), removal: .identity))
     }
 
     private var composer: some View {
         VStack(spacing: 8) {
-            if let problem = voice.problem ?? chat.problem { Text(problem).font(.footnote).foregroundStyle(.white) }
-            if chat.open == nil, chat.rows.isEmpty, !ready, chat.brain == .auto { Suggestions { chat.send($0) }.transition(.opacity) }
-            if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in photos.removeAll { $0.id == photo.id } } }
-            // Måtten är tagna från Harks skrivfält: 46 högt och 34 in från kanterna.
-            HStack(alignment: .bottom, spacing: 0) {
-                TextField("Fråga vad som helst", text: $draft, prompt: Text("Fråga vad som helst").fontWeight(.medium).foregroundStyle(Color.hint), axis: .vertical)
-                    .focused($typing)
-                    .accessibilityIdentifier("skriv")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.ink)
-                    .tint(Color.ink)
-                    .lineLimit(1...6)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
-                    .padding(.vertical, 13)
-                addButton
-                if ready { sendButton } else { talkButton }
+            Group {
+                if let problem = voice.problem ?? chat.problem { Text(problem).font(.footnote).foregroundStyle(.white) }
+                if chat.open == nil, chat.rows.isEmpty, !ready, chat.brain == .auto { Suggestions { chat.send($0) }.transition(.opacity) }
+                if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in photos.removeAll { $0.id == photo.id } } }
             }
-            .animation(.snappy(duration: 0.2), value: ready)
-            .padding(.leading, 15)
-            .frost(RoundedRectangle(cornerRadius: 23, style: .circular), white: 0.76)
+            .padding(.horizontal, 34)
+            Composer(draft: $draft, focus: $typing, prompt: "Fråga vad som helst", identifier: "skriv",
+                     addLabel: "Lägg till bild", sendLabel: "Skicka", ready: ready, busy: chat.busy,
+                     project: nil, measure: { field = $0 }, send: send) {
+                Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
+                Group {
+                    if CameraPicker.exists { Button("Kamera", systemImage: "camera") { filming = true } }
+                    Button("Bilder", systemImage: "photo.on.rectangle") { picking = true }
+                    Button("Filer", systemImage: "folder") { importing = true }
+                }
+                .disabled(photos.count >= Self.most)
+            }
+            .modifier(ComposerInsets(keyboard: keyboard))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
         }
         .animation(.smooth(duration: 0.25), value: photos)
         .animation(.smooth(duration: 0.25), value: chat.brain)
-        .padding(.horizontal, 34)
-        // Alltid samma avstånd: ändras det när tangentbordet kommer tappar rullningen det senaste meddelandet.
-        .padding(.bottom, 34)
         .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: max(1, Self.most - photos.count), matching: .images)
         .onChange(of: picked) {
             guard !picked.isEmpty else { return }
@@ -295,51 +274,6 @@ struct ChatView: View {
         .fullScreenCover(isPresented: $filming) { CameraPicker { data in Task { await add(data) } }.ignoresSafeArea() }
     }
 
-    private var addButton: some View {
-        Menu {
-            if CameraPicker.exists { Button("Kamera", systemImage: "camera") { filming = true } }
-            Button("Bilder", systemImage: "photo.on.rectangle") { picking = true }
-            Button("Filer", systemImage: "folder") { importing = true }
-        } label: {
-            PlusSign().stroke(Color.sign, lineWidth: 2).frame(width: 13.7, height: 13.7)
-                .padding(.trailing, 6)
-                .frame(width: 40, height: 46, alignment: .trailing)
-                .contentShape(.rect)
-        }
-        .disabled(photos.count >= Self.most)
-        .accessibilityLabel("Lägg till bild")
-    }
-
-    private var talkButton: some View {
-        Button { voice.start(from: CGPoint(x: microphone.midX, y: microphone.midY)) } label: {
-            MicSign().stroke(Color.sign, lineWidth: 2).frame(width: 16, height: 16)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { microphone = $0 }
-                .offset(x: -2.6)
-                .frame(width: 40, height: 46)
-                .contentShape(.rect)
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel("Prata")
-        .transition(.opacity)
-    }
-
-    private var sendButton: some View {
-        Button(action: send) {
-            Image(systemName: "arrow.up")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(Color.ink, in: .circle)
-                .frame(width: 40, height: 46)
-                .contentShape(.rect)
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel("Skicka")
-        .opacity(chat.busy ? 0.5 : 1)
-        .disabled(chat.busy)
-        .transition(.scale.combined(with: .opacity))
-    }
-
     private func add(_ data: Data?) async {
         guard let data, let photo = await Photo.prepare(data) else {
             chat.problem = "Bilden gick inte att läsa."
@@ -353,11 +287,6 @@ struct ChatView: View {
         draft = ""
         photos = []
     }
-}
-
-private struct Reading: Equatable {
-    let length: CGFloat
-    let newest: Bool
 }
 
 /// Platsen som ett meddelande lyfter från: skrivfältet eller de stora orden i röstläget.
@@ -389,11 +318,7 @@ struct MineRow: View {
         VStack(alignment: .trailing, spacing: 4) {
             if !row.photos.isEmpty { PhotoPile(photos: row.photos, server: server, mine: true) }
             if !row.message.text.isEmpty {
-                Text(row.message.text)
-                    .foregroundStyle(Color(white: origin?.spoken == true ? flight : 0))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    .background(.white.opacity(0.9 * (1 - flight)), in: .rect(cornerRadius: 22))
+                PromptText(text: row.message.text, spoken: origin?.spoken == true, flight: flight)
                     .modifier(Reactable(row: row, react: react))
                     .overlay(alignment: .bottomLeading) { ReactionBadge(reaction: row.message.reaction).offset(x: -12, y: 12) }
                     .padding(.bottom, row.message.reaction == nil ? 0 : 10)
@@ -441,33 +366,24 @@ struct AnswerRow: View {
     let measured: (CGFloat) -> Void
     @State private var pen = 0.0
     @State private var height: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var lines: Double { max(1, (Double((height + AnswerText.spacing) / AnswerText.lineHeight)).rounded()) }
     private var speed: Double { lines / Flock.writing(lines: lines) }
-    private var blocks: [RichText.Block] { RichText.blocks(row.message.text) }
-    private var hasCode: Bool { blocks.contains { if case .code = $0 { return true }; return false } }
-    private var webLinks: [RichText.LinkItem] { RichText.webLinks(row.message.text) }
+    private var parts: RichText.Parts { RichText.parts(row.message.text) }
+    private var hasCode: Bool { parts.hasCode }
+    private var animating: Bool { landing && !still && !hasCode && !row.message.text.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if hasCode {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                        switch block {
-                        case .text(let part):
-                            AnswerText(text: part)
-                                .foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
-                        case .code(let language, let body):
-                            CodeCard(language: language, code: body)
-                        }
-                    }
-                }
+                AnswerBlocks(parts: parts)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 .modifier(Reactable(row: row, react: react))
             } else {
                 Group {
-                    if landing {
+                    if animating {
                         AnswerText(text: row.message.text).textRenderer(Written(pen: pen, width: width, speed: speed))
                     } else {
                         AnswerText(text: row.message.text)
@@ -479,51 +395,53 @@ struct AnswerRow: View {
                     .modifier(Reactable(row: row, react: react))
             }
             ReactionBadge(reaction: row.message.reaction)
-            if !webLinks.isEmpty {
-                LinkChips(items: webLinks)
+            if !parts.links.isEmpty {
+                LinkChips(items: parts.links)
                     .padding(.top, 4)
-                    .opacity(landing ? 0 : 1)
-                    .allowsHitTesting(!landing)
-                    .animation(.smooth(duration: 0.4), value: landing)
+                    .opacity(animating ? 0 : 1)
+                    .allowsHitTesting(!animating)
+                    .animation(still ? nil : .smooth(duration: 0.4), value: animating)
             }
             if !row.photos.isEmpty {
                 PhotoPile(photos: row.photos, server: server)
-                    .opacity(landing ? 0 : 1)
-                    .animation(.smooth(duration: 0.4), value: landing)
+                    .opacity(animating ? 0 : 1)
+                    .allowsHitTesting(!animating)
+                    .animation(still ? nil : .smooth(duration: 0.4), value: animating)
             }
             ForEach(row.message.cards ?? []) { card in
                 CardView(card: card, chat: chat)
                     .padding(.top, 8)
-                    .opacity(landing ? 0 : 1)
-                    .allowsHitTesting(!landing)
-                    .animation(.smooth(duration: 0.4), value: landing)
+                    .opacity(animating ? 0 : 1)
+                    .allowsHitTesting(!animating)
+                    .animation(still ? nil : .smooth(duration: 0.4), value: animating)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
         .overlay(alignment: .topLeading) {
-            if landing, !hasCode { FlockView(flock: flock, width: width, height: height) }
+            if animating { FlockView(flock: flock, width: width, height: height) }
         }
         .transition(.identity)
         .animation(.spring(duration: 0.35, bounce: 0.35), value: row.message.reaction)
         .task(id: landing) {
             guard landing else { return }
-            if hasCode {
-                landed()
-                return
+            defer { landed() }
+            // Mät även svar som saknar animation, inklusive bilder, kod och länkar.
+            for _ in 0..<20 where fullHeight == 0 || (animating && height == 0) {
+                do { try await Task.sleep(for: .milliseconds(10)) } catch { return }
             }
-            // Höjden är mätt först när raden har ritats en gång.
-            for _ in 0..<20 where height == 0 { try? await Task.sleep(for: .milliseconds(10)) }
-            measured(height)
+            guard !Task.isCancelled else { return }
+            measured(max(height, fullHeight))
+            guard animating else { return }
             flock.land(on: row.message.text, lines: lines, width: width)
             let time = Flock.writing(lines: lines)
             withAnimation(.linear(duration: time + Flock.settle)) { pen = lines + speed * Flock.settle }
             try? await Task.sleep(for: .seconds(time + 0.3 + Flock.outro))
-            landed()
         }
     }
 }
 
-/// Svep åt vänster i chatten för att öppna Pågår, och åt höger från Pågår för att gå tillbaka.
+/// Svep åt vänster i chatten för att öppna Kod och åt höger för att gå tillbaka.
 struct ScreenPan: UIGestureRecognizerRepresentable {
     let screen: ChatModel.Screen
     let enabled: Bool
@@ -532,8 +450,8 @@ struct ScreenPan: UIGestureRecognizerRepresentable {
 
     static func target(from screen: ChatModel.Screen, moved: CGFloat, speed: CGFloat) -> ChatModel.Screen {
         switch screen {
-        case .chat: (moved < -55 || speed < -350) ? .ongoing : .chat
-        case .ongoing: (moved > 55 || speed > 350) ? .chat : .ongoing
+        case .chat: (moved < -55 || speed < -350) ? .code : .chat
+        case .code: (moved > 55 || speed > 350) ? .chat : .code
         }
     }
 
