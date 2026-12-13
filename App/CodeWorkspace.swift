@@ -159,6 +159,12 @@ final class CodeWorkspace {
         if let selected { return selected.running }
         return projects?.contains(where: \.running) == true
     }
+
+    /// Det kodprojekt som arbetar just nu, för Dynamic Island när appen lämnas.
+    var activeProject: CodeProject? {
+        if let selected, selected.running { return selected }
+        return projects?.first(where: \.running)
+    }
     var problem: String?
     var search = ""
     var panel: CodePanel? {
@@ -253,14 +259,48 @@ final class CodeWorkspace {
                     return
                 }
                 if summary.revision != current.revision {
+                    let wasRunning = current.running
                     let detail = try await server.project(current.id)
-                    if latest == request, !Task.isCancelled { selected = detail }
+                    if latest == request, !Task.isCancelled {
+                        selected = detail
+                        if wasRunning, !detail.running {
+                            if detail.stage == .ready {
+                                Haptics.success()
+                                let reply = detail.history?.last.flatMap { $0.answer.isEmpty ? nil : $0.answer } ?? "Koden är klar."
+                                Island.shared.answer(reply)
+                            } else if detail.stage == .failed {
+                                Haptics.warning()
+                                Island.shared.answer(detail.issue ?? "Koduppgiften behöver ses över.")
+                            }
+                        }
+                    }
                 }
             }
         } catch {
             guard latest == request, !Task.isCancelled else { return }
             if case ServerError.missing = error, selected == nil { ready = false }
             else { problem = Self.words(error) }
+        }
+    }
+
+    func openById(_ id: String, at server: Server?) async {
+        if let existing = selected, existing.id == id { return }
+        if let listed = projects?.first(where: { $0.id == id }) {
+            await open(listed, at: server)
+            return
+        }
+        guard let server else { return }
+        latest += 1
+        let request = latest
+        loading = true
+        defer { if latest == request { loading = false } }
+        do {
+            let detail = try await server.project(id)
+            guard latest == request, !Task.isCancelled else { return }
+            selected = detail
+            problem = nil
+        } catch {
+            if latest == request, !Task.isCancelled { problem = Self.words(error) }
         }
     }
 
@@ -350,6 +390,7 @@ final class CodeWorkspace {
         let prompt = draft
         guard let selected, selected.id == id, !selected.running, prompt.utf16.count <= 8000,
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        LocalAlerts.prepare()
         starting = true
         defer { starting = false }
         let ok = await save("run", project: selected, fields: ["prompt": prompt], at: server)

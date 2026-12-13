@@ -21,7 +21,14 @@ struct RootView: View {
             let open = x / menu
             let keyboard = space.safeAreaInsets.bottom > 100
             ZStack(alignment: .leading) {
-                SkyView(scene: SkyScene(place: place, city: chat.screen == .code ? nil : chat.city, menu: open, typing: keyboard, working: chat.screen == .code && chat.code.working)).ignoresSafeArea()
+                SkyView(scene: SkyScene(
+                    place: place,
+                    city: chat.screen == .code ? nil : chat.city,
+                    menu: open,
+                    typing: keyboard,
+                    working: chat.screen == .code && chat.code.working,
+                    thinking: chat.screen == .chat && !chat.showOngoing && chat.busy
+                )).ignoresSafeArea()
                 // Menyn och chatten sitter ihop och glider förbi som när kameran vrids åt sidan.
                 SideMenu(chat: chat)
                     .frame(width: menu)
@@ -53,7 +60,11 @@ struct RootView: View {
         }
         .sensoryFeedback(.selection, trigger: chat.menuOpen)
         .sensoryFeedback(.impact(weight: .medium), trigger: Voice.shared.state)
+        .onChange(of: chat.code.working) { if chat.code.working { Haptics.ignite() } }
         .onOpenURL { chat.follow($0) }
+        .onReceive(NotificationCenter.default.publisher(for: .butlerOpenLink)) { note in
+            if let url = note.object as? URL { chat.follow(url) }
+        }
         .accessibilityAction(named: chat.menuOpen ? "Stäng menyn" : "Visa menyn") { chat.menuOpen.toggle() }
     }
 }

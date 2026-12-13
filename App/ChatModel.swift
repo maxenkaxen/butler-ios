@@ -72,6 +72,8 @@ final class ChatModel {
     private(set) var threadsReady = true
     private(set) var mainUnread = 0
     private var cache: [String: [ChatRow]] = [:]
+    /// Nya chattar som ännu inte fått en automatisk rubrik när Max lämnar dem.
+    @ObservationIgnored private var freshThreads: Set<String> = []
     @ObservationIgnored private var menuReload: Task<Void, Never>?
     @ObservationIgnored private var ongoingReload: Task<Void, Never>?
     /// Räknas upp när något händer i den öppna chatten, så att en hämtning som hann bli gammal görs om.
@@ -133,7 +135,7 @@ final class ChatModel {
                     guard let event = ServerEvent(line: line) else { continue }
                     handle(event)
                     if event.type == "ongoing" { reloadOngoingSoon() }
-                    if event.type == "code", screen == .code { code.reloadSoon(from: server) }
+                    if event.type == "code", screen == .code || holding { code.reloadSoon(from: server) }
                     if event.type == "threads" || event.type == "message" {
                         let read = reading && event.message?.role == "assistant" && event.bot == open
                         reloadMenuSoon(read: read ? open : nil)
@@ -160,17 +162,27 @@ final class ChatModel {
         case .active:
             if !visible { openedAt = .now }
             visible = true
+            LocalAlerts.clearDelivered()
             // Svar som kom medan appen låg i bakgrunden ses först nu.
             if holding, reading, let server, let open { Task { await server.markRead(open) } }
             Island.shared.clear()
         case .inactive:
             // Skickas meddelandet fortfarande har servern inget att svara på än. Då startar väntan i deliver.
-            if visible, working || sending, let open { Island.shared.start(chat: open, doing: doing, since: began, server: working ? server : nil) }
+            if visible, working || sending, let open {
+                Island.shared.start(chat: open, doing: doing, since: began, server: working ? server : nil)
+            } else if visible, let project = code.activeProject {
+                let since = project.updated > 0 ? Date(timeIntervalSince1970: project.updated / 1000) : .now
+                Island.shared.start(chat: project.id, doing: project.status, since: since, server: server, title: project.title, kind: "code")
+            }
         case .background:
             visible = false
+            leaveCurrentThreadForAutoTitle()
             if working || sending {
                 holding = true
                 Island.shared.carry { [weak self] in self?.doing } expired: { [weak self] in self?.holding = false }
+            } else if code.activeProject != nil {
+                holding = true
+                Island.shared.carry { [weak self] in self?.code.activeProject?.status } expired: { [weak self] in self?.holding = false }
             }
             guard let server else { return }
             let errand = Errand()
@@ -182,11 +194,45 @@ final class ChatModel {
         }
     }
 
-    /// Max tryckte på ön.
+    /// Max tryckte på ön, en widget, Kontrollcenter eller en notis.
     func follow(_ link: URL) {
-        guard link.scheme == "butlern", link.host() == "chat", link.pathComponents.count == 2,
-              link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return }
-        go(link.lastPathComponent)
+        guard link.scheme == "butlern", let host = link.host() else { return }
+        switch host {
+        case "open":
+            menuOpen = false
+            showOngoing = false
+            screen = .chat
+        case "voice":
+            menuOpen = false
+            showOngoing = false
+            screen = .chat
+            if !Voice.shared.inCall { Voice.shared.startCall() }
+        case "ongoing":
+            leaveCurrentThreadForAutoTitle()
+            menuOpen = false
+            screen = .chat
+            showOngoing = true
+        case "chat":
+            guard link.pathComponents.count == 2,
+                  link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return }
+            go(link.lastPathComponent)
+        case "code":
+            guard link.pathComponents.count == 2,
+                  link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return }
+            leaveCurrentThreadForAutoTitle()
+            menuOpen = false
+            showOngoing = false
+            screen = .code
+            let id = link.lastPathComponent
+            Task { await code.openById(id, at: server) }
+        default: break
+        }
+    }
+
+    /// Ber servern sätta en kort, passande rubrik när Max lämnar en nyskapad chatt.
+    func leaveCurrentThreadForAutoTitle() {
+        guard let current = open, current != Server.main, freshThreads.remove(current) != nil, let server, !demo else { return }
+        Task { await server.autoTitle(current) }
     }
 
     /// Hämtar den öppna chatten och vad Butlern gör i den.
@@ -300,6 +346,7 @@ final class ChatModel {
         let row = ChatRow(message)
         if message.role == "assistant" {
             if working, screen == .chat, !showOngoing, !Voice.shared.inCall { landing = row.id }
+            if visible { Haptics.landed() }
             if !visible { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text)) }
             rest()
         }
@@ -337,6 +384,7 @@ final class ChatModel {
         showOngoing = false
         screen = .chat
         guard chat == nil || chat != open else { return }
+        leaveCurrentThreadForAutoTitle()
         if let open { cache[open] = rows }
         visit += 1
         open = chat
@@ -369,6 +417,7 @@ final class ChatModel {
     func rename(_ thread: ChatThread, to title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let index = threads.firstIndex(where: { $0.id == thread.id }) else { return }
+        freshThreads.remove(thread.id)
         threads[index].title = String(title.prefix(60))
         guard let server else { return }
         Task {
@@ -395,6 +444,7 @@ final class ChatModel {
     // MARK: Meddelanden
 
     func send(_ text: String, photos: [Photo] = [], spoken: CGRect? = nil) {
+        LocalAlerts.prepare()
         let row = ChatRow(draft: text, picked: photos)
         flying = row.id
         self.spoken = spoken
@@ -432,6 +482,7 @@ final class ChatModel {
                     if !visible { AnswerWaiter.shared.wait(for: chat, on: server) }
                 } else {
                     let thread = try await server.create(model?.id ?? brain.rawValue, text: row.message.text, files: files, key: row.id)
+                    freshThreads.insert(thread.id)
                     errand.end()
                     if here == visit {
                         creating = false
@@ -538,6 +589,7 @@ final class ChatModel {
         rows = []
         cache = [:]
         edits = [:]
+        freshThreads = []
         routines.clear()
         ongoing.clear()
         showOngoing = false

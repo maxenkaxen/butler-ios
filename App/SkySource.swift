@@ -32,7 +32,10 @@ static float clouds(float2 p, float time) {
 static float3 glowing(constant Values &v, float e, float x) {
     float3 c = mix(v.horizon.rgb, v.middle.rgb, ramp(0.0, 0.30, e));
     c = mix(c, v.zenith.rgb, ramp(0.16, 0.86, e));
-    return c + v.mood.y * (float3(1.0, 0.50, 0.22) * 0.34 * exp(-e * 9.0) + float3(1.0, 0.66, 0.36) * 0.20 * exp(-e * 26.0)) * exp(-x * x * 2.2);
+    float think = saturate(v.mood.w) * (1.0 - saturate(v.mood.z));
+    float pulse = 0.62 + 0.38 * sin(v.view.z * 2.1);
+    float3 aura = (float3(1.0, 0.56, 0.28) * 0.24 * exp(-e * 5.8) + float3(0.95, 0.72, 0.44) * 0.14 * exp(-e * 18.0)) * exp(-x * x * 1.45) * think * pulse;
+    return c + aura + v.mood.y * (float3(1.0, 0.50, 0.22) * 0.34 * exp(-e * 9.0) + float3(1.0, 0.66, 0.36) * 0.20 * exp(-e * 26.0)) * exp(-x * x * 2.2);
 }
 
 // u raknas nerifran, som i verkligheten.

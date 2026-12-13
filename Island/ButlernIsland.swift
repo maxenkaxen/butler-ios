@@ -7,6 +7,9 @@ struct ButlernIsland: WidgetBundle {
     var body: some Widget {
         TurnActivity()
         SunWidget()
+        SunLockWidget()
+        VoiceLockWidget()
+        VoiceControlWidget()
     }
 }
 
@@ -59,11 +62,19 @@ private struct TurnView: View {
             } else {
                 HStack(spacing: 14) {
                     MiniFlock(pose: context.state.pose, size: CGSize(width: 64, height: 34), birds: 60)
-                    Text(context.state.doing)
-                        .font(.system(size: 20, design: .serif).italic())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .contentTransition(.opacity)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let title = context.attributes.title, !title.isEmpty {
+                            Text(title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.72))
+                                .lineLimit(1)
+                        }
+                        Text(context.state.doing)
+                            .font(.system(size: 20, design: .serif).italic())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .contentTransition(.opacity)
+                    }
                     Spacer(minLength: 8)
                     Text(timerInterval: context.attributes.since...context.attributes.since.addingTimeInterval(3600), countsDown: false)
                         .font(.subheadline.monospacedDigit())

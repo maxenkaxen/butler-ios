@@ -89,7 +89,8 @@ final class CallAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDeleg
         player = nil
         progress?(0, true)
         let phrase = AVSpeechUtterance(string: words)
-        phrase.voice = AVSpeechSynthesisVoice(language: "sv-SE")
+        phrase.voice = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "sv-SE" }.max { $0.quality.rawValue < $1.quality.rawValue }
+            ?? AVSpeechSynthesisVoice(language: "sv-SE")
         synth.speak(phrase)
     }
 

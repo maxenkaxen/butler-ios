@@ -33,4 +33,27 @@ final class SunWidgetTests: XCTestCase {
             XCTAssertNotEqual(entries[index].wavePhase, entries[index - 1].wavePhase)
         }
     }
+
+    @MainActor
+    func testDeepLinksAndActivityLinksRouteToChatCodeAndOngoing() {
+        let codeActivity = ButlernActivity(chat: "1234", since: .now, kind: "code", title: "Min app")
+        XCTAssertTrue(codeActivity.isCode)
+        XCTAssertEqual(codeActivity.link?.absoluteString, "butlern://code/1234")
+        let chatActivity = ButlernActivity(chat: "butlern", since: .now)
+        XCTAssertFalse(chatActivity.isCode)
+        XCTAssertEqual(chatActivity.link?.absoluteString, "butlern://chat/butlern")
+
+        let model = ChatModel(demo: true)
+        model.follow(URL(string: "butlern://ongoing")!)
+        XCTAssertTrue(model.showOngoing)
+        XCTAssertEqual(model.screen, .chat)
+
+        model.follow(URL(string: "butlern://code/11111111-2222-3333-4444-555555555555")!)
+        XCTAssertEqual(model.screen, .code)
+        XCTAssertFalse(model.showOngoing)
+
+        model.follow(URL(string: "butlern://open")!)
+        XCTAssertEqual(model.screen, .chat)
+        XCTAssertFalse(model.showOngoing)
+    }
 }

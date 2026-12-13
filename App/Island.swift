@@ -1,5 +1,6 @@
 import ActivityKit
 import UIKit
+import UserNotifications
 
 /// Flyttar turen upp i Dynamic Island när Max lämnar appen mitt i ett svar.
 ///
@@ -13,18 +14,25 @@ final class Island {
     private var closing: Task<Void, Never>?
     private var time = UIBackgroundTaskIdentifier.invalid
     private var expired: (() -> Void)?
+    private var activeTitle = "Butlern"
+    private var activeLink: String?
 
     private var activity: Activity<ButlernActivity>? {
         Activity<ButlernActivity>.activities.first { $0.activityState == .active || $0.activityState == .stale }
     }
 
     /// Måste göras innan appen har försvunnit, annars säger iOS nej.
-    func start(chat: String, doing: String?, since: Date, server: Server?) {
+    func start(chat: String, doing: String?, since: Date, server: Server?, title: String? = nil, kind: String? = nil) {
+        activeTitle = title ?? "Butlern"
+        activeLink = kind == "code" ? "butlern://code/\(chat)" : "butlern://chat/\(chat)"
+        if let server {
+            let req = kind == "code" ? server.codeAnswerRequest(chat) : server.answerRequest(chat)
+            AnswerWaiter.shared.wait(request: req)
+        }
         guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = ButlernActivity.ContentState(doing: doing ?? "Tänker", pose: 0, answer: nil)
-        _ = try? Activity.request(attributes: ButlernActivity(chat: chat, since: since), content: ActivityContent(state: state, staleDate: nil))
-        // En förfrågan som skapas i bakgrunden skjuter iOS upp, så den måste också starta nu.
-        if let server { AnswerWaiter.shared.wait(for: chat, on: server) }
+        let attrs = ButlernActivity(chat: chat, since: since, kind: kind, title: title)
+        _ = try? Activity.request(attributes: attrs, content: ActivityContent(state: state, staleDate: nil))
     }
 
     /// Håller ön levande så länge iOS tillåter. doing frågas varje sekund.
@@ -47,20 +55,22 @@ final class Island {
 
     /// Svaret kommer antingen från appens egen anslutning eller från förfrågan som systemet höll i. Det första gäller.
     func answer(_ text: String) {
-        guard UIApplication.shared.applicationState != .active, let activity, activity.content.state.answer == nil, closing == nil else { return }
+        guard UIApplication.shared.applicationState != .active, closing == nil else { return }
+        let body = text.count > 260 ? text.prefix(257).trimmingCharacters(in: .whitespacesAndNewlines) + "…" : text
+        LocalAlerts.notify(title: activeTitle, body: body, link: activeLink)
+        guard let activity, activity.content.state.answer == nil else { return }
         ticker?.cancel()
         AnswerWaiter.shared.cancel()
         stayAwake()
         var state = activity.content.state
-        state.answer = text.count > 260 ? text.prefix(257).trimmingCharacters(in: .whitespacesAndNewlines) + "…" : text
-        let content = ActivityContent(state: state, staleDate: nil)
-        let body = state.answer ?? text
+        state.answer = body
+        let title = activeTitle
         closing = Task {
             // Aviseringen är det som öppnar ön.
-            await activity.update(content, alertConfiguration: AlertConfiguration(title: "Butlern", body: "\(body)", sound: .default))
+            await activity.update(ActivityContent(state: state, staleDate: nil), alertConfiguration: AlertConfiguration(title: "\(title)", body: "\(body)", sound: .default))
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled else { return }
-            await activity.end(content, dismissalPolicy: .after(.now + 30 * 60))
+            await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .after(.now + 30 * 60))
             closing = nil
             rest()
         }
@@ -124,7 +134,10 @@ final class AnswerWaiter: NSObject, URLSessionDownloadDelegate {
     private struct Reply: Decodable { let text: String? }
 
     func wait(for chat: String, on server: Server) {
-        let request = server.answerRequest(chat)
+        wait(request: server.answerRequest(chat))
+    }
+
+    func wait(request: URLRequest) {
         session.getAllTasks { [session] old in
             old.forEach { $0.cancel() }
             session.downloadTask(with: request).resume()
@@ -163,9 +176,21 @@ final class AnswerWaiter: NSObject, URLSessionDownloadDelegate {
     }
 }
 
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         guard identifier == AnswerWaiter.id else { return completionHandler() }
         AnswerWaiter.shared.reconnect(completionHandler)
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let raw = response.notification.request.content.userInfo["link"] as? String, let url = URL(string: raw) {
+            NotificationCenter.default.post(name: .butlerOpenLink, object: url)
+        }
+        completionHandler()
     }
 }

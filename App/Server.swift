@@ -224,6 +224,7 @@ struct Server: Codable, Equatable {
         return try JSONDecoder().decode(ChatThread.self, from: await load("POST", "/api/threads", body))
     }
     func rename(_ thread: String, to title: String) async throws { try await load("PATCH", "/api/threads/\(thread)", ["title": title]) }
+    func autoTitle(_ thread: String) async { _ = try? await load("POST", "/api/threads/\(thread)/autotitle") }
     func delete(_ thread: String) async throws { try await load("DELETE", "/api/threads/\(thread)") }
 
     /// Ett mejl skickas precis som det står här, alltså som Max såg det när han tryckte.
@@ -269,6 +270,7 @@ struct Server: Codable, Equatable {
 
     /// Servern svarar först när Butlern är klar.
     func answerRequest(_ chat: String) -> URLRequest { request("GET", "/api/bots/\(chat)/answer") }
+    func codeAnswerRequest(_ project: String) -> URLRequest { request("GET", "/api/code/\(project)/answer") }
 
     func events() async throws -> AsyncLineSequence<URLSession.AsyncBytes> {
         let (bytes, response) = try await URLSession.shared.bytes(for: request("GET", "/api/events"))

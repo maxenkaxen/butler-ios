@@ -36,6 +36,118 @@ struct SunWidget: Widget {
     }
 }
 
+/// Rund sol-widget för låsskärmen som öppnar Butlern.
+struct SunLockWidget: Widget {
+    let kind = "se.butlern.widget.sun.lock"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: SunTimelineProvider()) { entry in
+            SunLockView(state: entry.state)
+        }
+        .configurationDisplayName("Butlern")
+        .description("Öppnar Butlern från låsskärmen.")
+        .supportedFamilies([.accessoryCircular])
+    }
+}
+
+/// Rund ljudvågs-widget för låsskärmen som öppnar Butlern direkt i röstläget.
+struct VoiceLockWidget: Widget {
+    let kind = "se.butlern.widget.voice.lock"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: StaticVoiceProvider()) { _ in
+            ZStack {
+                AccessoryWidgetBackground()
+                Image(systemName: "waveform")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .widgetAccentable()
+            }
+            .containerBackground(.clear, for: .widget)
+            .widgetURL(URL(string: "butlern://voice"))
+            .accessibilityLabel("Prata med Butlern")
+        }
+        .configurationDisplayName("Prata med Butlern")
+        .description("Öppnar Butlern rakt in i röstläget.")
+        .supportedFamilies([.accessoryCircular])
+    }
+}
+
+/// Snabbknapp för Kontrollcenter och låsskärmens hörnknappar som startar röstläget.
+struct VoiceControlWidget: ControlWidget {
+    let kind = "se.butlern.control.voice"
+
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: kind) {
+            ControlWidgetButton(action: OpenVoiceControlIntent()) {
+                Label("Prata med Butlern", systemImage: "waveform")
+            }
+        }
+        .displayName("Prata med Butlern")
+        .description("Startar röstläget i Butlern direkt.")
+    }
+}
+
+private struct StaticVoiceEntry: TimelineEntry {
+    let date: Date
+}
+
+private struct StaticVoiceProvider: TimelineProvider {
+    func placeholder(in context: Context) -> StaticVoiceEntry { StaticVoiceEntry(date: Date()) }
+    func getSnapshot(in context: Context, completion: @escaping (StaticVoiceEntry) -> Void) { completion(StaticVoiceEntry(date: Date())) }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<StaticVoiceEntry>) -> Void) {
+        completion(Timeline(entries: [StaticVoiceEntry(date: Date())], policy: .never))
+    }
+}
+
+private struct SunLockView: View {
+    let state: SunWidgetState
+
+    var body: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            GeometryReader { proxy in
+                let w = proxy.size.width
+                let h = proxy.size.height
+                let horizonY = h * 0.56
+                let horizonW = w * 0.66
+                let stroke = max(2.2, h * 0.048)
+                let radius = w * 0.20
+                let sunBaseY = horizonY - stroke * 0.85
+                let centerY = sunBaseY + radius * (1.0 - state.sunRise)
+
+                ZStack {
+                    Circle()
+                        .fill(.primary)
+                        .widgetAccentable()
+                        .frame(width: radius * 2, height: radius * 2)
+                        .position(x: w / 2, y: centerY)
+                        .mask(
+                            VStack(spacing: 0) {
+                                Rectangle().frame(height: max(0, sunBaseY))
+                                Spacer(minLength: 0)
+                            }
+                        )
+
+                    Rectangle()
+                        .fill(.primary)
+                        .frame(width: horizonW, height: stroke)
+                        .position(x: w / 2, y: horizonY)
+
+                    WavePath(cycles: 2.2, phase: state.wavePhase, inverted: true)
+                        .stroke(.primary, style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
+                        .frame(width: horizonW * 0.72, height: h * 0.10)
+                        .position(x: w / 2, y: horizonY + h * 0.16)
+                }
+                .frame(width: w, height: h)
+            }
+        }
+        .containerBackground(.clear, for: .widget)
+        .widgetURL(URL(string: "butlern://open"))
+        .accessibilityLabel("Öppna Butlern")
+    }
+}
+
 private struct SunWidgetView: View {
     let state: SunWidgetState
 

@@ -97,10 +97,16 @@ struct ChatView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
         .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
         .onChange(of: chat.screen) {
+            Haptics.tap()
             if chat.screen == .code {
+                chat.leaveCurrentThreadForAutoTitle()
                 typing = false
                 Speaker.shared.stop()
             } else { chat.markVisibleChat() }
+        }
+        .onChange(of: chat.showOngoing) {
+            Haptics.tap()
+            if chat.showOngoing { chat.leaveCurrentThreadForAutoTitle() }
         }
         .sheet(isPresented: Binding(get: { chat.showOngoing }, set: { chat.showOngoing = $0 }), onDismiss: { chat.markVisibleChat() }) {
             OngoingView(chat: chat)

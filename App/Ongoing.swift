@@ -129,6 +129,7 @@ final class OngoingList {
     /// Stoppar ett pågående eller köat jobb.
     func stop(_ job: OngoingJob, at server: Server?) async {
         guard !stopping.contains(job.id) else { return }
+        Haptics.warning()
         stopping.insert(job.id)
         defer { stopping.remove(job.id) }
 
@@ -159,6 +160,7 @@ final class OngoingList {
 
     /// Startar om ett avslutat jobb. Ger felet i ord, eller nil om det gick bra.
     func retry(_ job: RecentJob, at server: Server?) async -> String? {
+        Haptics.tap()
         guard let server else {
             guard var current = snapshot else { return nil }
             let now = Date.now.timeIntervalSince1970 * 1000

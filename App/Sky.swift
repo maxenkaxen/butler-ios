@@ -13,9 +13,15 @@ struct SkyScene: Equatable {
     var typing = false
     /// Sant när ett kodjobb arbetar. Då tänds supernovan i Kod-läget.
     var working = false
+    /// Sant när Butlern tänker i Chatt. Då andas horisonten med en varm glöd.
+    var thinking = false
 
     var northern: Double { place == .code ? 1 : 0 }
-    var energy: Double { place == .code && working ? 1 : 0 }
+    var energy: Double {
+        if place == .code { return working ? 1 : 0 }
+        if place == .chat { return thinking ? 1 : 0 }
+        return 0
+    }
     var pan: Double { -0.42 * menu }
 
     func pitch(_ light: Daylight) -> Double {
@@ -55,7 +61,12 @@ struct Camera {
 
     mutating func move(to scene: SkyScene, light: Daylight, seconds: Double) {
         let pace = scene.menu > 0 ? 6.5 : scene.typing && (scene.place == .chat || scene.place == .code) ? 5 : 2.3
-        let energyPace = scene.energy > energy.value ? 3.8 : 1.7
+        let energyPace: Double
+        if scene.place == .code {
+            energyPace = scene.energy > energy.value ? 3.8 : 1.7
+        } else {
+            energyPace = scene.energy > energy.value ? 1.8 : 1.2
+        }
         var left = min(0.25, seconds)
         while left > 0 {
             let dt = min(left, 1 / 120)
@@ -184,10 +195,11 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         commands.commit()
         // Molnen driver långsamt och klarar sig med halva takten. Kameran och supernovan får hela.
         let moving = camera.map { !$0.resting(at: scene, light: light) } ?? true
-        let nova = (camera?.energy.value ?? 0) > 0.01
+        let nova = (camera?.energy.value ?? 0) > 0.01 && scene.place == .code
+        let glow = (camera?.energy.value ?? 0) > 0.01 && scene.place != .code
         let info = ProcessInfo.processInfo
         let tired = info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let pace = still ? 10 : (moving || nova) ? (tired ? 60 : 120) : tired ? 15 : 30
+        let pace = still ? 10 : (moving || nova) ? (tired ? 60 : 120) : glow ? (tired ? 30 : 60) : tired ? 15 : 30
         if view.preferredFramesPerSecond != pace { view.preferredFramesPerSecond = pace }
     }
 
