@@ -76,7 +76,7 @@ struct ChatView: View {
     }
 
     private var messages: some View {
-        ScrollView {
+        ScrollViewReader { reader in ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 ForEach(chat.rows) { row in
                     Group { if row.mine {
@@ -85,9 +85,9 @@ struct ChatView: View {
                     } else {
                         AnswerRow(row: row, landing: row.id == chat.landing && !still, flock: flock, width: width,
                                   landed: { chat.landed(row.id) }, react: { chat.react($0, to: row) },
-                                  measured: { top, height in
+                                  measured: { height in
                                       // Ett svar som är längre än skärmen läses uppifrån, inte från slutet.
-                                      if newest, height > window - 120 { withAnimation(Self.glide) { place.scrollTo(y: top) } }
+                                      if newest, height > window - 120 { withAnimation(Self.glide) { reader.scrollTo(row.id, anchor: .top) } }
                                   })
                     } }
                     // Meddelandet blir suddigt medan det försvinner upp mot klockan.
@@ -99,7 +99,6 @@ struct ChatView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
-            .coordinateSpace(.named("chatt"))
             .animation(chat.rows.count > 1 && arrived ? Self.glide : nil, value: chat.rows.map(\.id))
             .animation(Self.glide, value: chat.working)
         }
@@ -150,7 +149,7 @@ struct ChatView: View {
                 if chat.open == nil, chat.rows.isEmpty { BrainPicker(chat: chat).transition(.opacity) }
             }
             .animation(.smooth(duration: 0.3), value: chat.rows.isEmpty)
-        }
+        } }
     }
 
     private func toNewest() { withAnimation(Self.glide) { place.scrollTo(edge: .bottom) } }
@@ -303,8 +302,7 @@ struct AnswerRow: View {
     let width: CGFloat
     let landed: () -> Void
     let react: (String) -> Void
-    let measured: (CGFloat, CGFloat) -> Void
-    @State private var top: CGFloat = 0
+    let measured: (CGFloat) -> Void
     @State private var pen = 0.0
     @State private var height: CGFloat = 0
 
@@ -327,7 +325,6 @@ struct AnswerRow: View {
             ReactionBadge(reaction: row.message.reaction)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("chatt")).minY } action: { top = $0 }
         .overlay(alignment: .topLeading) {
             if landing { FlockView(flock: flock, width: width, height: height) }
         }
@@ -337,7 +334,7 @@ struct AnswerRow: View {
             guard landing else { return }
             // Höjden är mätt först när raden har ritats en gång.
             for _ in 0..<20 where height == 0 { try? await Task.sleep(for: .milliseconds(10)) }
-            measured(top, height)
+            measured(height)
             flock.land(on: row.message.text, lines: lines, width: width)
             let time = Flock.writing(lines: lines)
             withAnimation(.linear(duration: time + Flock.settle)) { pen = lines + speed * Flock.settle }
