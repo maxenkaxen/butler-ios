@@ -23,7 +23,7 @@ struct ChatRow: Identifiable, Equatable {
 
     init(draft text: String, picked: [Photo] = []) {
         id = UUID().uuidString
-        message = Message(id: 0, bot: "", role: "user", text: text, ts: Date.now.timeIntervalSince1970 * 1000)
+        message = Message(id: 0, bot: "", role: "user", text: text)
         delivery = .sending
         self.picked = picked
     }

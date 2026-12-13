@@ -284,13 +284,20 @@ import XCTest
 
         app.buttons["Chatt"].tap()
         XCTAssert(last.waitForExistence(timeout: 4))
+
+        // Svep åt vänster i chatten ska glida till Pågår, och åt höger tillbaka.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
+        XCTAssert(app.staticTexts["Aktiva bevakningar"].waitForExistence(timeout: 4))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)))
+        XCTAssert(last.waitForExistence(timeout: 4))
     }
 
     func testChatDetails() {
         app.launchArguments = ["-demo", "-kod", "-klockan", "12"]
         app.launch()
-        XCTAssert(app.descendants(matching: .any)["Rom i mars, Claude Opus 5.5"].waitForExistence(timeout: 6))
-        XCTAssert(app.buttons["Kopiera kod"].waitForExistence(timeout: 4))
+        XCTAssert(app.buttons["Kopiera kod"].waitForExistence(timeout: 6))
         XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "swift.org")).firstMatch.waitForExistence(timeout: 4))
         sleep(1)
         shot("29-kod-och-lank")

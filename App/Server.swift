@@ -13,8 +13,6 @@ struct Message: Codable, Identifiable, Equatable {
     var key: String?
     /// Saker under svaret som väntar på att Max trycker.
     var cards: [Card]?
-    /// När meddelandet skrevs, i millisekunder sedan 1970.
-    var ts: Double?
 }
 
 struct Mail: Codable, Equatable {
@@ -68,17 +66,6 @@ enum Brain: String, CaseIterable, Identifiable {
             BrainModel(id: "gemini-4-carbon", name: "Carbon", note: "Starkast, runt 20 sekunder"),
         ]
         }
-    }
-
-    /// Namnet på modellen i en tråd, t.ex. "Auto", "Claude Opus 5.5" eller "Gemini Carbon".
-    static func label(for id: String) -> String {
-        if let brain = Brain(rawValue: id) { return brain.name }
-        for brain in Brain.allCases {
-            if let model = brain.models.first(where: { $0.id == id }) {
-                return "\(brain.name) \(model.name)"
-            }
-        }
-        return id
     }
 }
 

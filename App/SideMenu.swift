@@ -42,7 +42,7 @@ struct RootView: View {
                     .offset(x: x)
             }
             .animation(Self.spring, value: chat.menuOpen)
-            .gesture(SidePan(open: chat.menuOpen, enabled: Voice.shared.state == .off) { drag = $0 } ended: { moved, speed in
+            .gesture(SidePan(open: chat.menuOpen, enabled: Voice.shared.state == .off && (chat.menuOpen || chat.screen == .chat)) { drag = $0 } ended: { moved, speed in
                 let target = (chat.menuOpen ? menu : 0) + moved + speed * 0.18
                 withAnimation(Self.spring) {
                     chat.menuOpen = target > menu / 2

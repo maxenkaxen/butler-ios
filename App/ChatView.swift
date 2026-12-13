@@ -25,8 +25,8 @@ struct ChatView: View {
     /// Var texten i skrivfältet står på skärmen. Därifrån lyfter meddelandet.
     @State private var field: CGRect = .zero
     @State private var microphone: CGRect = .zero
-    /// Hur långt åt vänster meddelandena dragits för att visa klockslag (0–68).
-    @State private var timeReveal: CGFloat = 0
+    /// Hur mycket skärmen följer fingret när Max sveper mellan Chatt och Pågår.
+    @State private var screenDrag: CGFloat = 0
     @FocusState private var typing: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var still
@@ -48,26 +48,27 @@ struct ChatView: View {
                         .animation(.smooth(duration: 0.25), value: chat.visit)
                     composer
                 }
+                .offset(x: screenDrag)
                 .transition(.move(edge: .leading).combined(with: .opacity))
             } else {
                 OngoingView(chat: chat)
+                    .offset(x: screenDrag)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .clipped()
         .animation(.snappy(duration: 0.32), value: chat.screen)
-        .overlay(alignment: .top) {
-            VStack(spacing: 6) {
-                TopBar(chat: chat)
-                if chat.screen == .chat, let thread = chat.currentThread {
-                    ThreadPill(thread: thread)
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                }
+        .gesture(ScreenPan(screen: chat.screen, enabled: !chat.menuOpen && Voice.shared.state == .off) { moved in
+            let clamped = chat.screen == .chat ? min(0, moved) : max(0, moved)
+            screenDrag = clamped * 0.35
+        } ended: { moved, speed in
+            let next = ScreenPan.target(from: chat.screen, moved: moved, speed: speed)
+            withAnimation(.snappy(duration: 0.32)) {
+                chat.screen = next
+                screenDrag = 0
             }
-            .padding(.top, 2)
-            .animation(.smooth(duration: 0.22), value: chat.currentThread?.id)
-            .animation(.smooth(duration: 0.22), value: chat.screen)
-        }
+        })
+        .overlay(alignment: .top) { TopBar(chat: chat).padding(.top, 2) }
         // Fältet räknar från skärmens kant i stället för från hemstrecket, och från tangentbordet när det är uppe.
         .ignoresSafeArea(.container, edges: .bottom)
         .opacity(listening ? 0 : 1)
@@ -99,7 +100,6 @@ struct ChatView: View {
             arrived = false
             place = ScrollPosition(edge: .bottom)
             newest = true
-            timeReveal = 0
             typing = chat.open == nil && !chat.demo
         }
         .onChange(of: phase, initial: true) {
@@ -131,20 +131,6 @@ struct ChatView: View {
                                       if newest, height > window - 150 { withAnimation(Self.glide) { reader.scrollTo(row.id, anchor: .top) } }
                                   })
                     } }
-                    .offset(x: -timeReveal)
-                    .overlay(alignment: .trailing) {
-                        if let ts = row.message.ts, timeReveal > 1 {
-                            Text(MessageTime.label(ts))
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.82))
-                                .shadow(color: .black.opacity(0.35), radius: 3)
-                                .lineLimit(1)
-                                .fixedSize()
-                                .offset(x: 68 - timeReveal)
-                                .opacity(min(1, Double(timeReveal) / 30))
-                                .accessibilityHidden(true)
-                        }
-                    }
                     // Meddelandet blir suddigt medan det försvinner upp mot klockan.
                     .visualEffect { content, row in content.blur(radius: min(7, max(0, (134 - row.frame(in: .global).maxY) / 5))) }
                 }
@@ -232,12 +218,7 @@ struct ChatView: View {
                 }
             }
             .animation(.snappy(duration: 0.22), value: newest)
-        }
-        .gesture(TimePan(enabled: !chat.menuOpen && Voice.shared.state == .off && !chat.rows.isEmpty) { moved in
-            timeReveal = min(68, max(0, -moved * 0.7))
-        } ended: {
-            withAnimation(.spring(duration: 0.35, bounce: 0.15)) { timeReveal = 0 }
-        }) }
+        } }
     }
 
     private func toNewest() {
@@ -542,24 +523,34 @@ struct AnswerRow: View {
     }
 }
 
-/// Ett svep åt vänster i chatten som visar klockslagen på högerkanten, som i iMessage.
-struct TimePan: UIGestureRecognizerRepresentable {
+/// Svep åt vänster i chatten för att öppna Pågår, och åt höger från Pågår för att gå tillbaka.
+struct ScreenPan: UIGestureRecognizerRepresentable {
+    let screen: ChatModel.Screen
     let enabled: Bool
     let changed: (CGFloat) -> Void
-    let ended: () -> Void
+    let ended: (CGFloat, CGFloat) -> Void
+
+    static func target(from screen: ChatModel.Screen, moved: CGFloat, speed: CGFloat) -> ChatModel.Screen {
+        switch screen {
+        case .chat: (moved < -55 || speed < -350) ? .ongoing : .chat
+        case .ongoing: (moved > 55 || speed > 350) ? .chat : .ongoing
+        }
+    }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var screen: ChatModel.Screen = .chat
         var enabled = true
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard enabled, let pan = recognizer as? UIPanGestureRecognizer else { return false }
             let speed = pan.velocity(in: pan.view)
-            return abs(speed.x) > abs(speed.y) * 1.2 && speed.x < 0
+            guard abs(speed.x) > abs(speed.y) * 1.2 else { return false }
+            return screen == .chat ? speed.x < 0 : speed.x > 0
         }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             guard other is UIPanGestureRecognizer else { return false }
-            // Låt vågräta listor (kodrutor och länkar) rulla i sidled utan att tidssvepet tar över.
+            // Låt vågräta listor (kodrutor och länkar) rulla i sidled utan att svepet tar över.
             if let scroll = other.view as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1 { return false }
             return true
         }
@@ -571,18 +562,22 @@ struct TimePan: UIGestureRecognizerRepresentable {
         let pan = UIPanGestureRecognizer()
         pan.maximumNumberOfTouches = 1
         pan.delegate = context.coordinator
+        context.coordinator.screen = screen
         context.coordinator.enabled = enabled
         return pan
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.screen = screen
         context.coordinator.enabled = enabled
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let moved = recognizer.translation(in: recognizer.view).x
         switch recognizer.state {
-        case .changed: changed(recognizer.translation(in: recognizer.view).x)
-        case .ended, .cancelled, .failed: ended()
+        case .changed: changed(moved)
+        case .ended: ended(moved, recognizer.velocity(in: recognizer.view).x)
+        case .cancelled, .failed: ended(0, 0)
         default: break
         }
     }

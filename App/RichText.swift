@@ -144,21 +144,6 @@ enum RichText {
     }
 }
 
-/// Klockslag för ett meddelande när Max sveper lätt åt vänster, som i iMessage.
-enum MessageTime {
-    static let swedish = Locale(identifier: "sv_SE")
-
-    static func label(_ ms: Double, now: Date = .now, calendar: Calendar = .current) -> String {
-        let date = Date(timeIntervalSince1970: ms / 1000)
-        let clock = Routine.clock(date, calendar: calendar)
-        if calendar.isDate(date, inSameDayAs: now) { return clock }
-        let between = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
-        if between == -1 { return "Igår \(clock)" }
-        let style = Date.FormatStyle(locale: swedish, calendar: calendar, timeZone: calendar.timeZone).day().month(.abbreviated)
-        return "\(date.formatted(style)) \(clock)"
-    }
-}
-
 /// En kodruta på frostat papper med snabb kopiera-knapp.
 struct CodeCard: View {
     let language: String?

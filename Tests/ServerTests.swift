@@ -347,23 +347,13 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(chat.screen, .chat)
     }
 
-    func testBrainLabelAndMessageTime() {
-        XCTAssertEqual(Brain.label(for: "auto"), "Auto")
-        XCTAssertEqual(Brain.label(for: "claude"), "Claude")
-        XCTAssertEqual(Brain.label(for: "claude-opus-5-5"), "Claude Opus 5.5")
-        XCTAssertEqual(Brain.label(for: "gpt-6.3-astra"), "ChatGPT 6.3 Astra")
-        XCTAssertEqual(Brain.label(for: "gemini-4-carbon"), "Gemini Carbon")
-        XCTAssertEqual(Brain.label(for: "okand"), "okand")
-
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Europe/Stockholm")!
-        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 15, minute: 30))!
-        func dateMs(_ day: Int, _ hour: Int, _ minute: Int) -> Double {
-            calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!.timeIntervalSince1970 * 1000
-        }
-        XCTAssertEqual(MessageTime.label(dateMs(13, 14, 22), now: now, calendar: calendar), "14:22")
-        XCTAssertEqual(MessageTime.label(dateMs(12, 21, 5), now: now, calendar: calendar), "Igår 21:05")
-        XCTAssertTrue(MessageTime.label(dateMs(10, 8, 0), now: now, calendar: calendar).hasSuffix("08:00"))
+    @MainActor func testScreenSwipeSwitchesBetweenChatAndOngoing() {
+        XCTAssertEqual(ScreenPan.target(from: .chat, moved: -80, speed: 0), .ongoing)
+        XCTAssertEqual(ScreenPan.target(from: .chat, moved: -20, speed: -500), .ongoing)
+        XCTAssertEqual(ScreenPan.target(from: .chat, moved: -20, speed: -100), .chat)
+        XCTAssertEqual(ScreenPan.target(from: .ongoing, moved: 80, speed: 0), .chat)
+        XCTAssertEqual(ScreenPan.target(from: .ongoing, moved: 20, speed: 500), .chat)
+        XCTAssertEqual(ScreenPan.target(from: .ongoing, moved: 20, speed: 100), .ongoing)
     }
 
     func testRichTextBlocksAndWebLinks() {
