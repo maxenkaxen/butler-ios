@@ -63,12 +63,13 @@ struct ChatView: View {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom } action: { _, height in
-                visible = max(0, height)
+            // Ramen slutar vid skrivfältet, till skillnad från rullningens egna mått som räknar kanterna olika.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                visible = height
                 // Tangentbordet eller ett högre skrivfält får inte täcka det senaste meddelandet.
                 if atBottom { scroll.scrollTo("slut", anchor: .bottom) }
             }
-            .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY > $0.contentSize.height + $0.contentInsets.bottom - 90 } action: { _, now in
+            .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY > $0.contentSize.height - 60 } action: { _, now in
                 atBottom = now
             }
             .onChange(of: chat.rows.map(\.id)) { before, _ in
@@ -103,7 +104,8 @@ struct ChatView: View {
         .onChange(of: chat.doing) { flock.say(chat.doing, width: width) }
         .accessibilityElement()
         .accessibilityLabel(chat.doing ?? "Butlern tänker")
-        .transition(.identity)
+        // Bubblan ovanför hinner glida undan innan flocken syns.
+        .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.3).delay(0.3)), removal: .identity))
     }
 
     private var composer: some View {
