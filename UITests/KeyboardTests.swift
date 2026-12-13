@@ -133,7 +133,9 @@ import XCTest
         keyboard(false, "stängt")
         XCTAssertFalse(close.exists)
         XCTAssertFalse(app.buttons["Huvudchatten"].exists)
-        app.buttons["Chattar"].tap()
+        let tabs = app.buttons.matching(NSPredicate(format: "label IN %@", ["Chattar", "Rutiner"])).allElementsBoundByIndex
+        print("MATT flikar med stängd meny: \(tabs.map { "\($0.label) \($0.frame) går att trycka: \($0.isHittable)" })")
+        app.buttons["Meny"].tap()
         XCTAssert(app.buttons["Huvudchatten"].waitForExistence(timeout: 4), "menyn öppnas inte")
         sleep(2)
         shot("16-meny")

@@ -71,7 +71,7 @@ private extension View {
     func roundButton() -> some View { frame(width: 44, height: 44).frost(Circle(), white: 0.3).contentShape(.circle) }
 }
 
-/// Knapparna högst upp: chattarna till vänster och en ny chatt till höger.
+/// Knapparna högst upp: menyn till vänster och en ny chatt till höger.
 struct TopBar: View {
     let chat: ChatModel
 
@@ -88,7 +88,7 @@ struct TopBar: View {
             .overlay(alignment: .topTrailing) {
                 if news { Circle().fill(.white).frame(width: 10, height: 10).offset(x: -1, y: 1) }
             }
-            .accessibilityLabel(news ? "Chattar, något är oläst" : "Chattar")
+            .accessibilityLabel(news ? "Meny, något är oläst" : "Meny")
             Spacer()
             if chat.threadsReady, chat.open != nil {
                 Button { chat.go(nil) } label: {

@@ -52,7 +52,7 @@ struct RootView: View {
         .sensoryFeedback(.selection, trigger: chat.menuOpen)
         .sensoryFeedback(.impact(weight: .medium), trigger: Voice.shared.state)
         .onOpenURL { chat.follow($0) }
-        .accessibilityAction(named: chat.menuOpen ? "Stäng menyn" : "Visa chattar") { chat.menuOpen.toggle() }
+        .accessibilityAction(named: chat.menuOpen ? "Stäng menyn" : "Visa menyn") { chat.menuOpen.toggle() }
     }
 }
 
@@ -130,8 +130,9 @@ struct SideMenu: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Inte i en safeAreaBar: där syns knapparna för VoiceOver även när menyn är stängd.
             Pills(choices: [(Tab.chats, "Chattar"), (.routines, "Rutiner")], choice: $tab, wide: true)
+                .accessibilityElement(children: chat.menuOpen ? .contain : .ignore)
+                .accessibilityHidden(!chat.menuOpen)
                 .padding(.horizontal, 14)
                 .padding(.top, 4)
             ScrollView {
