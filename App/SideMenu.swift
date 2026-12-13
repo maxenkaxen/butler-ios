@@ -129,21 +129,27 @@ struct SideMenu: View {
     }
 
     var body: some View {
-        ScrollView {
-            Group { if tab == .chats { chats } else { RoutinesView(chat: chat) } }
-                .padding(.horizontal, 14)
-                .padding(.top, 14)
-                .padding(.bottom, 20)
-        }
-        .id(tab)
-        .scrollIndicators(.hidden)
-        .safeAreaBar(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
+            // Inte i en safeAreaBar: där syns knapparna för VoiceOver även när menyn är stängd.
             Pills(choices: [(Tab.chats, "Chattar"), (.routines, "Rutiner")], choice: $tab, wide: true)
-                .accessibilityHidden(!chat.menuOpen)
                 .padding(.horizontal, 14)
                 .padding(.top, 4)
+            ScrollView {
+                Group { if tab == .chats { chats } else { RoutinesView(chat: chat) } }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 16)
+                    .padding(.bottom, 20)
+            }
+            .id(tab)
+            .scrollIndicators(.hidden)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                    Color.black
+                }
+                .ignoresSafeArea(edges: .bottom)
+            }
         }
-        .scrollEdgeEffectStyle(.soft, for: .top)
         .task(id: [chat.menuOpen, tab == .routines]) {
             if chat.menuOpen, tab == .routines { await chat.routines.load(from: chat.server) }
         }
