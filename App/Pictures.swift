@@ -290,7 +290,7 @@ struct WaitingPhotos: View {
     }
 }
 
-struct Camera: UIViewControllerRepresentable {
+struct CameraPicker: UIViewControllerRepresentable {
     static var exists: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
     let taken: (Data) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -306,8 +306,8 @@ struct Camera: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let parent: Camera
-        init(_ parent: Camera) { self.parent = parent }
+        let parent: CameraPicker
+        init(_ parent: CameraPicker) { self.parent = parent }
 
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
             if let data = (info[.originalImage] as? UIImage)?.jpegData(compressionQuality: 0.95) { parent.taken(data) }

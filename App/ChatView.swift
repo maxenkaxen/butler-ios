@@ -242,12 +242,12 @@ struct ChatView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $filming) { Camera { data in Task { await add(data) } }.ignoresSafeArea() }
+        .fullScreenCover(isPresented: $filming) { CameraPicker { data in Task { await add(data) } }.ignoresSafeArea() }
     }
 
     private var addButton: some View {
         Menu {
-            if Camera.exists { Button("Kamera", systemImage: "camera") { filming = true } }
+            if CameraPicker.exists { Button("Kamera", systemImage: "camera") { filming = true } }
             Button("Bilder", systemImage: "photo.on.rectangle") { picking = true }
             Button("Filer", systemImage: "folder") { importing = true }
         } label: {
