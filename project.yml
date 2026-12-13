@@ -11,12 +11,19 @@ targets:
   Butlern:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Shared]
+    dependencies: [{ target: ButlernIsland }]
     info:
       path: Info.plist
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: Butlern lyssnar bara när du själv startar röstläget.
+        NSSpeechRecognitionUsageDescription: Det du säger görs om till text som skickas till Butlern.
+        NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: se.butlern.app
+            CFBundleURLSchemes: [butlern]
         UILaunchScreen:
           UIColorName: Start
     settings:
@@ -27,6 +34,23 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Butlern
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+  ButlernIsland:
+    type: app-extension
+    platform: iOS
+    sources: [Island, Shared]
+    info:
+      path: Island-Info.plist
+      properties:
+        CFBundleDisplayName: Butlern
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: se.butlern.app.island
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
   ButlernTests:
     type: bundle.unit-test
     platform: iOS
@@ -38,6 +62,6 @@ targets:
 schemes:
   Butlern:
     build:
-      targets: { Butlern: all, ButlernTests: [test] }
+      targets: { Butlern: all, ButlernIsland: all, ButlernTests: [test] }
     test:
       targets: [ButlernTests]

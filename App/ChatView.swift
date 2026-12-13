@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ChatView: View {
     let chat: ChatModel
+    private let voice = Voice.shared
     @State private var draft = ""
     @State private var flock = Flock()
     @State private var width: CGFloat = 0
@@ -10,20 +11,40 @@ struct ChatView: View {
     @State private var atBottom = true
     /// Var texten i skrivfältet står på skärmen. Därifrån lyfter meddelandet.
     @State private var field: CGRect = .zero
+    @State private var microphone: CGRect = .zero
     @FocusState private var typing: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var still
 
     private static let glide = Animation.smooth(duration: 0.45)
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var softness: Double { chat.rows.isEmpty ? 0 : chat.rows.count > 4 ? 1 : 0.5 }
+    private var listening: Bool { voice.state == .listening }
+    private var online: Bool { phase != .background || chat.holding }
+    private var softness: Double { listening ? 1 : chat.rows.isEmpty ? 0 : chat.rows.count > 4 ? 1 : 0.5 }
 
     var body: some View {
         messages
             .id(chat.visit)
             .transition(.opacity)
             .animation(.smooth(duration: 0.25), value: chat.visit)
-            .safeAreaInset(edge: .bottom) { composer }
+            .opacity(listening ? 0 : 1)
+            .safeAreaInset(edge: .bottom) { composer.opacity(listening ? 0 : 1).allowsHitTesting(!listening) }
+            .animation(.smooth(duration: 0.35), value: listening)
+            .overlay {
+                if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 66, y: field.minY - 64)) }
+            }
+            .onChange(of: voice.state) {
+                guard listening else { return }
+                typing = false
+                chat.menuOpen = false
+                // Action button öppnade appen: då är det huvudchatten som gäller, inte tråden som råkade ligga framme.
+                if voice.source == nil, Date.now.timeIntervalSince(chat.openedAt) < 4 { chat.go(Server.main) }
+            }
+            .onChange(of: voice.leftover) {
+                guard let words = voice.leftover else { return }
+                draft = words
+                voice.leftover = nil
+            }
             .background { Backdrop(chat: softness).animation(.smooth(duration: 0.6), value: softness) }
             .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
             .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
@@ -31,10 +52,15 @@ struct ChatView: View {
                 draft = ""
                 typing = chat.open == nil && !chat.demo
             }
-            .onChange(of: phase) { if phase == .background { chat.leave() } }
-            .task(id: phase) { if phase == .active { await chat.follow() } }
+            .onChange(of: phase, initial: true) {
+                if phase == .background { voice.leave() }
+                chat.became(phase)
+            }
+            .task(id: online) { if online { await chat.follow() } }
             .task(id: phase) { if phase == .active { await chat.stayPresent() } }
-            .task { await chat.playDemo() }
+            .task {
+                if ProcessInfo.processInfo.arguments.contains("-rost") { await chat.playVoiceDemo() } else { await chat.playDemo() }
+            }
     }
 
     private var messages: some View {
@@ -43,7 +69,7 @@ struct ChatView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(chat.rows) { row in
                         if row.mine {
-                            MineRow(row: row, from: row.id == chat.flying && !still ? field : nil,
+                            MineRow(row: row, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
                                     retry: { chat.retry(row) }, react: { chat.react($0, to: row) })
                         } else {
                             AnswerRow(row: row, landing: row.id == chat.landing && !still, flock: flock, width: width,
@@ -110,7 +136,7 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(spacing: 8) {
-            if let problem = chat.problem { Text(problem).font(.footnote).foregroundStyle(.white) }
+            if let problem = voice.problem ?? chat.problem { Text(problem).font(.footnote).foregroundStyle(.white) }
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("Fråga vad som helst", text: $draft, prompt: Text("Fråga vad som helst").foregroundStyle(.white.opacity(0.85)), axis: .vertical)
                     .focused($typing)
@@ -119,7 +145,17 @@ struct ChatView: View {
                     .lineLimit(1...6)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
                     .padding(.vertical, 14)
-                if !text.isEmpty {
+                if text.isEmpty {
+                    Button("Prata", systemImage: "mic.fill") { voice.start(from: CGPoint(x: microphone.midX, y: microphone.midY)) }
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 18))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { microphone = $0 }
+                        .padding(.bottom, 3)
+                        .transition(.opacity)
+                } else {
                     Button("Skicka", systemImage: "arrow.up", action: send)
                         .labelStyle(.iconOnly)
                         .font(.system(size: 17, weight: .semibold))
@@ -153,15 +189,21 @@ struct ChatView: View {
     }
 }
 
+/// Platsen som ett meddelande lyfter från: skrivfältet eller de stora orden i röstläget.
+struct Takeoff: Equatable {
+    let rect: CGRect
+    let spoken: Bool
+}
+
 /// Max meddelande. Texten lyfter ur skrivfältet och blir en bubbla på vägen till sin plats.
 struct MineRow: View {
     let row: ChatRow
     let retry: () -> Void
     let react: (String) -> Void
-    @State private var origin: CGRect?
+    @State private var origin: Takeoff?
     @State private var flight: CGFloat // 1 = i skrivfältet, 0 = på plats
 
-    init(row: ChatRow, from: CGRect?, retry: @escaping () -> Void, react: @escaping (String) -> Void) {
+    init(row: ChatRow, from: Takeoff?, retry: @escaping () -> Void, react: @escaping (String) -> Void) {
         self.row = row
         self.retry = retry
         self.react = react
@@ -181,10 +223,15 @@ struct MineRow: View {
                 .padding(.bottom, row.message.reaction == nil ? 0 : 10)
                 .visualEffect { [flight, origin] content, proxy in
                     let home = proxy.frame(in: .global)
-                    let start = origin ?? home
-                    return content.offset(
-                        x: origin == nil ? 0 : (start.minX - 16 - home.minX) * flight,
-                        y: origin == nil ? 0 : (start.minY - 11 - home.minY) * flight)
+                    let start = origin?.rect ?? home
+                    // Orden i röstläget är större än i bubblan och krymper på vägen.
+                    let full = origin?.spoken == true ? start.width / max(1, home.width - 32) : 1
+                    let scale = 1 + (full - 1) * flight
+                    return content
+                        .scaleEffect(scale, anchor: .topLeading)
+                        .offset(
+                            x: origin == nil ? 0 : (start.minX - 16 * full - home.minX) * flight,
+                            y: origin == nil ? 0 : (start.minY - 11 * full - home.minY) * flight)
                 }
             if row.delivery == .failed {
                 Button("Skickades inte. Försök igen", action: retry)
@@ -204,7 +251,7 @@ struct MineRow: View {
     }
 }
 
-/// Butlerns svar, utan bubbla. När stararna landar tonas texten fram under dem.
+/// Butlerns svar, utan bubbla. Stararna flyger längs raderna och lämnar orden efter sig.
 struct AnswerRow: View {
     let row: ChatRow
     let landing: Bool
@@ -212,28 +259,41 @@ struct AnswerRow: View {
     let width: CGFloat
     let landed: () -> Void
     let react: (String) -> Void
-    @State private var shown = false
+    @State private var pen = 0.0
+    @State private var height: CGFloat = 0
+
+    private var lines: Double { max(1, (Double((height + AnswerText.spacing) / AnswerText.lineHeight)).rounded()) }
+    private var speed: Double { lines / Flock.writing(lines: lines) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AnswerText(text: row.message.text)
+            Group {
+                if landing {
+                    AnswerText(text: row.message.text).textRenderer(Written(pen: pen, width: width, speed: speed))
+                } else {
+                    AnswerText(text: row.message.text)
+                }
+            }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                 .modifier(Reactable(row: row, react: react))
-                .opacity(landing && !shown ? 0 : 1)
             ReactionBadge(reaction: row.message.reaction)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topLeading) {
-            if landing { FlockView(flock: flock, width: width) }
+            if landing { FlockView(flock: flock, width: width, height: height) }
         }
         .transition(.identity)
         .animation(.spring(duration: 0.35, bounce: 0.35), value: row.message.reaction)
         .task(id: landing) {
             guard landing else { return }
-            flock.land(on: row.message.text, width: width)
-            withAnimation(.easeInOut(duration: Flock.settle).delay(Flock.land)) { shown = true }
-            try? await Task.sleep(for: .seconds(Flock.land + Flock.settle + 0.1))
+            // Höjden är mätt först när raden har ritats en gång.
+            for _ in 0..<20 where height == 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            flock.land(on: row.message.text, lines: lines, width: width)
+            let time = Flock.writing(lines: lines)
+            withAnimation(.linear(duration: time + Flock.settle)) { pen = lines + speed * Flock.settle }
+            try? await Task.sleep(for: .seconds(time + 0.3 + Flock.outro))
             landed()
         }
     }

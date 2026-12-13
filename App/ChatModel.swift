@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 @MainActor @Observable
 final class ChatModel {
@@ -20,6 +21,8 @@ final class ChatModel {
     private(set) var landing: ChatRow.ID?
     /// Raden som just lyfte från skrivfältet.
     private(set) var flying: ChatRow.ID?
+    /// Var orden stod på skärmen om Max pratade in meddelandet.
+    private(set) var spoken: CGRect?
     private(set) var creating = false
     var brain = Brain.auto
 
@@ -30,6 +33,13 @@ final class ChatModel {
     private(set) var threadsReady = true
     private(set) var mainUnread = 0
     private var cache: [String: [ChatRow]] = [:]
+
+    // Appens läge
+    private var visible = false
+    private(set) var openedAt = Date.distantPast
+    /// Sant medan ön är igång och iOS låter appen köra i bakgrunden.
+    private(set) var holding = false
+    private var began = Date.now
 
     var paired: Bool { server != nil || demo }
     var busy: Bool { working || creating }
@@ -67,7 +77,7 @@ final class ChatModel {
                     guard let event = ServerEvent(line: line) else { continue }
                     handle(event)
                     if event.type == "threads" || event.type == "message" {
-                        if event.message?.role == "assistant", let open, event.bot == open { await server.markRead(open) }
+                        if visible, event.message?.role == "assistant", let open, event.bot == open { await server.markRead(open) }
                         await reloadMenu()
                     }
                 }
@@ -87,9 +97,30 @@ final class ChatModel {
         }
     }
 
-    func leave() {
-        guard let server else { return }
-        Task { await server.present(false) }
+    func became(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            if !visible { openedAt = .now }
+            visible = true
+            Island.shared.clear()
+        case .inactive:
+            if visible, working, let open { Island.shared.start(chat: open, doing: doing, since: began, server: server) }
+        case .background:
+            visible = false
+            if working {
+                holding = true
+                Island.shared.carry { [weak self] in self?.doing } expired: { [weak self] in self?.holding = false }
+            }
+            guard let server else { return }
+            Task { await server.present(false) }
+        @unknown default: break
+        }
+    }
+
+    /// Max tryckte på ön.
+    func follow(_ link: URL) {
+        guard link.scheme == "butlern", link.host() == "chat", link.pathComponents.count == 2 else { return }
+        go(link.lastPathComponent)
     }
 
     /// Hämtar den öppna chatten och vad Butlern gör i den.
@@ -143,6 +174,7 @@ final class ChatModel {
                 landing = nil
                 working = true
                 doing = nil
+                began = .now
             case "work":
                 // Svaret kan redan ha kommit, då ska flocken inte lyfta igen.
                 guard landing == nil else { return }
@@ -166,6 +198,7 @@ final class ChatModel {
         let row = ChatRow(message)
         if message.role == "assistant" {
             if working { landing = row.id }
+            if !visible { Island.shared.answer(message.text) }
             rest()
         }
         rows.append(row)
@@ -247,9 +280,10 @@ final class ChatModel {
 
     // MARK: Meddelanden
 
-    func send(_ text: String) {
+    func send(_ text: String, spoken: CGRect? = nil) {
         let row = ChatRow(draft: text)
         flying = row.id
+        self.spoken = spoken
         rows.append(row)
         deliver(row)
     }
@@ -381,5 +415,31 @@ final class ChatModel {
         brain = .claude
         await wait(1)
         send("Hjälp mig skriva ett tal till mormors 80-årsdag")
+    }
+
+    /// Röstläget och Dynamic Island. Bygget öppnar en annan app mitt i den andra frågan.
+    func playVoiceDemo() async {
+        guard demo, rows.isEmpty else { return }
+        func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+        func event(_ json: String) { if let event = ServerEvent(line: "data: " + json) { handle(event) } }
+        func reply(_ id: Int, _ text: String) {
+            event("{\"type\":\"message\",\"bot\":\"butlern\",\"message\":{\"id\":\(id),\"bot\":\"butlern\",\"role\":\"assistant\",\"text\":\"\(text)\"}}")
+            event(#"{"type":"state","bot":"butlern","turn":null}"#)
+        }
+        await wait(1.5)
+        await Voice.shared.playDemo("När slutar jag imorgon och hinner jag till gymmet?")
+        await wait(0.8)
+        event(#"{"type":"state","bot":"butlern","turn":"dots"}"#)
+        await wait(1.5)
+        event(#"{"type":"doing","bot":"butlern","text":"Öppnar kalendern"}"#)
+        await wait(3.5)
+        reply(2, "Du slutar 14:20. Gymmet hinner du, det är lugnast före 16. Ska jag påminna dig om väskan på morgonen?")
+        await wait(4.5)
+        send("Leta flyg till Rom i mars")
+        await wait(0.5)
+        event(#"{"type":"state","bot":"butlern","turn":"dots"}"#)
+        event(#"{"type":"doing","bot":"butlern","text":"Söker på nätet"}"#)
+        await wait(13)
+        reply(4, "Vecka 10 är tom, och det finns direktflyg till Rom för 1 190 kr. Ska jag leta hotell också?")
     }
 }

@@ -33,7 +33,7 @@ struct RootView: View {
                     .offset(x: x)
             }
             .animation(Self.spring, value: chat.menuOpen)
-            .gesture(SidePan(open: chat.menuOpen) { drag = $0 } ended: { moved, speed in
+            .gesture(SidePan(open: chat.menuOpen, enabled: Voice.shared.state == .off) { drag = $0 } ended: { moved, speed in
                 let target = (chat.menuOpen ? menu : 0) + moved + speed * 0.18
                 withAnimation(Self.spring) {
                     chat.menuOpen = target > menu / 2
@@ -43,6 +43,8 @@ struct RootView: View {
         }
         .background { Backdrop(chat: 1).overlay(.black.opacity(0.35)).ignoresSafeArea() }
         .sensoryFeedback(.selection, trigger: chat.menuOpen)
+        .sensoryFeedback(.impact(weight: .medium), trigger: Voice.shared.state)
+        .onOpenURL { chat.follow($0) }
         .accessibilityAction(named: chat.menuOpen ? "Stäng menyn" : "Visa chattar") { chat.menuOpen.toggle() }
     }
 }
@@ -50,20 +52,23 @@ struct RootView: View {
 /// Ett svep i sidled. Lodräta drag lämnas direkt till chattens rullning.
 struct SidePan: UIGestureRecognizerRepresentable {
     let open: Bool
+    let enabled: Bool
     let changed: (CGFloat) -> Void
     let ended: (CGFloat, CGFloat) -> Void
 
-    init(open: Bool, changed: @escaping (CGFloat) -> Void, ended: @escaping (CGFloat, CGFloat) -> Void) {
+    init(open: Bool, enabled: Bool, changed: @escaping (CGFloat) -> Void, ended: @escaping (CGFloat, CGFloat) -> Void) {
         self.open = open
+        self.enabled = enabled
         self.changed = changed
         self.ended = ended
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var open = false
+        var enabled = true
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            guard enabled, let pan = recognizer as? UIPanGestureRecognizer else { return false }
             let speed = pan.velocity(in: pan.view)
             return abs(speed.x) > abs(speed.y) * 1.2 && (open ? speed.x < 0 : speed.x > 0)
         }
@@ -80,11 +85,13 @@ struct SidePan: UIGestureRecognizerRepresentable {
         pan.maximumNumberOfTouches = 1
         pan.delegate = context.coordinator
         context.coordinator.open = open
+        context.coordinator.enabled = enabled
         return pan
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
         context.coordinator.open = open
+        context.coordinator.enabled = enabled
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {

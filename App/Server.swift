@@ -140,6 +140,9 @@ struct Server: Codable, Equatable {
     /// Så länge appen syns behöver servern inte skicka notiser.
     func present(_ visible: Bool) async { _ = try? await load("POST", "/api/presence", ["visible": visible]) }
 
+    /// Servern svarar först när Butlern är klar.
+    func answerRequest(_ chat: String) -> URLRequest { request("GET", "/api/bots/\(chat)/answer") }
+
     func events() async throws -> AsyncLineSequence<URLSession.AsyncBytes> {
         let (bytes, response) = try await URLSession.shared.bytes(for: request("GET", "/api/events"))
         try check(response)

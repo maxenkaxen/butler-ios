@@ -154,4 +154,58 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(sections.map { $0.threads.map(\.id) }, [["a"], ["b"], ["c"]])
         XCTAssertTrue(SideMenu.sections([]).isEmpty)
     }
+
+    func testTranscriptFollowsRevisionsAndPauses() {
+        var heard = Transcript()
+        heard.hear("När slutar", closes: false)
+        heard.hear("När slutar jag", closes: true)
+        // Efter en paus börjar igenkänningen ibland om från noll …
+        heard.hear("och hinner", closes: false)
+        XCTAssertEqual(heard.words, ["När", "slutar", "jag", "och", "hinner"])
+        // … och ibland fortsätter den med hela texten.
+        heard.hear("När slutar jag, och hinner jag träna?", closes: true)
+        XCTAssertEqual(heard.words, ["När", "slutar", "jag,", "och", "hinner", "jag", "träna?"])
+        heard.hear("", closes: true)
+        XCTAssertEqual(heard.words.count, 7)
+    }
+
+    func testLoudnessAdaptsToTheRoom() {
+        for (quiet, voice) in [(Float(0.0005), Float(0.02)), (0.005, 0.15)] {
+            var loudness = Loudness()
+            for _ in 0..<400 { _ = loudness.level(rms: quiet) }
+            XCTAssertLessThan(loudness.level(rms: quiet), 0.15)
+            XCTAssertGreaterThan(loudness.level(rms: voice), 0.7)
+        }
+    }
+
+    @MainActor func testSpokenWordsWrapAndKeepTheirTime() {
+        let flock = VoiceFlock()
+        flock.start(from: .zero)
+        flock.hear(["När", "slutar"], width: 402)
+        let first = flock.words[0]
+        flock.hear("När slutade jag igår och hinner jag till gymmet".split(separator: " ").map(String.init), width: 402)
+        XCTAssertEqual(flock.words.count, 9)
+        XCTAssertEqual(flock.words[0].at, first.at)
+        XCTAssertEqual(flock.words[1].text, "slutade")
+        XCTAssertFalse(flock.words[1].points.isEmpty)
+        XCTAssertGreaterThan(flock.words.last!.place.y, 0)
+        XCTAssertLessThanOrEqual(flock.block(in: CGSize(width: 402, height: 874)).maxX, 402 - 27)
+        flock.hear(["När"], width: 402)
+        XCTAssertEqual(flock.words.count, 1)
+    }
+
+    func testAnswerIsRevealedBehindThePen() {
+        XCTAssertEqual(Written.shown(1, pen: 1, speed: 2), 0)
+        XCTAssertEqual(Written.shown(1, pen: 1 + 2 * Flock.settle, speed: 2), 1, accuracy: 0.001)
+        XCTAssertEqual(Flock.writing(lines: 1), 0.8)
+        XCTAssertEqual(Flock.writing(lines: 80), 3.2)
+    }
+
+    @MainActor func testIslandLinkOpensTheRightChat() {
+        let chat = ChatModel(demo: true)
+        chat.follow(ButlernActivity(chat: "trad_1", since: .now).link!)
+        XCTAssertEqual(chat.open, "trad_1")
+        chat.follow(URL(string: "https://exempel.se/chat/trad_2")!)
+        XCTAssertEqual(chat.open, "trad_1")
+    }
 }

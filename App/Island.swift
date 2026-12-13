@@ -1,0 +1,154 @@
+import ActivityKit
+import UIKit
+
+/// Flyttar turen upp i Dynamic Island när Max lämnar appen mitt i ett svar.
+///
+/// iOS låter appen köra ungefär en halv minut till. Efter det står orden stilla, men systemet håller kvar en
+/// förfrågan till servern och väcker appen när svaret finns.
+@MainActor
+final class Island {
+    static let shared = Island()
+
+    private var ticker: Task<Void, Never>?
+    private var closing: Task<Void, Never>?
+    private var time = UIBackgroundTaskIdentifier.invalid
+    private var expired: (() -> Void)?
+
+    private var activity: Activity<ButlernActivity>? {
+        Activity<ButlernActivity>.activities.first { $0.activityState == .active || $0.activityState == .stale }
+    }
+
+    /// Måste göras innan appen har försvunnit, annars säger iOS nej.
+    func start(chat: String, doing: String?, since: Date, server: Server?) {
+        guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = ButlernActivity.ContentState(doing: doing ?? "Tänker", pose: 0, answer: nil)
+        _ = try? Activity.request(attributes: ButlernActivity(chat: chat, since: since), content: ActivityContent(state: state, staleDate: nil))
+        // En förfrågan som skapas i bakgrunden skjuter iOS upp, så den måste också starta nu.
+        if let server { AnswerWaiter.shared.wait(for: chat, on: server) }
+    }
+
+    /// Håller ön levande så länge iOS tillåter. doing frågas varje sekund.
+    func carry(doing: @escaping () -> String?, expired: @escaping () -> Void) {
+        guard activity != nil else { return expired() }
+        self.expired = expired
+        stayAwake()
+        ticker?.cancel()
+        ticker = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let activity, activity.content.state.answer == nil else { return }
+                var state = activity.content.state
+                state.pose += 1
+                if let doing = doing() { state.doing = doing }
+                await activity.update(ActivityContent(state: state, staleDate: nil))
+            }
+        }
+    }
+
+    /// Svaret kommer antingen från appens egen anslutning eller från förfrågan som systemet höll i. Det första gäller.
+    func answer(_ text: String) {
+        guard UIApplication.shared.applicationState != .active, let activity, activity.content.state.answer == nil, closing == nil else { return }
+        ticker?.cancel()
+        AnswerWaiter.shared.cancel()
+        stayAwake()
+        var state = activity.content.state
+        state.answer = text.count > 260 ? text.prefix(257).trimmingCharacters(in: .whitespacesAndNewlines) + "…" : text
+        let content = ActivityContent(state: state, staleDate: nil)
+        let body = state.answer ?? text
+        closing = Task {
+            // Aviseringen är det som öppnar ön.
+            await activity.update(content, alertConfiguration: AlertConfiguration(title: "Butlern", body: "\(body)", sound: .default))
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled else { return }
+            await activity.end(content, dismissalPolicy: .after(.now + 30 * 60))
+            closing = nil
+            rest()
+        }
+    }
+
+    /// Max är tillbaka i appen.
+    func clear() {
+        ticker?.cancel()
+        closing?.cancel()
+        closing = nil
+        AnswerWaiter.shared.cancel()
+        let old = Activity<ButlernActivity>.activities
+        if !old.isEmpty { Task { for activity in old { await activity.end(nil, dismissalPolicy: .immediate) } } }
+        rest()
+    }
+
+    private func stayAwake() {
+        guard time == .invalid else { return }
+        time = UIApplication.shared.beginBackgroundTask(withName: "svar") { [weak self] in
+            MainActor.assumeIsolated { self?.rest() }
+        }
+    }
+
+    private func rest() {
+        ticker?.cancel()
+        ticker = nil
+        expired?()
+        expired = nil
+        guard time != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(time)
+        time = .invalid
+    }
+}
+
+/// Förfrågan som iOS håller öppen åt appen. Servern svarar först när Butlern är klar.
+final class AnswerWaiter: NSObject, URLSessionDownloadDelegate {
+    static let shared = AnswerWaiter()
+    static let id = "se.butlern.svar"
+
+    /// Systemet vill veta när appen har tagit hand om svaret.
+    var handled: (() -> Void)?
+
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.background(withIdentifier: Self.id)
+        config.isDiscretionary = false
+        config.sessionSendsLaunchEvents = true
+        config.timeoutIntervalForRequest = 90
+        config.timeoutIntervalForResource = 2 * 3600
+        return URLSession(configuration: config, delegate: self, delegateQueue: .main)
+    }()
+
+    private struct Reply: Decodable { let text: String? }
+
+    func wait(for chat: String, on server: Server) {
+        let request = server.answerRequest(chat)
+        session.getAllTasks { [session] old in
+            old.forEach { $0.cancel() }
+            session.downloadTask(with: request).resume()
+        }
+    }
+
+    func cancel() {
+        session.getAllTasks { $0.forEach { $0.cancel() } }
+    }
+
+    /// Kopplar ihop appen med förfrågan igen om iOS har startat om den.
+    func reconnect(_ handled: @escaping () -> Void) {
+        self.handled = handled
+        _ = session
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200,
+              let data = try? Data(contentsOf: location),
+              let text = (try? JSONDecoder().decode(Reply.self, from: data))?.text, !text.isEmpty
+        else { return }
+        MainActor.assumeIsolated { Island.shared.answer(text) }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        handled?()
+        handled = nil
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        guard identifier == AnswerWaiter.id else { return completionHandler() }
+        AnswerWaiter.shared.reconnect(completionHandler)
+    }
+}

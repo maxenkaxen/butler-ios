@@ -20,7 +20,7 @@ jobs:
       - name: Testa och ta en bild i simulatorn
         run: |
           set -o pipefail
-          ID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | last | .udid')
+          ID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | ((map(select(.name == "iPhone 17 Pro")) | last) // last) | .udid')
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID"
           xcodebuild test -project Butlern.xcodeproj -scheme Butlern -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee test.log | tail -60
@@ -33,6 +33,18 @@ jobs:
           kill -INT $FILM
           wait $FILM || true
           xcrun simctl io "$ID" screenshot skarm.png
+          xcrun simctl terminate "$ID" se.butlern.app
+          xcrun simctl io "$ID" recordVideo --codec=hevc --force rost.mp4 &
+          FILM=$!
+          sleep 2
+          xcrun simctl launch "$ID" se.butlern.app -demo -rost
+          sleep 24
+          xcrun simctl launch "$ID" com.apple.Preferences
+          sleep 8
+          xcrun simctl io "$ID" screenshot on.png
+          sleep 16
+          kill -INT $FILM
+          wait $FILM || true
       - name: Bygg för telefonen, utan signatur (SideStore signerar)
         run: |
           set -o pipefail
@@ -53,7 +65,7 @@ jobs:
               tail -60 $f.log >> logg/$f.txt
             fi
           done
-          cp skarm.png film.mp4 logg/ 2>/dev/null || true
+          cp skarm.png on.png film.mp4 rost.mp4 logg/ 2>/dev/null || true
           cd logg
           git init -q -b bygglogg
           git add -A

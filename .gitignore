@@ -4,3 +4,4 @@ Payload/
 *.xcodeproj/
 .DS_Store
 Info.plist
+Island-Info.plist

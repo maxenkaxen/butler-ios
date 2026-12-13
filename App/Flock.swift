@@ -41,9 +41,9 @@ final class Flock {
     static let side: CGFloat = 18 // ytan går utanför texten åt alla håll, så att flocken får plats
     static let above: CGFloat = 26
     static let rowHeight: CGFloat = 72
-    static let lines = 3 // fåglarna räcker till så många rader, resten av svaret tonas fram
-    static let land = 0.95
+    static let lines = 24 // fåglarna skriver så många rader, resten av ett väldigt långt svar tonas fram
     static let settle = 0.45
+    static let outro = 1.0 // flocken flyger iväg när svaret är skrivet
 
     private static let fly = 1.1
     private static let form = 0.9
@@ -59,6 +59,9 @@ final class Flock {
         if t < form + hold { return .hold }
         return t < form + hold + lift ? .lift : .fly
     }
+
+    /// Så lång tid tar det att skriva ett svar.
+    static func writing(lines: Double) -> Double { min(3.2, max(0.8, lines * 0.65)) }
 
     /// Nya ord skrivs snabbt, samma ord först efter en stund så att ett långt jobb inte ser tyst ut.
     static func shouldWrite(_ next: String?, last: String?, flown: Double) -> Bool {
@@ -109,13 +112,43 @@ final class Flock {
         if next?.text != text { next = Phrase(text: text, letters: Letters(WorkText(text: text), width: width, count: Self.birds)) }
     }
 
-    /// Flocken landar på svarets första rader.
-    @MainActor func land(on text: String, width: CGFloat, now: Date = .now) {
+    /// Svaret som flocken skriver. Läget på raden räknas i rader: 1.5 är mitt på den andra raden.
+    private struct Script {
+        var points: [(pen: Double, at: CGPoint)]
+        let lines, duration, width: Double
+        let rounds: Int // varje fågel hinner skriva flera gånger i ett långt svar
+
+        init(points: [CGPoint], lines: Double, width: CGFloat) {
+            self.lines = lines
+            self.width = Double(width)
+            duration = Flock.writing(lines: lines)
+            rounds = max(1, Int(duration / 0.65))
+            self.points = points
+                .map { (Double(floor($0.y / AnswerText.lineHeight)) + Double($0.x / width), CGPoint(x: $0.x + Flock.side, y: $0.y + Flock.above)) }
+                .sorted { $0.0 < $1.0 }
+        }
+
+        /// Bokstaven som fågeln skriver just nu.
+        func target(_ bird: Int, _ t: Double) -> CGPoint? {
+            guard !points.isEmpty else { return nil }
+            let slots = Flock.birds * rounds
+            for round in 0..<rounds {
+                let slot = bird + round * Flock.birds
+                let point = points[slot * points.count / slots]
+                let e = t - point.pen / lines * duration
+                if e > -0.25, e < 0.42 { return point.at }
+            }
+            return nil
+        }
+    }
+    private var script: Script?
+
+    /// Flocken flyger längs raderna och lämnar orden efter sig.
+    @MainActor func land(on text: String, lines: Double, width: CGFloat, now: Date = .now) {
         guard mode != .off, width > 0 else { return }
-        // En rad extra, så att punkterna från avkortningen aldrig hamnar på raderna som fåglarna landar på.
-        let all = Letters(AnswerText(text: text).lineLimit(Self.lines + 1), width: width, count: Self.birds * 2)
-        let bottom = AnswerText.lineHeight * CGFloat(Self.lines)
-        targets = all.points.filter { $0.y < bottom }.prefix(Self.birds).map { CGPoint(x: $0.x + Self.side, y: $0.y + Self.above) }
+        let all = Letters(AnswerText(text: text).lineLimit(Self.lines), width: width, count: 4200)
+        script = Script(points: all.points, lines: lines, width: width)
+        targets = []
         mode = .land
         since = now
     }
@@ -144,7 +177,8 @@ final class Flock {
             if phase == .lift || phase == .fly { targets = [] }
             if phase == .fly { mode = .fly; since = now }
         case .land:
-            solid = Self.smooth((s - Self.land) / Self.settle)
+            let after = s - (script?.duration ?? 0) - 0.3
+            solid = Self.smooth((after - Self.outro + 0.4) / 0.4)
             if solid >= 1 { mode = .off; return }
         default: break
         }
@@ -156,10 +190,24 @@ final class Flock {
         busy = Self.mix(busy, next == nil ? 0 : 1, 1 - pow(0.97, step))
         let left = Double(Self.side)
         let span = Double(size.width) - 2 * left
-        let cx = left + Self.mix(48 + sin(t * 0.5) * 8, span * (0.5 + 0.2 * sin(t * 0.8)), busy)
-        let cy = Double(Self.above) + Self.mix(26 + sin(t * 0.9) * 3, 34 + sin(t * 1.6) * 12, busy)
-        let w = Self.mix(34, 74 + 20 * sin(t * 1.1), busy)
-        let h = Self.mix(13, 17 + 8 * sin(t * 1.9 + 1), busy)
+        var cx = left + Self.mix(48 + sin(t * 0.5) * 8, span * (0.5 + 0.2 * sin(t * 0.8)), busy)
+        var cy = Double(Self.above) + Self.mix(26 + sin(t * 0.9) * 3, 34 + sin(t * 1.6) * 12, busy)
+        var w = Self.mix(34, 74 + 20 * sin(t * 1.1), busy)
+        var h = Self.mix(13, 17 + 8 * sin(t * 1.9 + 1), busy)
+        var faster = 1.0
+        if mode == .land, let script {
+            // Resten av flocken följer pennan, strax under raden som skrivs.
+            let pen = min(script.lines, s / script.duration * script.lines)
+            let line = min(floor(pen), max(0, ceil(script.lines) - 1))
+            cx = left + min(1, pen - line) * script.width
+            cy = Double(Self.above) + (line + 1) * Double(AnswerText.lineHeight) + 30
+            w = 52
+            h = 13
+            faster = 1.8
+            let after = max(0, s - script.duration - 0.3)
+            cx += after * after * 420
+            cy -= after * 40
+        }
         let turn = cos(t * 0.8) * 0.3 * busy
         let cosine = cos(turn)
         let sine = sin(turn)
@@ -171,21 +219,27 @@ final class Flock {
             let x: Double
             let y: Double
             let pull: Double
-            if targets.isEmpty {
+            var keep = drag
+            if mode == .land, let letter = script?.target(i, s) {
+                x = Double(letter.x)
+                y = Double(letter.y)
+                pull = 0.17
+                keep = pow(0.62, step)
+            } else if targets.isEmpty {
                 let a = b.u * w
                 let wave = sin(b.u * 3.1 + t * 2.1) * h * 0.9 * busy
                 let d = b.v * h * (1.05 - abs(b.u) * 0.25) + wave
                 x = cx + a * cosine - d * sine + sin(t * 2 + b.phase) * 2.2
                 y = cy + a * sine + d * cosine + cos(t * 2.3 + b.phase) * 2
-                pull = b.pull
+                pull = b.pull * faster
             } else {
                 let target = targets[i % targets.count]
                 x = Double(target.x)
                 y = Double(target.y)
                 pull = 0.05 + min(0.2, s * 0.22)
             }
-            b.vx = b.vx * drag + (x - b.x) * pull * step
-            b.vy = b.vy * drag + (y - b.y) * pull * step
+            b.vx = b.vx * keep + (x - b.x) * pull * step
+            b.vy = b.vy * keep + (y - b.y) * pull * step
             b.x += b.vx * step
             b.y += b.vy * step
             flock[i] = b
@@ -210,14 +264,14 @@ final class Flock {
 struct FlockView: View {
     let flock: Flock
     let width: CGFloat
-
-    private static let height = Flock.above + max(Flock.rowHeight, AnswerText.lineHeight * CGFloat(Flock.lines)) + 14
+    /// Höjden på det som flocken skriver.
+    var height = Flock.rowHeight
 
     var body: some View {
         TimelineView(.animation) { timeline in
             Canvas { context, size in flock.draw(&context, size: size, now: timeline.date) }
         }
-        .frame(width: width + 2 * Flock.side, height: Self.height)
+        .frame(width: width + 2 * Flock.side, height: Flock.above + min(height, AnswerText.lineHeight * CGFloat(Flock.lines)) + 70)
         .offset(x: -Flock.side, y: -Flock.above)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -228,6 +282,40 @@ struct WorkText: View {
     static let font = Font.system(size: 18, design: .serif).italic()
     let text: String
     var body: some View { Text(text).font(Self.font) }
+}
+
+/// Visar bara det som pennan har hunnit förbi.
+struct Written: TextRenderer {
+    /// Pennans läge i rader, samma mått som flocken följer.
+    var pen: Double
+    let width: CGFloat
+    /// Rader per sekund.
+    let speed: Double
+
+    var animatableData: Double {
+        get { pen }
+        set { pen = newValue }
+    }
+
+    static func shown(_ place: Double, pen: Double, speed: Double) -> Double {
+        let x = min(1, max(0, ((pen - place) / speed - 0.12) / 0.3))
+        return x * x * (3 - 2 * x)
+    }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for (index, line) in layout.enumerated() {
+            for run in line {
+                for glyph in run {
+                    let place = Double(index) + Double(glyph.typographicBounds.rect.minX / max(1, width))
+                    let shown = Self.shown(place, pen: pen, speed: speed)
+                    guard shown > 0 else { continue }
+                    var ink = context
+                    ink.opacity = shown
+                    ink.draw(glyph)
+                }
+            }
+        }
+    }
 }
 
 struct AnswerText: View {
