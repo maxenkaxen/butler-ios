@@ -42,7 +42,7 @@ final class ChatModel {
     /// Var orden stod på skärmen om Max pratade in meddelandet.
     private(set) var spoken: CGRect?
     private(set) var creating = false
-    var brain = Brain.auto { didSet { if brain != oldValue { model = brain.models.first } } }
+    var brain = Brain.auto { didSet { if brain != oldValue { model = brain.usual } } }
     /// Modellen inom företaget. Auto har ingen, då väljer Butlern.
     var model: BrainModel?
 

@@ -139,6 +139,7 @@ struct SideMenu: View {
         .scrollIndicators(.hidden)
         .safeAreaBar(edge: .top, spacing: 0) {
             Pills(choices: [(Tab.chats, "Chattar"), (.routines, "Rutiner")], choice: $tab, wide: true)
+                .accessibilityHidden(!chat.menuOpen)
                 .padding(.horizontal, 14)
                 .padding(.top, 4)
         }

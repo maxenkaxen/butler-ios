@@ -261,6 +261,8 @@ final class ServerTests: XCTestCase {
         chat.model = chat.brain.models[2]
         chat.brain = .claude
         XCTAssertEqual(chat.model?.id, "claude-sonnet-5-5")
+        chat.brain = .gpt
+        XCTAssertEqual(chat.model?.id, "gpt-6.3-astra", "ett företag ska aldrig ge en svagare modell än förut")
         chat.brain = .auto
         XCTAssertNil(chat.model)
     }

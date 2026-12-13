@@ -46,7 +46,8 @@ enum Brain: String, CaseIterable, Identifiable {
         case .gemini: "Gemini"
         }
     }
-    /// Det första är det som väljs tills Max har tryckt på ett annat.
+    /// Det som väljs tills Max trycker på ett annat: samma modell som Butlern annars använder hos företaget.
+    var usual: BrainModel? { self == .gpt ? models.last : models.first }
     var models: [BrainModel] {
         switch self {
         case .auto: []
