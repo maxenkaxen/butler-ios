@@ -259,11 +259,16 @@ import XCTest
 
         let stop = app.buttons["Stoppa Jämför tågbiljetter till Göteborg"]
         XCTAssert(stop.waitForExistence(timeout: 4))
+        XCTAssert(app.staticTexts["Väntar på dig"].exists)
         XCTAssert(app.staticTexts["Aktiva bevakningar"].exists)
         XCTAssert(app.staticTexts["Skärm till datorn"].exists)
         XCTAssert(app.staticTexts["Senaste jobben"].exists)
         sleep(2)
         shot("26-pagar")
+
+        // Svara på väntande förslag direkt i Pågår.
+        app.buttons["Nej"].tap()
+        XCTAssert(app.staticTexts["Du sa nej"].waitForExistence(timeout: 4))
 
         // Bekräftelse först: Avbryt ska lämna jobbet igång.
         stop.tap()
@@ -281,6 +286,15 @@ import XCTest
         XCTAssert(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Stoppat")).firstMatch.waitForExistence(timeout: 4))
         sleep(1)
         shot("28-stoppat")
+
+        // Tryck på ett avslutat jobb för hela svaret och Kör om.
+        let recent = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Kolla väder och packlista")).firstMatch
+        XCTAssert(recent.waitForExistence(timeout: 4))
+        recent.tap()
+        XCTAssert(app.buttons["Kör om"].waitForExistence(timeout: 4))
+        app.buttons["Kör om"].tap()
+        XCTAssert(app.buttons["Kör om"].waitForNonExistence(timeout: 4))
+        XCTAssert(app.buttons["Stoppa Kolla väder och packlista"].waitForExistence(timeout: 4))
 
         app.buttons["Chatt"].tap()
         XCTAssert(last.waitForExistence(timeout: 4))

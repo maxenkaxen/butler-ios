@@ -231,6 +231,9 @@ struct Server: Codable, Equatable {
     func stop(job: Int) async throws -> OngoingSnapshot {
         try JSONDecoder().decode(OngoingSnapshot.self, from: await load("POST", "/api/ongoing/jobs/\(job)/stop"))
     }
+    func retry(job: Int) async throws -> OngoingSnapshot {
+        try JSONDecoder().decode(OngoingSnapshot.self, from: await load("POST", "/api/ongoing/jobs/\(job)/retry"))
+    }
 
     /// Så länge appen syns behöver servern inte skicka notiser.
     func present(_ visible: Bool) async { _ = try? await load("POST", "/api/presence", ["visible": visible]) }

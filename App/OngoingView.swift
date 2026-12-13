@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Översikt för "Pågår": jobb som körs, aktiva bevakningar och senaste avslutade jobb.
+/// Översikt för "Pågår": väntande förslag, jobb som körs, aktiva bevakningar och senaste avslutade jobb.
 struct OngoingView: View {
     let chat: ChatModel
     @State private var confirming: OngoingJob?
+    @State private var viewing: RecentJob?
     @Environment(\.scenePhase) private var phase
 
     private var list: OngoingList { chat.ongoing }
@@ -15,9 +16,19 @@ struct OngoingView: View {
                     if !list.ready {
                         note("Pågår kommer när Butlern har uppdaterats.")
                     } else if let snapshot = list.snapshot {
+                        let cards = snapshot.cards ?? []
                         if let problem = list.problem { note(problem) }
 
-                        header("Jobb som körs")
+                        if !cards.isEmpty {
+                            header("Väntar på dig")
+                            VStack(spacing: 10) {
+                                ForEach(cards) { card in
+                                    CardView(card: card, chat: chat)
+                                }
+                            }
+                        }
+
+                        header("Jobb som körs").padding(.top, cards.isEmpty ? 0 : 14)
                         if snapshot.jobs.isEmpty {
                             note("Inget jobb körs just nu.")
                         } else {
@@ -78,6 +89,9 @@ struct OngoingView: View {
         } message: { job in
             Text("\"\(job.title)\" avbryts.")
         }
+        .sheet(item: $viewing) { job in
+            JobDetailSheet(job: job, chat: chat)
+        }
     }
 
     private func header(_ text: String) -> some View {
@@ -130,7 +144,9 @@ struct OngoingView: View {
         VStack(spacing: 0) {
             ForEach(jobs) { job in
                 if job.id != jobs.first?.id { divider() }
-                RecentJobRow(job: job, now: now)
+                RecentJobRow(job: job, now: now) {
+                    viewing = job
+                }
             }
         }
         .paper()
@@ -232,6 +248,7 @@ private struct ActiveWatchRow: View {
 private struct RecentJobRow: View {
     let job: RecentJob
     let now: Date
+    let open: () -> Void
 
     private var icon: String {
         switch job.status {
@@ -243,31 +260,141 @@ private struct RecentJobRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.ink.opacity(job.status == "klar" ? 0.75 : 0.9))
-                .frame(width: 20, alignment: .center)
-                .padding(.top, 2)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(job.title)
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: icon)
                     .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
-                Text("\(job.stateText) · \(OngoingTime.when(job.finishedAt, now: now))")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(Color.ink.opacity(0.75))
-                if let detail = job.detail {
-                    Text(detail)
-                        .font(.footnote)
-                        .foregroundStyle(Color.ink.opacity(0.72))
-                        .lineLimit(3)
+                    .foregroundStyle(Color.ink.opacity(job.status == "klar" ? 0.75 : 0.9))
+                    .frame(width: 20, alignment: .center)
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(job.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(2)
+                    Text("\(job.stateText) · \(OngoingTime.when(job.finishedAt, now: now))")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Color.ink.opacity(0.75))
+                    if let detail = job.detail {
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(Color.ink.opacity(0.72))
+                            .lineLimit(3)
+                    }
                 }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.sign)
+                    .padding(.top, 4)
+                    .accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(.rect)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .buttonStyle(Press())
+        .accessibilityHint("Visa hela svaret eller kör om")
+    }
+}
+
+/// Visar hela svaret och bilderna från ett avslutat jobb, och låter Max köra om det.
+struct JobDetailSheet: View {
+    let job: RecentJob
+    let chat: ChatModel
+    @State private var busy = false
+    @State private var copied = false
+    @State private var problem: String?
+    @Environment(\.dismiss) private var dismiss
+
+    private var bodyText: String {
+        let raw = job.fullText ?? job.detail ?? ""
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var subtitle: String {
+        let parts = [job.stateText, job.meta, OngoingTime.when(job.finishedAt)].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Button("Stäng") { dismiss() }
+                        .buttonStyle(CardButton())
+                    Spacer()
+                    if !bodyText.isEmpty {
+                        Button(copied ? "Kopierat" : "Kopiera") {
+                            UIPasteboard.general.string = RichText.plain(bodyText)
+                            copied = true
+                        }
+                        .buttonStyle(CardButton())
+                    }
+                }
+                .padding(.top, 8)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(job.title)
+                        .font(.system(size: 26, design: .serif))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(subtitle)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Color.ink.opacity(0.7))
+                }
+
+                if !bodyText.isEmpty {
+                    Text(RichText.plain(bodyText))
+                        .font(.body)
+                        .foregroundStyle(Color.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(.white, in: .rect(cornerRadius: 16))
+                } else {
+                    Text("Ingen sammanfattning sparades för det här jobbet.")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.ink.opacity(0.7))
+                }
+
+                if !job.photos.isEmpty {
+                    PhotoPile(photos: job.photos, server: chat.server)
+                }
+
+                if let problem {
+                    Text(problem).font(.subheadline.weight(.medium))
+                }
+
+                Button(action: retry) {
+                    Text("Kör om")
+                        .opacity(busy ? 0 : 1)
+                        .overlay { if busy { ProgressView().tint(.white) } }
+                }
+                .buttonStyle(CardButton(dark: true, wide: true))
+                .disabled(busy)
+            }
+            .padding(20)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationDetents([.medium, .large])
+        .sheetPaper()
+        .sensoryFeedback(.success, trigger: copied) { _, now in now }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.6))
+            copied = false
+        }
+    }
+
+    private func retry() {
+        busy = true
+        Task {
+            problem = await chat.ongoing.retry(job, at: chat.server)
+            busy = false
+            if problem == nil { dismiss() }
+        }
     }
 }

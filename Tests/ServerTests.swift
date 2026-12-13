@@ -337,10 +337,22 @@ final class ServerTests: XCTestCase {
         await chat.ongoing.load(from: nil)
         let first = try! XCTUnwrap(chat.ongoing.snapshot?.jobs.first)
         XCTAssertGreaterThanOrEqual(chat.ongoing.snapshot?.watches.count ?? 0, 2)
+        XCTAssertEqual(chat.ongoing.snapshot?.cards?.first?.state, .waiting)
         await chat.ongoing.stop(first, at: nil)
         XCTAssertFalse(chat.ongoing.snapshot?.jobs.contains { $0.id == first.id } ?? true)
         XCTAssertEqual(chat.ongoing.snapshot?.recent.first?.id, first.id)
         XCTAssertEqual(chat.ongoing.snapshot?.recent.first?.status, "stoppad")
+
+        // Svara på ett väntande kort i Pågår -> uppdateras direkt
+        let card = try! XCTUnwrap(chat.ongoing.snapshot?.cards?.first)
+        chat.answer(card, yes: true)
+        XCTAssertEqual(chat.ongoing.snapshot?.cards?.first?.state, .done)
+
+        // Kör om ett avslutat jobb -> dyker upp i pågående jobb
+        let finished = try! XCTUnwrap(chat.ongoing.snapshot?.recent.first)
+        let error = await chat.ongoing.retry(finished, at: nil)
+        XCTAssertNil(error)
+        XCTAssertEqual(chat.ongoing.snapshot?.jobs.first?.title, finished.title)
 
         chat.screen = .ongoing
         chat.go(Server.main)

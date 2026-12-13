@@ -33,11 +33,17 @@ struct RecentJob: Decodable, Identifiable, Equatable {
     let status: String
     let stateText: String
     var detail: String?
+    var fullText: String?
+    var files: [String]?
+    var meta: String?
     let startedAt: Double
     let finishedAt: Double
+
+    var photos: [Photo] { (files ?? []).map(Photo.init(file:)) }
 }
 
 struct OngoingSnapshot: Decodable, Equatable {
+    var cards: [Card]?
     var jobs: [OngoingJob]
     var watches: [ActiveWatch]
     var recent: [RecentJob]
@@ -113,6 +119,12 @@ final class OngoingList {
         ready = true
     }
 
+    /// Uppdaterar ett väntande kort direkt när Max trycker på det eller servern ändrar det.
+    func put(_ card: Card) {
+        guard let index = snapshot?.cards?.firstIndex(where: { $0.id == card.id }) else { return }
+        snapshot?.cards?[index] = card
+    }
+
     /// Stoppar ett pågående eller köat jobb.
     func stop(_ job: OngoingJob, at server: Server?) async {
         guard !stopping.contains(job.id) else { return }
@@ -125,7 +137,7 @@ final class OngoingList {
             let now = Date.now.timeIntervalSince1970 * 1000
             current.recent.insert(
                 RecentJob(id: job.id, title: job.title, kind: job.kind, status: "stoppad", stateText: "Stoppat",
-                          detail: nil, startedAt: job.startedAt, finishedAt: now),
+                          detail: nil, fullText: nil, files: nil, meta: job.detail, startedAt: job.startedAt, finishedAt: now),
                 at: 0
             )
             snapshot = current
@@ -144,6 +156,34 @@ final class OngoingList {
         }
     }
 
+    /// Startar om ett avslutat jobb. Ger felet i ord, eller nil om det gick bra.
+    func retry(_ job: RecentJob, at server: Server?) async -> String? {
+        guard let server else {
+            guard var current = snapshot else { return nil }
+            let now = Date.now.timeIntervalSince1970 * 1000
+            let maxActive = current.jobs.map(\.id).max() ?? 0
+            let maxRecent = current.recent.map(\.id).max() ?? 0
+            let nextId = max(maxActive, maxRecent) + 1
+            current.jobs.insert(
+                OngoingJob(id: nextId, title: job.title, kind: job.kind, status: "pågår",
+                           stopping: nil, stateText: "Jobbar", detail: job.meta, startedAt: now),
+                at: 0
+            )
+            snapshot = current
+            problem = nil
+            return nil
+        }
+
+        latest += 1
+        do {
+            snapshot = try await server.retry(job: job.id)
+            problem = nil
+            return nil
+        } catch {
+            return Self.words(for: error)
+        }
+    }
+
     private static func words(for error: Error) -> String {
         switch error {
         case ServerError.refused(let reason): reason
@@ -156,6 +196,9 @@ final class OngoingList {
     static func demo(now: Date = .now) -> OngoingSnapshot {
         let ms = now.timeIntervalSince1970 * 1000
         return OngoingSnapshot(
+            cards: [
+                Card(id: 99, title: "Rensa tillfälliga filer", text: "Frigör 2,4 GB på din PC.", state: .waiting),
+            ],
             jobs: [
                 OngoingJob(id: 12, title: "Jämför tågbiljetter till Göteborg", kind: "research", status: "pågår",
                            stopping: nil, stateText: "Jobbar", detail: "Claude", startedAt: ms - 4 * 60_000),
@@ -176,9 +219,13 @@ final class OngoingList {
             recent: [
                 RecentJob(id: 11, title: "Kolla väder och packlista", kind: "research", status: "klar",
                           stateText: "Klart", detail: "Soligt i helgen, runt 16 grader. Packlistan ligger i chatten.",
+                          fullText: "Soligt i helgen, runt 16 grader dagtid och 9 grader på kvällen.\n\nPacklista:\n- Lätt jacka\n- Bekväma skor\n- Laddare och hörlurar",
+                          files: ["demo/rom"], meta: "Claude",
                           startedAt: ms - 2 * 3_600_000, finishedAt: ms - 115 * 60_000),
                 RecentJob(id: 10, title: "Hämta priser från butiken", kind: "research", status: "misslyckad",
                           stateText: "Misslyckades", detail: "Sidan svarade inte i tid.",
+                          fullText: "Sidan svarade inte i tid efter 30 sekunder. Försök gärna igen om en stund.",
+                          files: nil, meta: "Gemini",
                           startedAt: ms - 5 * 3_600_000, finishedAt: ms - 295 * 60_000),
             ]
         )

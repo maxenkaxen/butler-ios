@@ -504,6 +504,7 @@ final class ChatModel {
         }
         swap(&rows)
         for chat in cache.keys { swap(&cache[chat]!) }
+        ongoing.put(card)
     }
 
     func landed(_ id: ChatRow.ID) {
