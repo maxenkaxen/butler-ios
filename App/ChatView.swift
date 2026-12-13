@@ -5,24 +5,49 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var flock = Flock()
     @State private var width: CGFloat = 0
+    /// Höjden som syns mellan toppen och skrivfältet. Korta chattar fyller den nerifrån.
+    @State private var visible: CGFloat = 0
+    @State private var atBottom = true
     /// Var texten i skrivfältet står på skärmen. Därifrån lyfter meddelandet.
     @State private var field: CGRect = .zero
+    @FocusState private var typing: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var still
 
+    private static let glide = Animation.smooth(duration: 0.45)
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var softness: Double { chat.rows.isEmpty ? 0 : chat.rows.count > 4 ? 1 : 0.5 }
 
     var body: some View {
+        messages
+            .id(chat.visit)
+            .transition(.opacity)
+            .animation(.smooth(duration: 0.25), value: chat.visit)
+            .safeAreaInset(edge: .bottom) { composer }
+            .background { Backdrop(chat: softness).animation(.smooth(duration: 0.6), value: softness) }
+            .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
+            .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
+            .onChange(of: chat.visit) {
+                draft = ""
+                typing = chat.open == nil && !chat.demo
+            }
+            .onChange(of: phase) { if phase == .background { chat.leave() } }
+            .task(id: phase) { if phase == .active { await chat.follow() } }
+            .task(id: phase) { if phase == .active { await chat.stayPresent() } }
+            .task { await chat.playDemo() }
+    }
+
+    private var messages: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(chat.rows) { row in
                         if row.mine {
-                            MineRow(row: row, from: row.id == chat.flying && !still ? field : nil) { chat.retry(row) }
+                            MineRow(row: row, from: row.id == chat.flying && !still ? field : nil,
+                                    retry: { chat.retry(row) }, react: { chat.react($0, to: row) })
                         } else {
-                            AnswerRow(text: row.message.text, landing: row.id == chat.landing && !still, flock: flock, width: width) {
-                                chat.landed(row.id)
-                            }
+                            AnswerRow(row: row, landing: row.id == chat.landing && !still, flock: flock, width: width,
+                                      landed: { chat.landed(row.id) }, react: { chat.react($0, to: row) })
                         }
                     }
                     if chat.working { workRow }
@@ -31,21 +56,34 @@ struct ChatView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
+                .frame(minHeight: visible, alignment: .bottom)
+                .animation(chat.rows.count > 1 ? Self.glide : nil, value: chat.rows.map(\.id))
+                .animation(Self.glide, value: chat.working)
             }
-            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: chat.rows.last?.id) {
-                withAnimation(.smooth(duration: 0.4)) { scroll.scrollTo("slut", anchor: .bottom) }
+            .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom } action: { _, height in
+                visible = max(0, height)
+                // Tangentbordet eller ett högre skrivfält får inte täcka det senaste meddelandet.
+                if atBottom { scroll.scrollTo("slut", anchor: .bottom) }
+            }
+            .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY > $0.contentSize.height + $0.contentInsets.bottom - 90 } action: { _, now in
+                atBottom = now
+            }
+            .onChange(of: chat.rows.map(\.id)) { before, _ in
+                // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
+                guard before.isEmpty || atBottom || chat.rows.last?.mine == true else { return }
+                withAnimation(before.isEmpty ? nil : Self.glide) { scroll.scrollTo("slut", anchor: .bottom) }
             }
             .onChange(of: chat.working) {
-                withAnimation(.smooth(duration: 0.4)) { scroll.scrollTo("slut", anchor: .bottom) }
+                if chat.working, atBottom { withAnimation(Self.glide) { scroll.scrollTo("slut", anchor: .bottom) } }
             }
+            .overlay {
+                if chat.open == nil, chat.rows.isEmpty { BrainPicker(chat: chat).transition(.opacity) }
+            }
+            .animation(.smooth(duration: 0.3), value: chat.rows.isEmpty)
         }
-        .safeAreaInset(edge: .bottom) { composer }
-        .background { Backdrop(soft: chat.rows.count > 4) }
-        .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
-        .task(id: phase) { if phase == .active { await chat.follow() } }
-        .task { await chat.playDemo() }
     }
 
     private var workRow: some View {
@@ -72,7 +110,8 @@ struct ChatView: View {
         VStack(spacing: 8) {
             if let problem = chat.problem { Text(problem).font(.footnote).foregroundStyle(.white) }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Fråga Butlern", text: $draft, prompt: Text("Fråga Butlern").foregroundStyle(.white.opacity(0.85)), axis: .vertical)
+                TextField("Fråga vad som helst", text: $draft, prompt: Text("Fråga vad som helst").foregroundStyle(.white.opacity(0.85)), axis: .vertical)
+                    .focused($typing)
                     .foregroundStyle(.white)
                     .tint(.white)
                     .lineLimit(1...6)
@@ -86,16 +125,16 @@ struct ChatView: View {
                         .frame(width: 36, height: 36)
                         .background(.white, in: .circle)
                         .padding(.bottom, 7)
-                        .opacity(chat.working ? 0.5 : 1)
-                        .disabled(chat.working)
+                        .opacity(chat.busy ? 0.5 : 1)
+                        .disabled(chat.busy)
                         .transition(.scale.combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.2), value: text.isEmpty)
             .padding(.leading, 18)
             .padding(.trailing, 8)
-            .glass()
-            // Testet handlar om förnyelsen, så datumet ska gå att se.
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+            // Appen måste förnyas varje vecka, så datumet ska gå att se.
             if let expires = Signing.expires {
                 Text("Förnyas senast \(expires.formatted(.dateTime.weekday(.wide).day().month().hour().minute().locale(Locale(identifier: "sv_SE"))))")
                     .font(.caption2)
@@ -116,13 +155,14 @@ struct ChatView: View {
 struct MineRow: View {
     let row: ChatRow
     let retry: () -> Void
-    private static let pad = CGSize(width: 16, height: 11)
+    let react: (String) -> Void
     @State private var origin: CGRect?
     @State private var flight: CGFloat // 1 = i skrivfältet, 0 = på plats
 
-    init(row: ChatRow, from: CGRect?, retry: @escaping () -> Void) {
+    init(row: ChatRow, from: CGRect?, retry: @escaping () -> Void, react: @escaping (String) -> Void) {
         self.row = row
         self.retry = retry
+        self.react = react
         _origin = State(initialValue: from)
         _flight = State(initialValue: from == nil ? 0 : 1)
     }
@@ -131,9 +171,12 @@ struct MineRow: View {
         VStack(alignment: .trailing, spacing: 4) {
             Text(row.message.text)
                 .foregroundStyle(Color(white: flight))
-                .padding(.horizontal, Self.pad.width)
-                .padding(.vertical, Self.pad.height)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
                 .background(.white.opacity(0.9 * (1 - flight)), in: .rect(cornerRadius: 22))
+                .modifier(Reactable(row: row, react: react))
+                .overlay(alignment: .bottomLeading) { ReactionBadge(reaction: row.message.reaction).offset(x: -12, y: 12) }
+                .padding(.bottom, row.message.reaction == nil ? 0 : 10)
                 .visualEffect { [flight, origin] content, proxy in
                     let home = proxy.frame(in: .global)
                     let start = origin ?? home
@@ -151,6 +194,7 @@ struct MineRow: View {
         .padding(.leading, 48)
         .zIndex(1)
         .transition(.identity)
+        .animation(.spring(duration: 0.35, bounce: 0.35), value: row.message.reaction)
         .onAppear {
             guard flight > 0 else { return }
             withAnimation(.spring(duration: 0.55, bounce: 0.18)) { flight = 0 }
@@ -160,30 +204,35 @@ struct MineRow: View {
 
 /// Butlerns svar, utan bubbla. När stararna landar tonas texten fram under dem.
 struct AnswerRow: View {
-    let text: String
+    let row: ChatRow
     let landing: Bool
     let flock: Flock
     let width: CGFloat
     let landed: () -> Void
+    let react: (String) -> Void
     @State private var shown = false
 
     var body: some View {
-        AnswerText(text: text)
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
-            .textSelection(.enabled)
-            .opacity(landing && !shown ? 0 : 1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .topLeading) {
-                if landing { FlockView(flock: flock, width: width) }
-            }
-            .transition(.identity)
-            .task(id: landing) {
-                guard landing else { return }
-                flock.land(on: text, width: width)
-                withAnimation(.easeInOut(duration: Flock.settle).delay(Flock.land)) { shown = true }
-                try? await Task.sleep(for: .seconds(Flock.land + Flock.settle + 0.1))
-                landed()
-            }
+        VStack(alignment: .leading, spacing: 6) {
+            AnswerText(text: row.message.text)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                .modifier(Reactable(row: row, react: react))
+                .opacity(landing && !shown ? 0 : 1)
+            ReactionBadge(reaction: row.message.reaction)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .topLeading) {
+            if landing { FlockView(flock: flock, width: width) }
+        }
+        .transition(.identity)
+        .animation(.spring(duration: 0.35, bounce: 0.35), value: row.message.reaction)
+        .task(id: landing) {
+            guard landing else { return }
+            flock.land(on: row.message.text, width: width)
+            withAnimation(.easeInOut(duration: Flock.settle).delay(Flock.land)) { shown = true }
+            try? await Task.sleep(for: .seconds(Flock.land + Flock.settle + 0.1))
+            landed()
+        }
     }
 }

@@ -25,11 +25,11 @@ jobs:
           xcrun simctl bootstatus "$ID"
           xcodebuild test -project Butlern.xcodeproj -scheme Butlern -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee test.log | tail -60
           xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/Butlern.app
-          xcrun simctl io "$ID" recordVideo --codec=h264 --force film.mp4 &
+          xcrun simctl io "$ID" recordVideo --codec=hevc --force film.mp4 &
           FILM=$!
           sleep 2
           xcrun simctl launch "$ID" se.butlern.app -demo
-          sleep 22
+          sleep 27
           kill -INT $FILM
           wait $FILM || true
           xcrun simctl io "$ID" screenshot skarm.png

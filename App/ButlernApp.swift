@@ -7,7 +7,7 @@ struct ButlernApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if chat.paired { ChatView(chat: chat) } else { PairView(chat: chat) }
+                if chat.paired { RootView(chat: chat) } else { PairView(chat: chat) }
             }
             .preferredColorScheme(.dark)
         }

@@ -89,4 +89,69 @@ final class ServerTests: XCTestCase {
         XCTAssertFalse(Flock.shouldWrite("a", last: "a", flown: 1.2))
         XCTAssertTrue(Flock.shouldWrite("a", last: "a", flown: 5))
     }
+
+    @MainActor func testOtherChatsDoNotLeakIn() {
+        let chat = ChatModel(demo: true)
+        chat.handle(event(#"{"type":"message","bot":"trad_1","message":{"id":9,"bot":"trad_1","role":"assistant","text":"Fel chatt"}}"#))
+        chat.handle(event(#"{"type":"state","bot":"trad_1","turn":"work"}"#))
+        XCTAssertTrue(chat.rows.isEmpty)
+        XCTAssertFalse(chat.working)
+    }
+
+    @MainActor func testSwitchingChatsKeepsEachOneApart() {
+        let chat = ChatModel(demo: true)
+        chat.merge([message(1, "user", "Huvud")])
+        chat.menuOpen = true
+        chat.go(nil)
+        XCTAssertNil(chat.open)
+        XCTAssertTrue(chat.rows.isEmpty)
+        XCTAssertFalse(chat.menuOpen)
+        chat.brain = .claude
+        chat.go("trad_1")
+        XCTAssertTrue(chat.rows.isEmpty)
+        chat.go(Server.main)
+        XCTAssertEqual(chat.rows.map(\.message.text), ["Huvud"])
+        chat.go(nil)
+        XCTAssertEqual(chat.brain, .auto, "en ny chatt börjar alltid på Auto")
+    }
+
+    @MainActor func testMergeKeepsWhatArrivedDuringTheFetch() {
+        let chat = ChatModel(demo: true)
+        chat.merge([message(1, "user", "Hej")])
+        chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":2,"bot":"butlern","role":"assistant","text":"Nytt"}}"#))
+        chat.merge([message(1, "user", "Hej")])
+        XCTAssertEqual(chat.rows.map(\.message.id), [1, 2])
+    }
+
+    @MainActor func testReactionsToggleAndFollowTheServer() {
+        let chat = ChatModel(demo: true)
+        chat.merge([message(1, "assistant", "Hej")])
+        chat.react("👍", to: chat.rows[0])
+        XCTAssertEqual(chat.rows[0].message.reaction, "👍")
+        chat.react("👍", to: chat.rows[0])
+        XCTAssertNil(chat.rows[0].message.reaction)
+        chat.handle(event(#"{"type":"reaction","bot":"butlern","id":1,"reaction":"❤️"}"#))
+        XCTAssertEqual(chat.rows[0].message.reaction, "❤️")
+        chat.handle(event(#"{"type":"reaction","bot":"butlern","id":1,"reaction":null}"#))
+        XCTAssertNil(chat.rows[0].message.reaction)
+    }
+
+    @MainActor func testDeletingTheOpenThreadGoesHome() throws {
+        let json = #"{"id":"trad_1","title":"Rom","model":"gpt","created":1,"updated":1,"unread":0,"turn":null,"last":""}"#
+        let thread = try JSONDecoder().decode(ChatThread.self, from: Data(json.utf8))
+        let chat = ChatModel(demo: true)
+        chat.go(thread.id)
+        chat.delete(thread)
+        XCTAssertEqual(chat.open, Server.main)
+    }
+
+    func testMenuSections() {
+        func thread(_ id: String, _ daysAgo: Double) -> ChatThread {
+            ChatThread(id: id, title: id, model: "auto", updated: Date.now.addingTimeInterval(-daysAgo * 86_400).timeIntervalSince1970 * 1000, unread: 0, turn: nil, doing: nil)
+        }
+        let sections = SideMenu.sections([thread("a", 0), thread("b", 1), thread("c", 9)])
+        XCTAssertEqual(sections.map(\.name), ["Idag", "Igår", "Tidigare"])
+        XCTAssertEqual(sections.map { $0.threads.map(\.id) }, [["a"], ["b"], ["c"]])
+        XCTAssertTrue(SideMenu.sections([]).isEmpty)
+    }
 }
