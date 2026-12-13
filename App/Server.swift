@@ -170,7 +170,8 @@ enum Keychain {
         guard let server, let data = try? JSONEncoder().encode(server) else { return }
         let item = query.merging([
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            // iOS kan starta appen med ett svar medan telefonen är låst. Då måste nyckeln gå att läsa.
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]) { $1 }
         SecItemAdd(item as CFDictionary, nil)
     }

@@ -107,6 +107,14 @@ final class Voice {
 
     var text: String { words.joined(separator: " ") }
 
+    private init() {
+        // Ett samtal eller ett alarm tar mikrofonen. Orden som hann höras läggs i skrivfältet.
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+            guard note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
+            MainActor.assumeIsolated { Voice.shared.leave() }
+        }
+    }
+
     func start(from source: CGPoint?) {
         guard state == .off, !starting else { return }
         guard Keychain.load() != nil else { return }

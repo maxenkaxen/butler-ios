@@ -6,7 +6,7 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var flock = Flock()
     @State private var width: CGFloat = 0
-    @State private var place = ScrollPosition(edge: .bottom)
+    @State private var place = ScrollPosition(idType: ChatRow.ID.self, edge: .bottom)
     /// Sant medan tangentbordet är på väg upp.
     @State private var rising = false
     /// Hur mycket av chatten som syns.
@@ -60,6 +60,8 @@ struct ChatView: View {
         .onChange(of: chat.visit) {
             draft = ""
             arrived = false
+            place = ScrollPosition(idType: ChatRow.ID.self, edge: .bottom)
+            newest = true
             typing = chat.open == nil && !chat.demo
         }
         .onChange(of: phase, initial: true) {
@@ -77,7 +79,7 @@ struct ChatView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 ForEach(chat.rows) { row in
-                    if row.mine {
+                    Group { if row.mine {
                         MineRow(row: row, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
                                 retry: { chat.retry(row) }, react: { chat.react($0, to: row) })
                     } else {
@@ -87,7 +89,9 @@ struct ChatView: View {
                                       // Ett svar som är längre än skärmen läses uppifrån, inte från slutet.
                                       if newest, height > window - 120 { withAnimation(Self.glide) { place.scrollTo(id: row.id, anchor: .top) } }
                                   })
-                    }
+                    } }
+                    // Meddelandet blir suddigt medan det försvinner upp mot klockan.
+                    .visualEffect { content, row in content.blur(radius: min(7, max(0, (98 - row.frame(in: .global).maxY) / 5))) }
                 }
                 if chat.working { workRow }
             }
@@ -110,7 +114,9 @@ struct ChatView: View {
             window = height
             if rising, height < before - 1 { toNewest() }
         }
-        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY > $0.contentSize.height - 80 } action: { newest = $1 }
+        // Ett nytt svar gör listan längre innan den har hunnit rulla. Det betyder inte att Max läser högre upp.
+        .onScrollGeometryChange(for: Reading.self) { Reading(length: $0.contentSize.height, newest: $0.visibleRect.maxY > $0.contentSize.height - 80) }
+            action: { before, now in if before.length == now.length { newest = now.newest } }
         .onChange(of: typing) {
             rising = typing
             if typing { toNewest() }
@@ -220,6 +226,11 @@ struct ChatView: View {
         chat.send(text)
         draft = ""
     }
+}
+
+private struct Reading: Equatable {
+    let length: CGFloat
+    let newest: Bool
 }
 
 /// Platsen som ett meddelande lyfter från: skrivfältet eller de stora orden i röstläget.

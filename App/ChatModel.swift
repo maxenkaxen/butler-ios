@@ -2,6 +2,24 @@ import Foundation
 import Observation
 import SwiftUI
 
+/// Ber iOS om några sekunder till, så att något som är på väg hinner fram när appen sveps bort.
+@MainActor
+final class Errand {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask(withName: "skicka") { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 @MainActor @Observable
 final class ChatModel {
     private(set) var server: Server?
@@ -53,13 +71,23 @@ final class ChatModel {
 
     var paired: Bool { server != nil || demo }
     var busy: Bool { working || creating }
+    private var sending: Bool { rows.last?.delivery == .sending }
 
     init(demo: Bool = false) {
         self.demo = demo
-        if !demo { server = Keychain.load() }
+        if !demo {
+            server = Keychain.load()
+            // Nycklar från äldre versioner gick bara att läsa med upplåst telefon. Sparas om så att de får den nya regeln.
+            if let server { Keychain.save(server) }
+        }
     }
 
     // MARK: Anslutning
+
+    /// Startade iOS appen innan telefonen hade låsts upp efter en omstart gick nyckeln inte att läsa då.
+    func wake() {
+        if server == nil, !demo { server = Keychain.load() }
+    }
 
     func pair(_ link: String) async {
         guard let candidate = Server(link: link) else {
@@ -112,24 +140,32 @@ final class ChatModel {
         case .active:
             if !visible { openedAt = .now }
             visible = true
+            // Svar som kom medan appen låg i bakgrunden ses först nu.
+            if holding, let server, let open { Task { await server.markRead(open) } }
             Island.shared.clear()
         case .inactive:
-            if visible, working, let open { Island.shared.start(chat: open, doing: doing, since: began, server: server) }
+            // Skickas meddelandet fortfarande har servern inget att svara på än. Då startar väntan i deliver.
+            if visible, working || sending, let open { Island.shared.start(chat: open, doing: doing, since: began, server: working ? server : nil) }
         case .background:
             visible = false
-            if working {
+            if working || sending {
                 holding = true
                 Island.shared.carry { [weak self] in self?.doing } expired: { [weak self] in self?.holding = false }
             }
             guard let server else { return }
-            Task { await server.present(false) }
+            let errand = Errand()
+            Task {
+                await server.present(false)
+                errand.end()
+            }
         @unknown default: break
         }
     }
 
     /// Max tryckte på ön.
     func follow(_ link: URL) {
-        guard link.scheme == "butlern", link.host() == "chat", link.pathComponents.count == 2 else { return }
+        guard link.scheme == "butlern", link.host() == "chat", link.pathComponents.count == 2,
+              link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return }
         go(link.lastPathComponent)
     }
 
@@ -160,7 +196,7 @@ final class ChatModel {
                 working = true
                 doing = turn.1 ?? (turn.0 == "work" ? "Jobbar på det" : nil)
             } else { rest() }
-            await server.markRead(open)
+            if visible { await server.markRead(open) }
         } catch ServerError.missing {
             // Tråden raderades på ett annat ställe.
             if here == visit, open != Server.main { go(Server.main) }
@@ -336,12 +372,18 @@ final class ChatModel {
         let chat = open
         let here = visit
         if chat == nil { creating = true }
+        began = .now
+        // Max kan svepa bort appen direkt. Meddelandet ska hinna iväg ändå.
+        let errand = Errand()
         Task {
+            defer { errand.end() }
             do {
                 if let chat {
                     try await server.send(row.message.text, to: chat)
+                    if !visible { AnswerWaiter.shared.wait(for: chat, on: server) }
                 } else {
                     let thread = try await server.create(brain, text: row.message.text)
+                    errand.end()
                     if here == visit {
                         creating = false
                         keep(nextCity, for: thread.id)

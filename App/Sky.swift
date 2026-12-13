@@ -172,7 +172,7 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         let moving = camera.map { !$0.resting(at: scene, light: light) } ?? true
         let info = ProcessInfo.processInfo
         let tired = info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let pace = still ? 10 : moving ? 60 : tired ? 15 : 30
+        let pace = still ? 10 : moving ? (tired ? 60 : 120) : tired ? 15 : 30
         if view.preferredFramesPerSecond != pace { view.preferredFramesPerSecond = pace }
     }
 
