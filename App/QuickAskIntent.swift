@@ -1,0 +1,29 @@
+import AppIntents
+import Foundation
+
+/// Låter Max skriva en snabb fråga direkt ovanpå vilken app som helst (t.ex. via Action-knappen)
+/// utan att öppna Butlern. Svaret kommer sedan som en enda notis när Butlern är klar.
+struct AskButlerIntent: AppIntent {
+    static let title: LocalizedStringResource = "Fråga Butlern"
+    static let description = IntentDescription("Skickar en snabb fråga till Butlern utan att byta app.")
+    static let openAppWhenRun = false
+
+    @Parameter(title: "Fråga", requestValueDialog: "Vad vill du fråga Butlern?")
+    var question: String
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .result(dialog: "Skriv något först.") }
+        guard let server = Keychain.load() else { return .result(dialog: "Öppna Butlern och anslut först.") }
+        LocalAlerts.prepare()
+        let key = UUID().uuidString
+        do {
+            try await server.send(text, key: key, to: Server.main)
+            Island.shared.start(chat: Server.main, doing: "Tänker", since: .now, server: server)
+            return .result(dialog: "Skickat till Butlern.")
+        } catch {
+            return .result(dialog: "Kunde inte nå Butlern just nu.")
+        }
+    }
+}

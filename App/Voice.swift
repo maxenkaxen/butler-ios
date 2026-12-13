@@ -24,6 +24,7 @@ struct TalkIntent: AppIntent {
 struct ButlernShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: TalkIntent(), phrases: ["Prata med \(.applicationName)"], shortTitle: "Prata med Butlern", systemImageName: "mic.fill")
+        AppShortcut(intent: AskButlerIntent(), phrases: ["Fråga \(.applicationName)"], shortTitle: "Fråga Butlern", systemImageName: "text.bubble.fill")
     }
 }
 

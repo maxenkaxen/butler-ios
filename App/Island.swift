@@ -16,6 +16,8 @@ final class Island {
     private var expired: (() -> Void)?
     private var activeTitle = "Butlern"
     private var activeLink: String?
+    /// Hindrar att samma svar ger dubbla notiser om både SSE och bakgrundshämtningen hinner fram.
+    private var lastDelivered: (text: String, at: Date)?
 
     private var activity: Activity<ButlernActivity>? {
         Activity<ButlernActivity>.activities.first { $0.activityState == .active || $0.activityState == .stale }
@@ -23,6 +25,7 @@ final class Island {
 
     /// Måste göras innan appen har försvunnit, annars säger iOS nej.
     func start(chat: String, doing: String?, since: Date, server: Server?, title: String? = nil, kind: String? = nil) {
+        lastDelivered = nil
         activeTitle = title ?? "Butlern"
         activeLink = kind == "code" ? "butlern://code/\(chat)" : "butlern://chat/\(chat)"
         if let server {
@@ -54,25 +57,31 @@ final class Island {
     }
 
     /// Svaret kommer antingen från appens egen anslutning eller från förfrågan som systemet höll i. Det första gäller.
+    /// Ger alltid exakt EN avisering: antingen Dynamic Island (om aktiv) eller en lokal notis (om ön saknas).
     func answer(_ text: String) {
         guard UIApplication.shared.applicationState != .active, closing == nil else { return }
         let body = text.count > 260 ? text.prefix(257).trimmingCharacters(in: .whitespacesAndNewlines) + "…" : text
-        LocalAlerts.notify(title: activeTitle, body: body, link: activeLink)
-        guard let activity, activity.content.state.answer == nil else { return }
-        ticker?.cancel()
+        if let last = lastDelivered, last.text == body, Date().timeIntervalSince(last.at) < 15 { return }
+        lastDelivered = (body, Date())
         AnswerWaiter.shared.cancel()
-        stayAwake()
-        var state = activity.content.state
-        state.answer = body
-        let title = activeTitle
-        closing = Task {
-            // Aviseringen är det som öppnar ön.
-            await activity.update(ActivityContent(state: state, staleDate: nil), alertConfiguration: AlertConfiguration(title: "\(title)", body: "\(body)", sound: .default))
-            try? await Task.sleep(for: .seconds(12))
-            guard !Task.isCancelled else { return }
-            await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .after(.now + 30 * 60))
-            closing = nil
-            rest()
+        if let activity {
+            guard activity.content.state.answer == nil else { return }
+            ticker?.cancel()
+            stayAwake()
+            var state = activity.content.state
+            state.answer = body
+            let title = activeTitle
+            closing = Task {
+                // Aviseringen är det som öppnar ön — ingen extra lokal notis behövs då.
+                await activity.update(ActivityContent(state: state, staleDate: nil), alertConfiguration: AlertConfiguration(title: "\(title)", body: "\(body)", sound: .default))
+                try? await Task.sleep(for: .seconds(12))
+                guard !Task.isCancelled else { return }
+                await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .after(.now + 30 * 60))
+                closing = nil
+                rest()
+            }
+        } else {
+            LocalAlerts.notify(title: activeTitle, body: body, link: activeLink)
         }
     }
 
@@ -90,6 +99,7 @@ final class Island {
         ticker?.cancel()
         closing?.cancel()
         closing = nil
+        lastDelivered = nil
         AnswerWaiter.shared.cancel()
         let old = Activity<ButlernActivity>.activities
         if !old.isEmpty { Task { for activity in old { await activity.end(nil, dismissalPolicy: .immediate) } } }
