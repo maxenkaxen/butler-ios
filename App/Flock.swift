@@ -392,6 +392,6 @@ struct AnswerText: View {
     }()
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 18, design: .serif)).lineSpacing(Self.spacing)
+        Text(RichText.make(text)).font(.system(size: 18, design: .serif)).lineSpacing(Self.spacing)
     }
 }

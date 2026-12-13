@@ -38,6 +38,7 @@ struct BrainPicker: View {
         VStack(spacing: 20) {
             Text("Ny chatt")
                 .font(.system(size: 30, design: .serif))
+                .shadow(color: .black.opacity(0.25), radius: 6)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 2) {
                 ForEach(Brain.allCases) { brain in
@@ -45,11 +46,11 @@ struct BrainPicker: View {
                     Button { withAnimation(.snappy(duration: 0.3)) { chat.brain = brain } } label: {
                         Text(brain.name)
                             .font(.subheadline.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? .black : .white)
+                            .foregroundStyle(selected ? .white : Color.ink.opacity(0.8))
                             .padding(.horizontal, 14)
                             .frame(height: 40)
                             .background {
-                                if selected { Capsule().fill(.white.opacity(0.92)).matchedGeometryEffect(id: "vald", in: glass) }
+                                if selected { Capsule().fill(Color.ink).matchedGeometryEffect(id: "vald", in: glass) }
                             }
                             .contentShape(.capsule)
                     }
@@ -57,12 +58,11 @@ struct BrainPicker: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .padding(4)
-            .glassEffect(.regular, in: .capsule)
+            .padding(2)
+            .frost(Capsule(), white: 0.3)
             .sensoryFeedback(.selection, trigger: chat.brain)
         }
         .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.25), radius: 6)
         .frame(maxWidth: .infinity)
     }
 }
@@ -94,7 +94,7 @@ struct Reactable: ViewModifier {
                         .accessibilityAddTraits(row.message.reaction == emoji ? .isSelected : [])
                     }
                     Button("Kopiera", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.string = row.message.text
+                        UIPasteboard.general.string = RichText.plain(row.message.text)
                         showing = false
                     }
                     .labelStyle(.iconOnly)

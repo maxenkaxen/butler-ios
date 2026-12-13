@@ -137,6 +137,7 @@ final class Voice {
 
     private func begin(from source: CGPoint?) {
         session += 1
+        Speaker.shared.stop()
         self.source = source
         transcript = Transcript()
         words = []

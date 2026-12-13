@@ -7,6 +7,10 @@ struct Message: Codable, Identifiable, Equatable {
     let role: String
     let text: String
     var reaction: String?
+    /// Adresserna till bilderna i meddelandet.
+    var files: [String]?
+    /// Appens eget märke på ett meddelande som Max skickade.
+    var key: String?
 }
 
 enum Brain: String, CaseIterable, Identifiable {
@@ -119,7 +123,30 @@ struct Server: Codable, Equatable {
     }
 
     func messages(_ chat: String) async throws -> [Message] { try await get("/api/bots/\(chat)/messages?limit=80") }
-    func send(_ text: String, to chat: String) async throws { try await load("POST", "/api/bots/\(chat)/messages", ["text": text]) }
+    /// Märket gör att servern känner igen meddelandet om det skickas en gång till för att nätet dog.
+    func send(_ text: String, files: [String] = [], key: String, to chat: String) async throws {
+        try await load("POST", "/api/bots/\(chat)/messages", ["text": text, "files": files, "key": key])
+    }
+
+    /// Laddar upp en bild och ger namnet den fick.
+    func upload(_ picture: Data) async throws -> String {
+        var post = request("POST", "/api/files")
+        post.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        let data: Data
+        let response: URLResponse
+        do { (data, response) = try await URLSession.shared.upload(for: post, from: picture) } catch { throw ServerError.unreachable }
+        do { try check(response, data) } catch ServerError.missing {
+            throw ServerError.refused("Butlern kan inte ta emot bilder än. Han behöver uppdateras först.")
+        }
+        guard let name = (try? JSONDecoder().decode([String: String].self, from: data))?["file"] else { throw ServerError.unreachable }
+        return name
+    }
+
+    func file(_ path: String) async throws -> Data {
+        guard path.hasPrefix("/api/files/") else { throw ServerError.missing }
+        return try await load("GET", path)
+    }
+
     func markRead(_ chat: String) async { _ = try? await load("POST", "/api/bots/\(chat)/read") }
     func react(_ reaction: String?, to message: Int, in chat: String) async throws {
         try await load("PUT", "/api/bots/\(chat)/messages/\(message)/reaction", ["reaction": reaction.map { $0 as Any } ?? NSNull()])
@@ -131,8 +158,9 @@ struct Server: Codable, Equatable {
     }
 
     func threads() async throws -> [ChatThread] { try await get("/api/threads") }
-    func create(_ brain: Brain, text: String) async throws -> ChatThread {
-        try JSONDecoder().decode(ChatThread.self, from: await load("POST", "/api/threads", ["model": brain.rawValue, "text": text]))
+    func create(_ brain: Brain, text: String, files: [String] = [], key: String) async throws -> ChatThread {
+        let body: [String: Any] = ["model": brain.rawValue, "text": text, "files": files, "key": key]
+        return try JSONDecoder().decode(ChatThread.self, from: await load("POST", "/api/threads", body))
     }
     func rename(_ thread: String, to title: String) async throws { try await load("PATCH", "/api/threads/\(thread)", ["title": title]) }
     func delete(_ thread: String) async throws { try await load("DELETE", "/api/threads/\(thread)") }

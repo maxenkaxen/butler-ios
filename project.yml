@@ -19,6 +19,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CADisableMinimumFrameDurationOnPhone: true
+        NSCameraUsageDescription: Du kan ta en bild och skicka den till Butlern.
+        NSPhotoLibraryAddUsageDescription: Du kan spara bilder som Butlern skickar.
         NSMicrophoneUsageDescription: Butlern lyssnar bara när du själv startar röstläget.
         NSSpeechRecognitionUsageDescription: Det du säger görs om till text som skickas till Butlern.
         NSSupportsLiveActivities: true

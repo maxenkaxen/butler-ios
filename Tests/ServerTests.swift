@@ -74,6 +74,32 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(chat.rows.map(\.delivery), [.sent, .sent, .sending])
     }
 
+    @MainActor func testTheSameWordsTwiceAreToldApartByTheirMark() {
+        let chat = ChatModel(demo: true)
+        chat.send("Ja")
+        chat.send("Ja")
+        let ids = chat.rows.map(\.id)
+        chat.handle(event("{\"type\":\"message\",\"bot\":\"butlern\",\"message\":{\"id\":5,\"bot\":\"butlern\",\"role\":\"user\",\"text\":\"Ja\",\"key\":\"\(ids[1])\"}}"))
+        XCTAssertEqual(chat.rows.map(\.id), ids)
+        XCTAssertEqual(chat.rows.map(\.delivery), [.sending, .sent])
+    }
+
+    func testPicturesInAMessage() {
+        let message = event(#"{"type":"message","bot":"butlern","message":{"id":7,"bot":"butlern","role":"assistant","text":"","files":["/api/files/a%20b.png"]}}"#).message!
+        XCTAssertEqual(ChatRow(message).photos.map(\.file), ["/api/files/a%20b.png"])
+        XCTAssertTrue(ChatRow(Message(id: 1, bot: "butlern", role: "user", text: "Hej")).photos.isEmpty)
+    }
+
+    func testRichText() {
+        let text = RichText.make("Två helger:\n- **Rom** är billigast\nSe https://www.sas.se.")
+        XCTAssertEqual(String(text.characters), "Två helger:\n•  Rom är billigast\nSe https://www.sas.se.")
+        XCTAssertEqual(text.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.map { String(text[$0.range].characters) }, ["Rom"])
+        XCTAssertEqual(text.runs.compactMap(\.link).map(\.absoluteString), ["https://www.sas.se"])
+        XCTAssertEqual(RichText.plain("2 ** 3"), "2 ** 3")
+        XCTAssertEqual(RichText.spoken("Läs https://www.sas.se nu"), "Läs en länk nu")
+        XCTAssertTrue(RichText.make("Skriv till kim@example.com eller ring 08-123 45 67").runs.allSatisfy { $0.link == nil })
+    }
+
     @MainActor func testLettersAreFoundInsideTheText() {
         let letters = Letters(WorkText(text: "Öppnar kalendern"), width: 300, count: Flock.birds)
         XCTAssertEqual(letters.points.count, Flock.birds)

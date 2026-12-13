@@ -14,7 +14,8 @@ import XCTest
     private func newestIsJustAboveTheField(_ moment: String, line: UInt = #line) {
         let gap = field.frame.minY - last.frame.maxY
         print("MATT \(moment): falt=\(field.frame) sista=\(last.frame) glapp=\(gap) tangentbord=\(app.keyboards.count)")
-        XCTAssert((5...60).contains(gap), "\(moment): glappet är \(gap)", line: line)
+        // Under svaret finns knapparna för att kopiera, läsa upp och göra om.
+        XCTAssert((5...100).contains(gap), "\(moment): glappet är \(gap)", line: line)
         shot(moment)
     }
 
@@ -98,6 +99,48 @@ import XCTest
         print("MATT langt svar: \(answer.frame)")
         shot("11-langt-svar-klart")
         XCTAssert((60...140).contains(answer.frame.minY), "svaret börjar på \(answer.frame.minY)")
+    }
+
+    func testPicturesAndButtons() {
+        app.launchArguments = ["-demo", "-bilder", "-klockan", "12"]
+        app.launch()
+        let picture = app.buttons["Bild 2 av 2"]
+        XCTAssert(picture.waitForExistence(timeout: 8))
+        sleep(4)
+        shot("12-bilder")
+        XCTAssert(app.buttons["Kopiera"].isHittable)
+        XCTAssertLessThan(picture.frame.maxY, app.buttons["Kopiera"].frame.maxY)
+        picture.tap()
+        let close = app.buttons["Stäng"]
+        XCTAssert(close.waitForExistence(timeout: 4))
+        sleep(1)
+        shot("13-bild-helskarm")
+        close.tap()
+        XCTAssert(close.waitForNonExistence(timeout: 4))
+        app.buttons["Lägg till bild"].tap()
+        XCTAssert(app.buttons["Bilder"].waitForExistence(timeout: 4))
+        sleep(1)
+        shot("14-lagg-till")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)).tap()
+        sleep(1)
+        field.tap()
+        keyboard(true, "efter menyn")
+        app.typeText("Vad gör jag fel här?")
+        sleep(1)
+        shot("15-skrivet")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.25)).tap()
+        keyboard(false, "stängt")
+        app.buttons["Chattar"].tap()
+        sleep(2)
+        shot("16-meny")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        sleep(1)
+        app.buttons["Ny chatt"].firstMatch.tap()
+        XCTAssert(app.buttons["Hur mår datorn?"].waitForExistence(timeout: 4))
+        sleep(3)
+        shot("17-ny-chatt")
+        app.buttons["Hur mår datorn?"].tap()
+        XCTAssert(app.staticTexts["Hur mår datorn?"].waitForExistence(timeout: 4))
     }
 
     func testTownRisesWithTheKeyboard() {

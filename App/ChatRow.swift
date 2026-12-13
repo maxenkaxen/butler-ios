@@ -7,17 +7,24 @@ struct ChatRow: Identifiable, Equatable {
     let id: String
     var message: Message
     var delivery: Delivery = .sent
+    /// Bilderna som Max valde på telefonen. De visas härifrån även när servern har fått dem.
+    var picked: [Photo] = []
 
     var mine: Bool { message.role == "user" }
+    var photos: [Photo] { picked.isEmpty ? (message.files ?? []).map(Photo.init(file:)) : picked }
+
+    /// Är meddelandet från servern samma som raden som väntar på att komma fram?
+    func matches(_ saved: Message) -> Bool { saved.key.map { $0 == id } ?? (saved.text == message.text) }
 
     init(_ message: Message) {
         id = "server-\(message.id)"
         self.message = message
     }
 
-    init(draft text: String) {
+    init(draft text: String, picked: [Photo] = []) {
         id = UUID().uuidString
         message = Message(id: 0, bot: "", role: "user", text: text)
         delivery = .sending
+        self.picked = picked
     }
 }

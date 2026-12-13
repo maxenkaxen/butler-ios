@@ -254,7 +254,7 @@ final class ChatModel {
 
     private func receive(_ message: Message) {
         guard !rows.contains(where: { $0.delivery == .sent && $0.message.id == message.id }) else { return }
-        if message.role == "user", let index = rows.firstIndex(where: { $0.delivery != .sent && $0.message.text == message.text }) {
+        if message.role == "user", let index = rows.firstIndex(where: { $0.delivery != .sent && $0.matches(message) }) {
             rows[index].message = message
             rows[index].delivery = .sent
             return
@@ -262,7 +262,7 @@ final class ChatModel {
         let row = ChatRow(message)
         if message.role == "assistant" {
             if working { landing = row.id }
-            if !visible { Island.shared.answer(message.text) }
+            if !visible { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text)) }
             rest()
         }
         rows.append(row)
@@ -279,7 +279,7 @@ final class ChatModel {
             var row: ChatRow
             if let old = known[message.id] {
                 row = old
-            } else if message.role == "user", let index = waiting.firstIndex(where: { $0.message.text == message.text }) {
+            } else if message.role == "user", let index = waiting.firstIndex(where: { $0.matches(message) }) {
                 row = waiting.remove(at: index)
                 row.delivery = .sent
             } else {
@@ -354,8 +354,8 @@ final class ChatModel {
 
     // MARK: Meddelanden
 
-    func send(_ text: String, spoken: CGRect? = nil) {
-        let row = ChatRow(draft: text)
+    func send(_ text: String, photos: [Photo] = [], spoken: CGRect? = nil) {
+        let row = ChatRow(draft: text, picked: photos)
         flying = row.id
         self.spoken = spoken
         rows.append(row)
@@ -378,11 +378,20 @@ final class ChatModel {
         Task {
             defer { errand.end() }
             do {
+                var files: [String] = []
+                for (index, photo) in row.picked.enumerated() {
+                    // Redan uppladdad om förra försöket dog på vägen.
+                    if let file = photo.file { files.append(file); continue }
+                    guard let data = photo.data else { continue }
+                    let file = try await server.upload(data)
+                    files.append(file)
+                    change(row.id) { $0.picked[index].file = file }
+                }
                 if let chat {
-                    try await server.send(row.message.text, to: chat)
+                    try await server.send(row.message.text, files: files, key: row.id, to: chat)
                     if !visible { AnswerWaiter.shared.wait(for: chat, on: server) }
                 } else {
-                    let thread = try await server.create(brain, text: row.message.text)
+                    let thread = try await server.create(brain, text: row.message.text, files: files, key: row.id)
                     errand.end()
                     if here == visit {
                         creating = false
@@ -483,6 +492,16 @@ final class ChatModel {
                 if let event = ServerEvent(line: "data: " + json) { handle(event) }
                 try? await Task.sleep(for: .seconds(2))
             }
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-bilder") {
+            // Bilder, länkar och listor, som bygget fotograferar.
+            merge([
+                Message(id: 1, bot: Server.main, role: "user", text: "Vart borde vi åka i mars?"),
+                Message(id: 2, bot: Server.main, role: "assistant",
+                        text: "Två helger passar i kalendern:\n- **Rom** 5 till 8 mars, billigast\n- **Paris** 12 till 14 mars, närmast\nFlygen finns på https://www.sas.se.",
+                        files: ["demo/rom", "demo/paris"]),
+            ])
             return
         }
         func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }

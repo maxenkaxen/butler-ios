@@ -1,9 +1,16 @@
+import PhotosUI
 import SwiftUI
 
 struct ChatView: View {
     let chat: ChatModel
     private let voice = Voice.shared
     @State private var draft = ""
+    /// Bilderna som ska med i nästa meddelande.
+    @State private var photos: [Photo] = []
+    @State private var picking = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var importing = false
+    @State private var filming = false
     @State private var flock = Flock()
     @State private var width: CGFloat = 0
     @State private var place = ScrollPosition(edge: .bottom)
@@ -24,6 +31,8 @@ struct ChatView: View {
 
     private static let glide = Animation.smooth(duration: 0.45)
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var ready: Bool { !text.isEmpty || !photos.isEmpty }
+    private static let most = 4
     private var listening: Bool { voice.state == .listening }
     private var online: Bool { phase != .background || chat.holding }
 
@@ -35,13 +44,14 @@ struct ChatView: View {
                 .animation(.smooth(duration: 0.25), value: chat.visit)
             composer
         }
+        .overlay(alignment: .top) { TopBar(chat: chat).padding(.top, 2) }
         // Fältet räknar från skärmens kant i stället för från hemstrecket, och från tangentbordet när det är uppe.
         .ignoresSafeArea(.container, edges: .bottom)
         .opacity(listening ? 0 : 1)
         .allowsHitTesting(!listening)
         .animation(.smooth(duration: 0.35), value: listening)
         .overlay {
-            if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 18 + Flock.ring, y: field.minY - 59)) }
+            if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 18 + Flock.ring, y: field.minY - 58)) }
         }
         .onChange(of: voice.state) {
             guard listening else { return }
@@ -59,13 +69,18 @@ struct ChatView: View {
         .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
         .onChange(of: chat.visit) {
             draft = ""
+            photos = []
+            Speaker.shared.stop()
             arrived = false
             place = ScrollPosition(edge: .bottom)
             newest = true
             typing = chat.open == nil && !chat.demo
         }
         .onChange(of: phase, initial: true) {
-            if phase == .background { voice.leave() }
+            if phase == .background {
+                voice.leave()
+                Speaker.shared.stop()
+            }
             chat.became(phase)
         }
         .task(id: online) { if online { await chat.follow() } }
@@ -80,25 +95,33 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 18) {
                 ForEach(chat.rows) { row in
                     Group { if row.mine {
-                        MineRow(row: row, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
+                        MineRow(row: row, server: chat.server, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
                                 retry: { chat.retry(row) }, react: { chat.react($0, to: row) })
                     } else {
-                        AnswerRow(row: row, landing: row.id == chat.landing && !still, flock: flock, width: width,
+                        AnswerRow(row: row, server: chat.server, landing: row.id == chat.landing && !still, flock: flock, width: width,
                                   landed: { chat.landed(row.id) }, react: { chat.react($0, to: row) },
                                   measured: { height in
                                       // Ett svar som är längre än skärmen läses uppifrån, inte från slutet.
-                                      if newest, height > window - 120 { withAnimation(Self.glide) { reader.scrollTo(row.id, anchor: .top) } }
+                                      if newest, height > window - 150 { withAnimation(Self.glide) { reader.scrollTo(row.id, anchor: .top) } }
                                   })
                     } }
                     // Meddelandet blir suddigt medan det försvinner upp mot klockan.
-                    .visualEffect { content, row in content.blur(radius: min(7, max(0, (98 - row.frame(in: .global).maxY) / 5))) }
+                    .visualEffect { content, row in content.blur(radius: min(7, max(0, (134 - row.frame(in: .global).maxY) / 5))) }
+                }
+                if let last = chat.rows.last, !last.mine, !chat.working {
+                    AnswerActions(row: last, busy: chat.busy) { chat.send("Gör om svaret") }
+                        .padding(.top, -12)
+                        .opacity(chat.landing == nil ? 1 : 0)
+                        .animation(.smooth(duration: 0.3), value: chat.landing == nil)
+                        .transition(.opacity)
                 }
                 if chat.working { workRow }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
             .animation(chat.rows.count > 1 && arrived ? Self.glide : nil, value: chat.rows.map(\.id))
             .animation(Self.glide, value: chat.working)
         }
@@ -127,13 +150,13 @@ struct ChatView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         // Högst upp blir chatten suddig och tonas bort innan den når klockan och batteriet.
-        .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 22) }
+        .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 56) }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollBounceBehavior(.basedOnSize)
         .simultaneousGesture(TapGesture().onEnded { typing = false })
         .mask {
             VStack(spacing: 0) {
-                LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 86)
+                LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 118)
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
             }
@@ -178,52 +201,107 @@ struct ChatView: View {
     private var composer: some View {
         VStack(spacing: 8) {
             if let problem = voice.problem ?? chat.problem { Text(problem).font(.footnote).foregroundStyle(.white) }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Fråga vad som helst", text: $draft, prompt: Text("Fråga vad som helst").foregroundStyle(.white.opacity(0.85)), axis: .vertical)
+            if chat.open == nil, chat.rows.isEmpty, !ready { Suggestions { chat.send($0) }.transition(.opacity) }
+            if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in photos.removeAll { $0.id == photo.id } } }
+            // Måtten är tagna från Harks skrivfält: 46 högt och 34 in från kanterna.
+            HStack(alignment: .bottom, spacing: 0) {
+                TextField("Fråga vad som helst", text: $draft, prompt: Text("Fråga vad som helst").foregroundStyle(Color.hint), axis: .vertical)
                     .focused($typing)
                     .accessibilityIdentifier("skriv")
-                    .foregroundStyle(.white)
-                    .tint(.white)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.ink)
+                    .tint(Color.ink)
                     .lineLimit(1...6)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { field = $0 }
-                    .padding(.vertical, 9)
-                if text.isEmpty {
-                    Button("Prata", systemImage: "mic.fill") { voice.start(from: CGPoint(x: microphone.midX, y: microphone.midY)) }
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .frame(width: 44, height: 40)
-                        .contentShape(.circle)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { microphone = $0 }
-                        .transition(.opacity)
-                } else {
-                    Button("Skicka", systemImage: "arrow.up", action: send)
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .frame(width: 30, height: 30)
-                        .background(.white, in: .circle)
-                        .contentShape(Rectangle().inset(by: -7))
-                        .padding(.bottom, 5)
-                        .padding(.trailing, 3)
-                        .opacity(chat.busy ? 0.5 : 1)
-                        .disabled(chat.busy)
-                        .transition(.scale.combined(with: .opacity))
+                    .padding(.vertical, 14)
+                addButton
+                if ready { sendButton } else { talkButton }
+            }
+            .animation(.snappy(duration: 0.2), value: ready)
+            .padding(.leading, 15)
+            .frost(RoundedRectangle(cornerRadius: 23, style: .continuous), white: 0.76)
+        }
+        .animation(.smooth(duration: 0.25), value: photos)
+        .padding(.horizontal, 34)
+        // Alltid samma avstånd: ändras det när tangentbordet kommer tappar rullningen det senaste meddelandet.
+        .padding(.bottom, 34)
+        .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: max(1, Self.most - photos.count), matching: .images)
+        .onChange(of: picked) {
+            guard !picked.isEmpty else { return }
+            let items = picked
+            picked = []
+            Task { for item in items { await add(try? await item.loadTransferable(type: Data.self)) } }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+            let files = (try? result.get()) ?? []
+            Task {
+                for file in files {
+                    let allowed = file.startAccessingSecurityScopedResource()
+                    await add(try? Data(contentsOf: file))
+                    if allowed { file.stopAccessingSecurityScopedResource() }
                 }
             }
-            .animation(.snappy(duration: 0.2), value: text.isEmpty)
-            .padding(.leading, 16)
-            .padding(.trailing, 2)
-            .glassEffect(.clear.interactive(), in: .rect(cornerRadius: 20))
         }
-        .padding(.horizontal, 40)
-        // Alltid samma avstånd: ändras det när tangentbordet kommer tappar rullningen det senaste meddelandet.
-        .padding(.bottom, 26)
+        .fullScreenCover(isPresented: $filming) { Camera { data in Task { await add(data) } }.ignoresSafeArea() }
+    }
+
+    private var addButton: some View {
+        Menu {
+            if Camera.exists { Button("Kamera", systemImage: "camera") { filming = true } }
+            Button("Bilder", systemImage: "photo.on.rectangle") { picking = true }
+            Button("Filer", systemImage: "folder") { importing = true }
+        } label: {
+            PlusSign().stroke(Color.sign, lineWidth: 1.8).frame(width: 13.7, height: 13.7)
+                .padding(.trailing, 6)
+                .frame(width: 40, height: 46, alignment: .trailing)
+                .contentShape(.rect)
+        }
+        .disabled(photos.count >= Self.most)
+        .accessibilityLabel("Lägg till bild")
+    }
+
+    private var talkButton: some View {
+        Button { voice.start(from: CGPoint(x: microphone.midX, y: microphone.midY)) } label: {
+            MicSign().stroke(Color.sign, lineWidth: 1.8).frame(width: 16, height: 16)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { microphone = $0 }
+                .offset(x: -2.6)
+                .frame(width: 40, height: 46)
+                .contentShape(.rect)
+        }
+        .buttonStyle(Press())
+        .accessibilityLabel("Prata")
+        .transition(.opacity)
+    }
+
+    private var sendButton: some View {
+        Button(action: send) {
+            Image(systemName: "arrow.up")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(Color.ink, in: .circle)
+                .frame(width: 40, height: 46)
+                .contentShape(.rect)
+        }
+        .buttonStyle(Press())
+        .accessibilityLabel("Skicka")
+        .opacity(chat.busy ? 0.5 : 1)
+        .disabled(chat.busy)
+        .transition(.scale.combined(with: .opacity))
+    }
+
+    private func add(_ data: Data?) async {
+        guard let data, let photo = await Photo.prepare(data) else {
+            chat.problem = "Bilden gick inte att läsa."
+            return
+        }
+        if photos.count < Self.most { photos.append(photo) }
     }
 
     private func send() {
-        chat.send(text)
+        chat.send(text, photos: photos)
         draft = ""
+        photos = []
     }
 }
 
@@ -241,13 +319,16 @@ struct Takeoff: Equatable {
 /// Max meddelande. Texten lyfter ur skrivfältet och blir en bubbla på vägen till sin plats.
 struct MineRow: View {
     let row: ChatRow
+    let server: Server?
     let retry: () -> Void
     let react: (String) -> Void
     @State private var origin: Takeoff?
     @State private var flight: CGFloat // 1 = i skrivfältet, 0 = på plats
+    private static let small = UIFont.preferredFont(forTextStyle: .subheadline).pointSize / UIFont.preferredFont(forTextStyle: .body).pointSize
 
-    init(row: ChatRow, from: Takeoff?, retry: @escaping () -> Void, react: @escaping (String) -> Void) {
+    init(row: ChatRow, server: Server?, from: Takeoff?, retry: @escaping () -> Void, react: @escaping (String) -> Void) {
         self.row = row
+        self.server = server
         self.retry = retry
         self.react = react
         _origin = State(initialValue: from)
@@ -256,26 +337,29 @@ struct MineRow: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text(row.message.text)
-                .foregroundStyle(Color(white: flight))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .background(.white.opacity(0.9 * (1 - flight)), in: .rect(cornerRadius: 22))
-                .modifier(Reactable(row: row, react: react))
-                .overlay(alignment: .bottomLeading) { ReactionBadge(reaction: row.message.reaction).offset(x: -12, y: 12) }
-                .padding(.bottom, row.message.reaction == nil ? 0 : 10)
-                .visualEffect { [flight, origin] content, proxy in
-                    let home = proxy.frame(in: .global)
-                    let start = origin?.rect ?? home
-                    // Orden i röstläget är större än i bubblan och krymper på vägen.
-                    let full = origin?.spoken == true ? start.width / max(1, home.width - 32) : 1
-                    let scale = 1 + (full - 1) * flight
-                    return content
-                        .scaleEffect(scale, anchor: .topLeading)
-                        .offset(
-                            x: origin == nil ? 0 : (start.minX - 16 * full - home.minX) * flight,
-                            y: origin == nil ? 0 : (start.minY - 11 * full - home.minY) * flight)
-                }
+            if !row.photos.isEmpty { PhotoPile(photos: row.photos, server: server, mine: true) }
+            if !row.message.text.isEmpty {
+                Text(row.message.text)
+                    .foregroundStyle(Color(white: origin?.spoken == true ? flight : 0))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .background(.white.opacity(0.9 * (1 - flight)), in: .rect(cornerRadius: 22))
+                    .modifier(Reactable(row: row, react: react))
+                    .overlay(alignment: .bottomLeading) { ReactionBadge(reaction: row.message.reaction).offset(x: -12, y: 12) }
+                    .padding(.bottom, row.message.reaction == nil ? 0 : 10)
+                    .visualEffect { [flight, origin, small = Self.small] content, proxy in
+                        let home = proxy.frame(in: .global)
+                        let start = origin?.rect ?? home
+                        // Orden i röstläget är större än i bubblan och krymper på vägen. I skrivfältet är de lite mindre.
+                        let full = origin?.spoken == true ? start.width / max(1, home.width - 32) : small
+                        let scale = 1 + (full - 1) * flight
+                        return content
+                            .scaleEffect(scale, anchor: .topLeading)
+                            .offset(
+                                x: origin == nil ? 0 : (start.minX - 16 * full - home.minX) * flight,
+                                y: origin == nil ? 0 : (start.minY - 11 * full - home.minY) * flight)
+                    }
+            }
             if row.delivery == .failed {
                 Button("Skickades inte. Försök igen", action: retry)
                     .font(.footnote.weight(.medium))
@@ -283,7 +367,7 @@ struct MineRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 48)
+        .padding(.leading, row.photos.isEmpty ? 48 : 0)
         .zIndex(1)
         .transition(.identity)
         .animation(.spring(duration: 0.35, bounce: 0.35), value: row.message.reaction)
@@ -297,6 +381,7 @@ struct MineRow: View {
 /// Butlerns svar, utan bubbla. Stararna flyger längs raderna och lämnar orden efter sig.
 struct AnswerRow: View {
     let row: ChatRow
+    let server: Server?
     let landing: Bool
     let flock: Flock
     let width: CGFloat
@@ -323,6 +408,11 @@ struct AnswerRow: View {
                 .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                 .modifier(Reactable(row: row, react: react))
             ReactionBadge(reaction: row.message.reaction)
+            if !row.photos.isEmpty {
+                PhotoPile(photos: row.photos, server: server)
+                    .opacity(landing ? 0 : 1)
+                    .animation(.smooth(duration: 0.4), value: landing)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topLeading) {
