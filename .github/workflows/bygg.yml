@@ -61,6 +61,15 @@ jobs:
           zip -qry Butlern.ipa Payload
       - name: Lägg upp i det privata repot
         run: gh release create "v${{ github.run_number }}" Butlern.ipa skarm.png --title "Bygge ${{ github.run_number }}" --notes "Testversion" --target "$GITHUB_SHA"
+      - name: Lägg appen på grenen app, där verktyg/installera.ps1 hämtar den
+        run: |
+          mkdir appen
+          cp Butlern.ipa appen/
+          cd appen
+          git init -q -b app
+          git add -f Butlern.ipa
+          git -c user.name=bygge -c user.email=bygge@localhost commit -qm "v${{ github.run_number }} $GITHUB_SHA"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" app
       - name: Spara logg och skärmbild på grenen bygglogg
         if: always()
         run: |
