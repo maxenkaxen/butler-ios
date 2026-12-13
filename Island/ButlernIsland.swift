@@ -4,7 +4,10 @@ import WidgetKit
 
 @main
 struct ButlernIsland: WidgetBundle {
-    var body: some Widget { TurnActivity() }
+    var body: some Widget {
+        TurnActivity()
+        SunWidget()
+    }
 }
 
 struct TurnActivity: Widget {
