@@ -1,7 +1,5 @@
 name: Bygg (snabbt)
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write

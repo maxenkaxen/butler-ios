@@ -1,0 +1,26 @@
+# Gratis: 500 minuter i månaden på mac_mini_m2, bara på personligt konto. Byt inte maskin.
+definitions:
+  maskin: &maskin
+    instance_type: mac_mini_m2
+    environment:
+      xcode: '26.4'
+      groups: [github]
+workflows:
+  snabbt:
+    name: Snabbt (varje push)
+    <<: *maskin
+    max_build_duration: 20
+    triggering:
+      events: [push]
+      branch_patterns: [{ pattern: main, include: true }]
+      cancel_previous_builds: true
+    scripts:
+      - name: Testa och bygg
+        script: bash verktyg/bygg.sh snabbt
+  fullt:
+    name: Fullt (startas för hand)
+    <<: *maskin
+    max_build_duration: 35
+    scripts:
+      - name: Testa allt, filma och bygg
+        script: bash verktyg/bygg.sh fullt
