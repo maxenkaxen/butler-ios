@@ -1,11 +1,46 @@
 import Foundation
 import Security
 
-struct Message: Decodable, Identifiable, Equatable {
+struct Message: Codable, Identifiable, Equatable {
     let id: Int
     let bot: String
     let role: String
     let text: String
+    var reaction: String?
+}
+
+enum Brain: String, CaseIterable, Identifiable {
+    case auto, claude, gpt, gemini
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .auto: "Auto"
+        case .claude: "Claude"
+        case .gpt: "ChatGPT"
+        case .gemini: "Gemini"
+        }
+    }
+}
+
+/// En egen chatt, med egen historik och modell.
+struct ChatThread: Decodable, Identifiable, Equatable {
+    let id: String
+    var title: String
+    let model: String
+    let updated: Double
+    let unread: Int
+    let turn: String?
+    let doing: String?
+
+    var date: Date { Date(timeIntervalSince1970: updated / 1000) }
+}
+
+/// Vad Butlern gör i en chatt just nu.
+struct Status: Decodable, Equatable {
+    let id: String
+    let unread: Int
+    let turn: String?
+    let doing: String?
 }
 
 struct ServerEvent: Decodable {
@@ -15,6 +50,8 @@ struct ServerEvent: Decodable {
     let doing: String?
     let text: String?
     let message: Message?
+    let id: Int?
+    let reaction: String?
 
     /// En rad ur serverns händelseström. Pingar och annat än data ger nil.
     init?(line: String) {
@@ -25,11 +62,12 @@ struct ServerEvent: Decodable {
     }
 }
 
-enum ServerError: Error { case login, refused(String), unreachable }
+enum ServerError: Error { case login, missing, refused(String), unreachable }
 
 /// Adressen och nyckeln ur länken som Butlern skickar på /app.
 struct Server: Codable, Equatable {
-    static let bot = "butlern"
+    /// Huvudchatten, samma samtal som i iMessage.
+    static let main = "butlern"
     let base: URL
     let token: String
 
@@ -47,48 +85,63 @@ struct Server: Codable, Equatable {
         self.token = token
     }
 
-    private func request(_ path: String, body: [String: String]? = nil, post: Bool = false) -> URLRequest {
+    private func request(_ method: String, _ path: String, _ body: [String: Any]? = nil) -> URLRequest {
         var request = URLRequest(url: URL(string: path, relativeTo: base)!)
+        request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if post { request.httpMethod = "POST" }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try? JSONEncoder().encode(body)
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
         return request
     }
 
     private func check(_ response: URLResponse, _ data: Data = Data()) throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if (200..<300).contains(status) { return }
         if status == 401 { throw ServerError.login }
-        guard (200..<300).contains(status) else {
-            let reply = try? JSONDecoder().decode([String: String].self, from: data)
-            throw ServerError.refused(reply?["error"] ?? "Servern svarade med fel \(status).")
-        }
+        if status == 404 { throw ServerError.missing }
+        let reply = try? JSONDecoder().decode([String: String].self, from: data)
+        throw ServerError.refused(reply?["error"] ?? "Servern svarade med fel \(status).")
     }
 
-    private func load(_ request: URLRequest) async throws -> Data {
+    @discardableResult
+    private func load(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> Data {
         let data: Data
         let response: URLResponse
-        do { (data, response) = try await URLSession.shared.data(for: request) } catch { throw ServerError.unreachable }
+        do { (data, response) = try await URLSession.shared.data(for: request(method, path, body)) } catch { throw ServerError.unreachable }
         try check(response, data)
         return data
     }
 
-    func messages() async throws -> [Message] {
-        try JSONDecoder().decode([Message].self, from: await load(request("/api/bots/\(Self.bot)/messages?limit=50")))
+    private func get<T: Decodable>(_ path: String) async throws -> T {
+        try JSONDecoder().decode(T.self, from: await load("GET", path))
     }
 
-    func send(_ text: String) async throws {
-        _ = try await load(request("/api/bots/\(Self.bot)/messages", body: ["text": text], post: true))
+    func messages(_ chat: String) async throws -> [Message] { try await get("/api/bots/\(chat)/messages?limit=80") }
+    func send(_ text: String, to chat: String) async throws { try await load("POST", "/api/bots/\(chat)/messages", ["text": text]) }
+    func markRead(_ chat: String) async { _ = try? await load("POST", "/api/bots/\(chat)/read") }
+    func react(_ reaction: String?, to message: Int, in chat: String) async throws {
+        try await load("PUT", "/api/bots/\(chat)/messages/\(message)/reaction", ["reaction": reaction.map { $0 as Any } ?? NSNull()])
     }
 
-    func markRead() async {
-        _ = try? await load(request("/api/bots/\(Self.bot)/read", post: true))
+    func mainStatus() async throws -> Status? {
+        let bots: [Status] = try await get("/api/bots")
+        return bots.first { $0.id == Self.main }
     }
+
+    func threads() async throws -> [ChatThread] { try await get("/api/threads") }
+    func create(_ brain: Brain, text: String) async throws -> ChatThread {
+        try JSONDecoder().decode(ChatThread.self, from: await load("POST", "/api/threads", ["model": brain.rawValue, "text": text]))
+    }
+    func rename(_ thread: String, to title: String) async throws { try await load("PATCH", "/api/threads/\(thread)", ["title": title]) }
+    func delete(_ thread: String) async throws { try await load("DELETE", "/api/threads/\(thread)") }
+
+    /// Så länge appen syns behöver servern inte skicka notiser.
+    func present(_ visible: Bool) async { _ = try? await load("POST", "/api/presence", ["visible": visible]) }
 
     func events() async throws -> AsyncLineSequence<URLSession.AsyncBytes> {
-        let (bytes, response) = try await URLSession.shared.bytes(for: request("/api/events"))
+        let (bytes, response) = try await URLSession.shared.bytes(for: request("GET", "/api/events"))
         try check(response)
         return bytes.lines
     }

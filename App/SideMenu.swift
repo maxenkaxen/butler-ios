@@ -105,11 +105,11 @@ struct SideMenu: View {
     @State private var deleting: ChatThread?
 
     /// Trådarna ligger under Idag, Igår och Tidigare.
-    static func sections(_ threads: [ChatThread], calendar: Calendar = .current) -> [(name: String, threads: [ChatThread])] {
+    nonisolated static func sections(_ threads: [ChatThread], calendar: Calendar = .current) -> [(name: String, threads: [ChatThread])] {
         let groups = Dictionary(grouping: threads) { thread in
             calendar.isDateInToday(thread.date) ? 0 : calendar.isDateInYesterday(thread.date) ? 1 : 2
         }
-        return ["Idag", "Igår", "Tidigare"].enumerated().compactMap { index, name in groups[index].map { (name, $0) } }
+        return ["Idag", "Igår", "Tidigare"].enumerated().compactMap { index, name in groups[index].map { (name: name, threads: $0) } }
     }
 
     var body: some View {
