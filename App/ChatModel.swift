@@ -382,6 +382,15 @@ final class ChatModel {
     /// Ett påhittat samtal, så att bygget kan filma rörelserna utan server.
     func playDemo() async {
         guard demo, rows.isEmpty else { return }
+        if ProcessInfo.processInfo.arguments.contains("-lang") {
+            // En chatt som är längre än skärmen och kommer en stund efter starten, som från servern.
+            try? await Task.sleep(for: .seconds(0.8))
+            merge((1...22).map { i in
+                Message(id: i, bot: Server.main, role: i % 2 == 1 ? "user" : "assistant",
+                        text: i == 22 ? "Sista svaret i chatten." : i % 2 == 1 ? "Fråga nummer \(i)" : "Svar nummer \(i), och det är lite längre så att det tar två rader på skärmen.")
+            })
+            return
+        }
         func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
         func event(_ json: String) { if let event = ServerEvent(line: "data: " + json) { handle(event) } }
         let now = Date.now.timeIntervalSince1970 * 1000

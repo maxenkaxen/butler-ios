@@ -6,9 +6,9 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var flock = Flock()
     @State private var width: CGFloat = 0
-    /// Höjden som syns mellan toppen och skrivfältet. Korta chattar fyller den nerifrån.
-    @State private var visible: CGFloat = 0
-    @State private var atBottom = true
+    @State private var place = ScrollPosition(edge: .bottom)
+    /// Falskt tills chatten har laddats, så att gamla meddelanden står på plats direkt i stället för att glida in.
+    @State private var arrived = false
     /// Var texten i skrivfältet står på skärmen. Därifrån lyfter meddelandet.
     @State private var field: CGRect = .zero
     @State private var microphone: CGRect = .zero
@@ -23,90 +23,94 @@ struct ChatView: View {
     private var softness: Double { listening ? 1 : chat.rows.isEmpty ? 0 : chat.rows.count > 4 ? 1 : 0.5 }
 
     var body: some View {
-        messages
-            .id(chat.visit)
-            .transition(.opacity)
-            .animation(.smooth(duration: 0.25), value: chat.visit)
-            .opacity(listening ? 0 : 1)
-            .safeAreaInset(edge: .bottom) { composer.opacity(listening ? 0 : 1).allowsHitTesting(!listening) }
-            .animation(.smooth(duration: 0.35), value: listening)
-            .overlay {
-                if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 66, y: field.minY - 64)) }
-            }
-            .onChange(of: voice.state) {
-                guard listening else { return }
-                typing = false
-                chat.menuOpen = false
-                // Action button öppnade appen: då är det huvudchatten som gäller, inte tråden som råkade ligga framme.
-                if voice.source == nil, Date.now.timeIntervalSince(chat.openedAt) < 4 { chat.go(Server.main) }
-            }
-            .onChange(of: voice.leftover) {
-                guard let words = voice.leftover else { return }
-                draft = words
-                voice.leftover = nil
-            }
-            .background { Backdrop(chat: softness).animation(.smooth(duration: 0.6), value: softness) }
-            .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
-            .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
-            .onChange(of: chat.visit) {
-                draft = ""
-                typing = chat.open == nil && !chat.demo
-            }
-            .onChange(of: phase, initial: true) {
-                if phase == .background { voice.leave() }
-                chat.became(phase)
-            }
-            .task(id: online) { if online { await chat.follow() } }
-            .task(id: phase) { if phase == .active { await chat.stayPresent() } }
-            .task {
-                if ProcessInfo.processInfo.arguments.contains("-rost") { await chat.playVoiceDemo() } else { await chat.playDemo() }
-            }
+        VStack(spacing: 0) {
+            messages
+                .id(chat.visit)
+                .transition(.opacity)
+                .animation(.smooth(duration: 0.25), value: chat.visit)
+            composer
+        }
+        // Fältet räknar från skärmens kant i stället för från hemstrecket, och från tangentbordet när det är uppe.
+        .ignoresSafeArea(.container, edges: .bottom)
+        .opacity(listening ? 0 : 1)
+        .allowsHitTesting(!listening)
+        .animation(.smooth(duration: 0.35), value: listening)
+        .overlay {
+            if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 66, y: field.minY - 64)) }
+        }
+        .onChange(of: voice.state) {
+            guard listening else { return }
+            typing = false
+            chat.menuOpen = false
+            // Action button öppnade appen: då är det huvudchatten som gäller, inte tråden som råkade ligga framme.
+            if voice.source == nil, Date.now.timeIntervalSince(chat.openedAt) < 4 { chat.go(Server.main) }
+        }
+        .onChange(of: voice.leftover) {
+            guard let words = voice.leftover else { return }
+            draft = words
+            voice.leftover = nil
+        }
+        .background { Backdrop(chat: softness).animation(.smooth(duration: 0.6), value: softness) }
+        .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
+        .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
+        .onChange(of: chat.visit) {
+            draft = ""
+            arrived = false
+            typing = chat.open == nil && !chat.demo
+        }
+        .onChange(of: phase, initial: true) {
+            if phase == .background { voice.leave() }
+            chat.became(phase)
+        }
+        .task(id: online) { if online { await chat.follow() } }
+        .task(id: phase) { if phase == .active { await chat.stayPresent() } }
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-rost") { await chat.playVoiceDemo() } else { await chat.playDemo() }
+        }
     }
 
     private var messages: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(chat.rows) { row in
-                        if row.mine {
-                            MineRow(row: row, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
-                                    retry: { chat.retry(row) }, react: { chat.react($0, to: row) })
-                        } else {
-                            AnswerRow(row: row, landing: row.id == chat.landing && !still, flock: flock, width: width,
-                                      landed: { chat.landed(row.id) }, react: { chat.react($0, to: row) })
-                        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(chat.rows) { row in
+                    if row.mine {
+                        MineRow(row: row, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
+                                retry: { chat.retry(row) }, react: { chat.react($0, to: row) })
+                    } else {
+                        AnswerRow(row: row, landing: row.id == chat.landing && !still, flock: flock, width: width,
+                                  landed: { chat.landed(row.id) }, react: { chat.react($0, to: row) })
                     }
-                    if chat.working { workRow }
-                    Color.clear.frame(height: 1).id("slut")
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .frame(minHeight: visible, alignment: .bottom)
-                .animation(chat.rows.count > 1 ? Self.glide : nil, value: chat.rows.map(\.id))
-                .animation(Self.glide, value: chat.working)
+                if chat.working { workRow }
             }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .scrollDismissesKeyboard(.interactively)
-            .scrollBounceBehavior(.basedOnSize)
-            // Ramen slutar vid skrivfältet, till skillnad från rullningens egna mått som räknar kanterna olika.
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                visible = height
-                // Tangentbordet eller ett högre skrivfält får inte täcka det senaste meddelandet.
-                if atBottom { scroll.scrollTo("slut", anchor: .bottom) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .animation(chat.rows.count > 1 && arrived ? Self.glide : nil, value: chat.rows.map(\.id))
+            .animation(Self.glide, value: chat.working)
+        }
+        // Rullningen slutar ovanför skrivfältet. Ankaret håller då kvar det senaste meddelandet av sig självt
+        // när chatten laddas, när den växer och när tangentbordet kommer eller går.
+        .defaultScrollAnchor(.bottom)
+        .scrollPosition($place)
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.basedOnSize)
+        .simultaneousGesture(TapGesture().onEnded { typing = false })
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
             }
-            .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY > $0.contentSize.height - 60 } action: { _, now in
-                atBottom = now
-            }
-            .onChange(of: chat.rows.map(\.id)) { before, _ in
-                // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
-                guard before.isEmpty || atBottom || chat.rows.last?.mine == true else { return }
-                withAnimation(before.isEmpty ? nil : Self.glide) { scroll.scrollTo("slut", anchor: .bottom) }
-            }
-            .onChange(of: chat.working) {
-                if chat.working, atBottom { withAnimation(Self.glide) { scroll.scrollTo("slut", anchor: .bottom) } }
-            }
-            .overlay {
+            .ignoresSafeArea(edges: .top)
+        }
+        .onChange(of: chat.rows.map(\.id)) { before, _ in
+            // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
+            if !before.isEmpty, chat.rows.last?.mine == true { withAnimation(Self.glide) { place.scrollTo(edge: .bottom) } }
+            arrived = !chat.rows.isEmpty
+        }
+        .overlay {
+            ZStack {
                 if chat.open == nil, chat.rows.isEmpty { BrainPicker(chat: chat).transition(.opacity) }
             }
             .animation(.smooth(duration: 0.3), value: chat.rows.isEmpty)
@@ -140,6 +144,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("Fråga vad som helst", text: $draft, prompt: Text("Fråga vad som helst").foregroundStyle(.white.opacity(0.85)), axis: .vertical)
                     .focused($typing)
+                    .accessibilityIdentifier("skriv")
                     .foregroundStyle(.white)
                     .tint(.white)
                     .lineLimit(1...6)
@@ -175,9 +180,8 @@ struct ChatView: View {
             .glassEffect(.clear.interactive(), in: .rect(cornerRadius: 20))
         }
         .padding(.horizontal, 22)
-        // Utan tangentbord får fältet gå ner mot skärmens kant, i höjd med hemstrecket.
-        .padding(.bottom, typing ? 8 : -14)
-        .animation(.smooth(duration: 0.25), value: typing)
+        // Alltid samma avstånd: ändras det när tangentbordet kommer tappar rullningen det senaste meddelandet.
+        .padding(.bottom, 16)
     }
 
     private func send() {

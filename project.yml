@@ -59,9 +59,17 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  ButlernUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: Butlern }]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Butlern:
     build:
-      targets: { Butlern: all, ButlernIsland: all, ButlernTests: [test] }
+      targets: { Butlern: all, ButlernIsland: all, ButlernTests: [test], ButlernUITests: [test] }
     test:
-      targets: [ButlernTests]
+      targets: [ButlernTests, ButlernUITests]

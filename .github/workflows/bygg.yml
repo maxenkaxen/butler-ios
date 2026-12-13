@@ -21,6 +21,7 @@ jobs:
         run: |
           set -o pipefail
           ID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))] | ((map(select(.name == "iPhone 17 Pro")) | last) // last) | .udid')
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID"
           xcodebuild test -project Butlern.xcodeproj -scheme Butlern -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee test.log | tail -60
@@ -65,7 +66,8 @@ jobs:
               tail -60 $f.log >> logg/$f.txt
             fi
           done
-          cp skarm.png on.png film.mp4 rost.mp4 logg/ 2>/dev/null || true
+          cp skarm.png on.png film.mp4 rost.mp4 /tmp/felsok/*.png logg/ 2>/dev/null || true
+          grep MATT test.log > logg/matt.txt || true
           cd logg
           git init -q -b bygglogg
           git add -A
