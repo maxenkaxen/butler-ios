@@ -98,12 +98,14 @@ struct ChatView: View {
             if typing, height < before - 1 { withAnimation(Self.glide) { place.scrollTo(edge: .bottom) } }
         }
         .scrollDismissesKeyboard(.interactively)
+        // Högst upp blir chatten suddig och tonas bort innan den når klockan och batteriet.
+        .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 14) }
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollBounceBehavior(.basedOnSize)
         .simultaneousGesture(TapGesture().onEnded { typing = false })
         .mask {
             VStack(spacing: 0) {
-                // Texten tonas bort innan den når klockan och batteriet.
-                LinearGradient(stops: [.init(color: .clear, location: 0.55), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 76)
+                LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 104)
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
             }
@@ -184,9 +186,9 @@ struct ChatView: View {
             .padding(.trailing, 2)
             .glassEffect(.clear.interactive(), in: .rect(cornerRadius: 20))
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 40)
         // Alltid samma avstånd: ändras det när tangentbordet kommer tappar rullningen det senaste meddelandet.
-        .padding(.bottom, 16)
+        .padding(.bottom, 26)
     }
 
     private func send() {
