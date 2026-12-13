@@ -7,6 +7,12 @@ struct ChatView: View {
     @State private var flock = Flock()
     @State private var width: CGFloat = 0
     @State private var place = ScrollPosition(edge: .bottom)
+    /// Sant medan tangentbordet är på väg upp.
+    @State private var rising = false
+    /// Hur mycket av chatten som syns.
+    @State private var window: CGFloat = 0
+    /// Sant när chatten står vid det senaste, alltså när Max inte läser högre upp.
+    @State private var newest = true
     /// Falskt tills chatten har laddats, så att gamla meddelanden står på plats direkt i stället för att glida in.
     @State private var arrived = false
     /// Var texten i skrivfältet står på skärmen. Därifrån lyfter meddelandet.
@@ -76,11 +82,16 @@ struct ChatView: View {
                                 retry: { chat.retry(row) }, react: { chat.react($0, to: row) })
                     } else {
                         AnswerRow(row: row, landing: row.id == chat.landing && !still, flock: flock, width: width,
-                                  landed: { chat.landed(row.id) }, react: { chat.react($0, to: row) })
+                                  landed: { chat.landed(row.id) }, react: { chat.react($0, to: row) },
+                                  measured: { height in
+                                      // Ett svar som är längre än skärmen läses uppifrån, inte från slutet.
+                                      if newest, height > window - 120 { withAnimation(Self.glide) { place.scrollTo(id: row.id, anchor: .top) } }
+                                  })
                     }
                 }
                 if chat.working { workRow }
             }
+            .scrollTargetLayout()
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .padding(.horizontal, 18)
@@ -94,18 +105,30 @@ struct ChatView: View {
         .scrollPosition($place)
         // Ankaret följer bara med om listan redan står längst ner, och det gör den inte efter ett drag.
         // Den som trycker i fältet vill svara på det senaste, så då ska det alltid synas.
+        // Bara när det öppnas: den som sedan läser högre upp ska inte ryckas ner av att fältet får en rad till.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { before, height in
-            if typing, height < before - 1 { withAnimation(Self.glide) { place.scrollTo(edge: .bottom) } }
+            window = height
+            if rising, height < before - 1 { toNewest() }
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY > $0.contentSize.height - 80 } action: { newest = $1 }
+        .onChange(of: typing) {
+            rising = typing
+            if typing { toNewest() }
+        }
+        .task(id: rising) {
+            guard rising else { return }
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled { rising = false }
         }
         .scrollDismissesKeyboard(.interactively)
         // Högst upp blir chatten suddig och tonas bort innan den når klockan och batteriet.
-        .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 14) }
+        .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 22) }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollBounceBehavior(.basedOnSize)
         .simultaneousGesture(TapGesture().onEnded { typing = false })
         .mask {
             VStack(spacing: 0) {
-                LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 104)
+                LinearGradient(stops: [.init(color: .clear, location: 0.5), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 86)
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
             }
@@ -113,7 +136,7 @@ struct ChatView: View {
         }
         .onChange(of: chat.rows.map(\.id)) { before, _ in
             // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
-            if !before.isEmpty, chat.rows.last?.mine == true { withAnimation(Self.glide) { place.scrollTo(edge: .bottom) } }
+            if !before.isEmpty, chat.rows.last?.mine == true { toNewest() }
             arrived = !chat.rows.isEmpty
         }
         .overlay {
@@ -123,6 +146,8 @@ struct ChatView: View {
             .animation(.smooth(duration: 0.3), value: chat.rows.isEmpty)
         }
     }
+
+    private func toNewest() { withAnimation(Self.glide) { place.scrollTo(edge: .bottom) } }
 
     private var workRow: some View {
         Group {
@@ -267,6 +292,7 @@ struct AnswerRow: View {
     let width: CGFloat
     let landed: () -> Void
     let react: (String) -> Void
+    let measured: (CGFloat) -> Void
     @State private var pen = 0.0
     @State private var height: CGFloat = 0
 
@@ -298,6 +324,7 @@ struct AnswerRow: View {
             guard landing else { return }
             // Höjden är mätt först när raden har ritats en gång.
             for _ in 0..<20 where height == 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            measured(height)
             flock.land(on: row.message.text, lines: lines, width: width)
             let time = Flock.writing(lines: lines)
             withAnimation(.linear(duration: time + Flock.settle)) { pen = lines + speed * Flock.settle }

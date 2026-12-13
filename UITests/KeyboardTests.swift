@@ -64,6 +64,10 @@ import XCTest
         field.tap()
         keyboard(true, "efter att ha läst högre upp")
         newestIsJustAboveTheField("5c-tangentbord-efter-lasning")
+        app.typeText("En lång fråga som behöver flera rader i skrivfältet för att få plats på skärmen")
+        sleep(1)
+        XCTAssertGreaterThan(field.frame.height, resting.height + 15)
+        newestIsJustAboveTheField("5d-flera-rader")
 
         app.terminate()
         app.launch()
@@ -81,6 +85,19 @@ import XCTest
         sleep(2)
         XCTAssertLessThan(app.staticTexts["Nytt"].frame.maxY, field.frame.minY)
         shot("7-skickat")
+    }
+
+    func testLongAnswerIsReadFromTheTop() {
+        app.launchArguments = ["-demo", "-lang", "-langsvar", "-klockan", "12"]
+        app.launch()
+        let answer = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Början på svaret")).firstMatch
+        XCTAssert(answer.waitForExistence(timeout: 15))
+        sleep(3)
+        shot("10-langt-svar")
+        sleep(5)
+        print("MATT langt svar: \(answer.frame)")
+        shot("11-langt-svar-klart")
+        XCTAssert((60...140).contains(answer.frame.minY), "svaret börjar på \(answer.frame.minY)")
     }
 
     func testTownRisesWithTheKeyboard() {

@@ -29,6 +29,7 @@ struct RootView: View {
                 ChatView(chat: chat)
                     .allowsHitTesting(open == 0)
                     .opacity(1 - 0.5 * open)
+                    .accessibilityHidden(chat.menuOpen)
                     .overlay {
                         Color.clear
                             .contentShape(.rect)

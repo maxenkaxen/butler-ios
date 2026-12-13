@@ -40,6 +40,9 @@ final class ChatModel {
     private(set) var threadsReady = true
     private(set) var mainUnread = 0
     private var cache: [String: [ChatRow]] = [:]
+    @ObservationIgnored private var menuReload: Task<Void, Never>?
+    /// Räknas upp när något händer i den öppna chatten, så att en hämtning som hann bli gammal görs om.
+    @ObservationIgnored private var heard = 0
 
     // Appens läge
     private var visible = false
@@ -84,8 +87,8 @@ final class ChatModel {
                     guard let event = ServerEvent(line: line) else { continue }
                     handle(event)
                     if event.type == "threads" || event.type == "message" {
-                        if visible, event.message?.role == "assistant", let open, event.bot == open { await server.markRead(open) }
-                        await reloadMenu()
+                        let read = visible && event.message?.role == "assistant" && event.bot == open
+                        reloadMenuSoon(read: read ? open : nil)
                     }
                 }
             } catch {
@@ -135,16 +138,21 @@ final class ChatModel {
         guard let server, let open else { return }
         let here = visit
         do {
-            let messages = try await server.messages(open)
-            let turn: (String?, String?)
-            if open == Server.main {
-                let status = try await server.mainStatus()
-                turn = (status?.turn, status?.doing)
-            } else {
-                let thread = try await server.threads().first { $0.id == open }
-                turn = (thread?.turn, thread?.doing)
+            var messages: [Message] = []
+            var turn: (String?, String?) = (nil, nil)
+            for _ in 0..<3 {
+                let before = heard
+                messages = try await server.messages(open)
+                if open == Server.main {
+                    let status = try await server.mainStatus()
+                    turn = (status?.turn, status?.doing)
+                } else {
+                    let thread = try await server.threads().first { $0.id == open }
+                    turn = (thread?.turn, thread?.doing)
+                }
+                guard here == visit else { return }
+                if before == heard { break }
             }
-            guard here == visit else { return }
             merge(messages)
             // Är sista raden ett svar så är turen klar, även om läget hann hämtas strax innan.
             if rows.last?.mine == true, turn.0 == "dots" || turn.0 == "work" {
@@ -159,6 +167,18 @@ final class ChatModel {
         }
     }
 
+    /// Händelserna från servern får aldrig vänta på menyn, då kommer svaret för sent på dåligt nät.
+    private func reloadMenuSoon(read: String?) {
+        guard let server else { return }
+        let marked = read.map { chat in Task { await server.markRead(chat) } }
+        menuReload?.cancel()
+        menuReload = Task {
+            await marked?.value
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { await reloadMenu() }
+        }
+    }
+
     private func reloadMenu() async {
         guard let server else { return }
         if let status = try? await server.mainStatus() { mainUnread = open == Server.main ? 0 : status.unread }
@@ -170,6 +190,7 @@ final class ChatModel {
 
     func handle(_ event: ServerEvent) {
         guard let open, event.bot == open else { return }
+        if event.type != "doing" { heard += 1 }
         switch event.type {
         case "message":
             if let message = event.message { receive(message) }
@@ -325,11 +346,15 @@ final class ChatModel {
                         creating = false
                         keep(nextCity, for: thread.id)
                         open = thread.id
-                        do { try await refresh() } catch { show(error) }
+                        // Chatten finns på servern nu. Bubblan ska inte fastna för att nätet dog precis efteråt.
+                        while here == visit, self.server != nil {
+                            do { try await refresh(); break } catch { show(error) }
+                            try? await Task.sleep(for: .seconds(2))
+                        }
                     }
                     await reloadMenu()
                 }
-                if here == visit { problem = nil }
+                if here == visit, self.server != nil { problem = nil }
             } catch {
                 if here == visit { creating = false }
                 change(row.id) { if $0.delivery == .sending { $0.delivery = .failed } }
@@ -408,6 +433,14 @@ final class ChatModel {
                 Message(id: i, bot: Server.main, role: i % 2 == 1 ? "user" : "assistant",
                         text: i == 22 ? "Sista svaret i chatten." : i % 2 == 1 ? "Fråga nummer \(i)" : "Svar nummer \(i), och det är lite längre så att det tar två rader på skärmen.")
             })
+            guard ProcessInfo.processInfo.arguments.contains("-langsvar") else { return }
+            try? await Task.sleep(for: .seconds(2))
+            for json in [#"{"type":"state","bot":"butlern","turn":"dots"}"#,
+                         "{\"type\":\"message\",\"bot\":\"butlern\",\"message\":{\"id\":23,\"bot\":\"butlern\",\"role\":\"assistant\",\"text\":\"Början på svaret. "
+                             + String(repeating: "Det här svaret är mycket längre än skärmen och ska läsas uppifrån. ", count: 30) + "\"}}"] {
+                if let event = ServerEvent(line: "data: " + json) { handle(event) }
+                try? await Task.sleep(for: .seconds(2))
+            }
             return
         }
         func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }

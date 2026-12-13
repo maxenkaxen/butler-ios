@@ -170,7 +170,9 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         commands.commit()
         // Molnen driver långsamt och klarar sig med halva takten. Kameran får hela.
         let moving = camera.map { !$0.resting(at: scene, light: light) } ?? true
-        let pace = still ? 10 : moving ? 60 : 30
+        let info = ProcessInfo.processInfo
+        let tired = info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        let pace = still ? 10 : moving ? 60 : tired ? 15 : 30
         if view.preferredFramesPerSecond != pace { view.preferredFramesPerSecond = pace }
     }
 

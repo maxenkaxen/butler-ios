@@ -66,6 +66,15 @@ final class Island {
         }
     }
 
+    /// Servern gav inget svar. Utan det här skulle ön stå kvar på "Tänker".
+    func lost() {
+        guard UIApplication.shared.applicationState != .active, let activity, activity.content.state.answer == nil, closing == nil else { return }
+        ticker?.cancel()
+        var state = activity.content.state
+        state.doing = "Öppna appen för mer"
+        Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
+    }
+
     /// Max är tillbaka i appen.
     func clear() {
         ticker?.cancel()
@@ -136,8 +145,16 @@ final class AnswerWaiter: NSObject, URLSessionDownloadDelegate {
         guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200,
               let data = try? Data(contentsOf: location),
               let text = (try? JSONDecoder().decode(Reply.self, from: data))?.text, !text.isEmpty
-        else { return }
+        else {
+            MainActor.assumeIsolated { Island.shared.lost() }
+            return
+        }
         MainActor.assumeIsolated { Island.shared.answer(text) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error, (error as? URLError)?.code != .cancelled else { return }
+        MainActor.assumeIsolated { Island.shared.lost() }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

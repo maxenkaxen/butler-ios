@@ -201,8 +201,12 @@ final class Voice {
         }
         guard ended else { return }
         heardAll = true
-        // Igenkänningen gav upp mitt i. Det som hann höras ska inte försvinna.
-        if !finishing { words.isEmpty ? fail() : finish() }
+        // Igenkänningen gav upp mitt i. Det som hann höras läggs i skrivfältet, bara Max bestämmer när något skickas.
+        guard !finishing else { return }
+        if words.isEmpty { fail() } else {
+            leave()
+            problem = "Jag tappade ljudet. Läs igenom och skicka själv."
+        }
     }
 
     private func fail() {
