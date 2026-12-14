@@ -150,25 +150,25 @@ private struct BotEyes: View {
             let w = size.width
             let h = size.height
             let ink = Color(red: 0.08, green: 0.09, blue: 0.12)
-            // Molnet har sin karaktäristiska lilla vinkling uppåt åt höger precis som Maxs bild.
+            // Större, bredare och avlånga ögon med molnets charmiga lilla vinkling uppåt åt höger.
             let leftCenter = CGPoint(
-                x: (shape == .cloud ? 0.308 : 0.335) * w + gaze.x * w,
-                y: (shape == .cloud ? 0.432 : 0.445) * h + gaze.y * h
+                x: (shape == .cloud ? 0.305 : 0.322) * w + gaze.x * w,
+                y: (shape == .cloud ? 0.440 : 0.450) * h + gaze.y * h
             )
             let rightCenter = CGPoint(
-                x: (shape == .cloud ? 0.674 : 0.665) * w + gaze.x * w,
-                y: (shape == .cloud ? 0.398 : 0.445) * h + gaze.y * h
+                x: (shape == .cloud ? 0.678 : 0.678) * w + gaze.x * w,
+                y: (shape == .cloud ? 0.405 : 0.450) * h + gaze.y * h
             )
-            let strokeWidth = max(1.8, w * 0.078)
+            let strokeWidth = max(2.2, w * 0.098)
             let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
 
             func drawArch(center: CGPoint, upward: Bool, tiltY: CGFloat = 0) {
-                let half = w * 0.092
-                let lift = (upward ? -1 : 1) * h * 0.058
+                let half = w * (upward ? 0.124 : 0.116)
+                let lift = (upward ? -1 : 1) * h * (upward ? 0.088 : 0.072)
                 var p = Path()
-                p.move(to: CGPoint(x: center.x - half, y: center.y + (upward ? 0.018 * h : -0.012 * h) + tiltY))
+                p.move(to: CGPoint(x: center.x - half, y: center.y + (upward ? 0.026 * h : -0.016 * h) + tiltY))
                 p.addQuadCurve(
-                    to: CGPoint(x: center.x + half, y: center.y + (upward ? 0.008 * h : -0.018 * h) - tiltY),
+                    to: CGPoint(x: center.x + half, y: center.y + (upward ? 0.012 * h : -0.022 * h) - tiltY),
                     control: CGPoint(x: center.x, y: center.y + lift)
                 )
                 ctx.stroke(p, with: .color(ink), style: style)
@@ -186,30 +186,30 @@ private struct BotEyes: View {
 
             switch expression {
             case .happy, .notify:
-                // Exakt de glada tjocka båg-ögonen från Maxs bild!
-                drawArch(center: leftCenter, upward: true, tiltY: shape == .cloud ? 0.008 * h : 0)
-                drawArch(center: rightCenter, upward: true, tiltY: shape == .cloud ? 0.008 * h : 0)
+                // Breda, tjocka och glada båg-ögon i exakt samma skala som Maxs bild.
+                drawArch(center: leftCenter, upward: true, tiltY: shape == .cloud ? 0.010 * h : 0)
+                drawArch(center: rightCenter, upward: true, tiltY: shape == .cloud ? 0.010 * h : 0)
             case .sleep:
                 drawArch(center: leftCenter, upward: false)
                 drawArch(center: rightCenter, upward: false)
             case .wink:
-                drawArch(center: leftCenter, upward: true, tiltY: shape == .cloud ? 0.008 * h : 0)
-                drawOpen(center: rightCenter, rx: w * 0.054, ry: h * 0.072, angle: cloudTilt)
+                drawArch(center: leftCenter, upward: true, tiltY: shape == .cloud ? 0.010 * h : 0)
+                drawOpen(center: rightCenter, rx: w * 0.086, ry: h * 0.132, angle: cloudTilt)
             case .surprised:
-                drawOpen(center: leftCenter, rx: w * 0.068, ry: h * 0.084, angle: cloudTilt)
-                drawOpen(center: rightCenter, rx: w * 0.068, ry: h * 0.084, angle: cloudTilt)
+                drawOpen(center: leftCenter, rx: w * 0.098, ry: h * 0.145, angle: cloudTilt)
+                drawOpen(center: rightCenter, rx: w * 0.098, ry: h * 0.145, angle: cloudTilt)
             case .curious:
-                drawOpen(center: leftCenter, rx: w * 0.048, ry: h * 0.060, angle: cloudTilt)
-                drawOpen(center: rightCenter, rx: w * 0.062, ry: h * 0.080, angle: cloudTilt)
+                drawOpen(center: leftCenter, rx: w * 0.076, ry: h * 0.114, angle: cloudTilt)
+                drawOpen(center: rightCenter, rx: w * 0.094, ry: h * 0.142, angle: cloudTilt)
             case .thinking:
-                drawOpen(center: leftCenter, rx: w * 0.049, ry: h * 0.062, angle: cloudTilt)
-                drawOpen(center: rightCenter, rx: w * 0.058, ry: h * 0.072, angle: cloudTilt)
+                drawOpen(center: leftCenter, rx: w * 0.078, ry: h * 0.116, angle: cloudTilt)
+                drawOpen(center: rightCenter, rx: w * 0.090, ry: h * 0.136, angle: cloudTilt)
             case .sad:
-                drawOpen(center: leftCenter, rx: w * 0.056, ry: h * 0.048, angle: -0.22)
-                drawOpen(center: rightCenter, rx: w * 0.056, ry: h * 0.048, angle: 0.22)
+                drawOpen(center: leftCenter, rx: w * 0.088, ry: h * 0.092, angle: -0.22)
+                drawOpen(center: rightCenter, rx: w * 0.088, ry: h * 0.092, angle: 0.22)
             case .idle:
-                drawOpen(center: leftCenter, rx: w * 0.054, ry: h * 0.072, angle: cloudTilt)
-                drawOpen(center: rightCenter, rx: w * 0.054, ry: h * 0.072, angle: cloudTilt)
+                drawOpen(center: leftCenter, rx: w * 0.086, ry: h * 0.132, angle: cloudTilt)
+                drawOpen(center: rightCenter, rx: w * 0.086, ry: h * 0.132, angle: cloudTilt)
             }
         }
     }

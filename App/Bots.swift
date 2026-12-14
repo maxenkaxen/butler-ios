@@ -128,7 +128,7 @@ struct BotDraft: Equatable {
             "color": color,
             "brain": brain.rawValue,
             "persona": cleanPersona,
-            "checkin": hasCheckin ? Routine.clock(checkinClock) : NSNull(),
+            "checkin": NSNull(),
         ]
     }
 }

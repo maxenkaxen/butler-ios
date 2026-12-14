@@ -27,7 +27,7 @@ struct BotsTabView: View {
             .padding(.bottom, 6)
 
             if chat.companions.isEmpty {
-                Text("Skapa en egen karaktär – till exempel en pluggkompis, nyhetsbevakare eller coach som kan höra av sig automatiskt.")
+                Text("Skapa en egen karaktär – till exempel en pluggkompis, nyhetsbevakare eller coach. Skriv sen i chatten om du vill att den ska sköta något på schema.")
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.75))
                     .padding(.horizontal, 12)
@@ -126,23 +126,9 @@ private struct BotMenuRow: View {
                 BotFigureView(shape: bot.botShape, expression: bot.expression, size: 38, animated: false)
                     .frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(bot.name)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        if let checkin = bot.checkin, !checkin.isEmpty {
-                            HStack(spacing: 2) {
-                                Image(systemName: "clock")
-                                    .font(.system(size: 9, weight: .semibold))
-                                Text(checkin)
-                                    .font(.caption2.monospacedDigit())
-                            }
-                            .foregroundStyle(.white.opacity(0.72))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.white.opacity(0.12), in: .capsule)
-                        }
-                    }
+                    Text(bot.name)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                     Text("\(place) · \(bot.brainChoice.name)")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.68))
@@ -210,14 +196,11 @@ struct BotEmptyHero: View {
                 .lineLimit(4)
                 .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
                 .padding(.horizontal, 28)
-            if let checkin = bot.checkinSummary {
-                Label(checkin, systemImage: "clock")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.black.opacity(0.22), in: .capsule)
-            }
+            Text("Be den i chatten om du vill lägga in ett schema eller en tyst bakgrundsuppgift.")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.72))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
             Button("Ändra karaktär", action: edit)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.white.opacity(0.82))
@@ -367,24 +350,18 @@ struct BotEditorSheet: View {
                     }
                 }
 
-                // Valfri automatisk rutin (hör av sig en viss tid varje dag)
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Hör av sig automatiskt varje dag", isOn: $draft.hasCheckin)
+                // Tips om schemalagda uppgifter direkt i chatten
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "clock.badge.checkmark")
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.ink)
-                    if draft.hasCheckin {
-                        HStack {
-                            Text("Klockslag").font(.subheadline).foregroundStyle(Color.ink.opacity(0.75))
-                            Spacer()
-                            DatePicker("Klockslag", selection: $draft.checkinClock, displayedComponents: .hourAndMinute)
-                                .labelsHidden()
-                        }
-                        Text("Karaktären skriver ett kort eget meddelande vid den tiden varje dag och skickar en notis till din telefon.")
-                            .font(.caption)
-                            .foregroundStyle(Color.ink.opacity(0.65))
-                    }
+                        .foregroundStyle(Color.ink.opacity(0.7))
+                        .padding(.top, 2)
+                    Text("Scheman och påminnelser sköts direkt i chatten. Säg bara till karaktären vad den ska göra och när – den kan även köra uppgifter tyst i bakgrunden utan att störa.")
+                        .font(.caption)
+                        .foregroundStyle(Color.ink.opacity(0.72))
                 }
-                .padding(16)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.white, in: .rect(cornerRadius: 16))
 
                 if let problem {
