@@ -37,7 +37,8 @@ enum ButlerImagePrep {
 struct AskButlerIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Fråga Butlern"
     static let description = IntentDescription("Skickar en snabb fråga till Butlern utan att byta app och visar svaret i Dynamic Island.")
-    static let preferredModel = "claude-sonnet-5-5"
+    /// Korta frågor i farten ska gå fort.
+    static let level = ChatLevel.bris
 
     @Parameter(title: "Fråga", requestValueDialog: "Vad vill du fråga Butlern?")
     var question: String
@@ -51,7 +52,7 @@ struct AskButlerIntent: LiveActivityIntent {
         LocalAlerts.prepare()
         let key = UUID().uuidString
         do {
-            let thread = try await server.create(Self.preferredModel, text: text, key: key)
+            let thread = try await server.create(Self.level, text: text, key: key)
             Island.shared.start(chat: thread.id, doing: "Tänker", since: .now, server: server, prompt: text)
             return .result(dialog: "Skickat till Butlern.")
         } catch {
@@ -90,7 +91,7 @@ struct AskButlerImageIntent: LiveActivityIntent {
         let key = UUID().uuidString
         do {
             let file = try await server.upload(jpeg)
-            let thread = try await server.create(AskButlerIntent.preferredModel, text: text, files: [file], key: key)
+            let thread = try await server.create(AskButlerIntent.level, text: text, files: [file], key: key)
             Island.shared.start(
                 chat: thread.id,
                 doing: source.doingText,

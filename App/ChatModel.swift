@@ -431,7 +431,7 @@ final class ChatModel {
         if event.type != "doing" { heard += 1 }
         switch event.type {
         case "message":
-            if let message = event.message { receive(message) }
+            if let message = event.message { receive(message, quiet: event.quiet == true) }
         case "reaction":
             if let id = event.id, let index = rows.firstIndex(where: { $0.message.id == id }) { rows[index].message.reaction = event.reaction }
         case "state":
@@ -455,7 +455,7 @@ final class ChatModel {
         }
     }
 
-    private func receive(_ message: Message) {
+    private func receive(_ message: Message, quiet: Bool = false) {
         guard !rows.contains(where: { $0.delivery == .sent && $0.message.id == message.id }) else { return }
         if message.role == "user", let index = rows.firstIndex(where: { $0.delivery != .sent && $0.matches(message) }) {
             rows[index].message = message
@@ -467,7 +467,7 @@ final class ChatModel {
             if activeBot != nil, botMoods[message.bot] == nil { botMoods[message.bot] = "happy" }
             if working, conversation, !showOngoing, !Voice.shared.inCall { landing = row.id }
             if visible { Haptics.landed() }
-            if !visible, !demo { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text), for: target(message.bot)) }
+            if !visible, !demo, !quiet { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text), for: target(message.bot)) }
             rest()
         }
         rows.append(row)

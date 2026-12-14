@@ -59,6 +59,8 @@ enum Brain: String, CaseIterable, Identifiable {
         return id
     }
 
+    /// Det som väljs i Kod tills Max trycker på ett annat.
+    var usual: BrainModel? { self == .gpt ? models.last : models.first }
     var models: [BrainModel] {
         switch self {
         case .auto: []
@@ -122,6 +124,8 @@ struct ServerEvent: Decodable {
     let reaction: String?
     let mood: String?
     let card: Card?
+    /// Servern skickar notisen själv, eller så ska det inte bli någon.
+    let quiet: Bool?
 
     /// En rad ur serverns händelseström. Pingar och annat än data ger nil.
     init?(line: String) {
