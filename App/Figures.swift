@@ -354,12 +354,15 @@ final class FigureRenderer: NSObject, MTKViewDelegate {
             if frozen { motion.settle(figure) } else { motion.step(figure, at: now, dt) }
             motions[figure.id] = motion
         }
-        return figures
-            .compactMap { figure in motions[figure.id].map { (figure, $0) } }
-            .filter { $0.1.seen > 0.01 && $0.1.half > 2 }
-            .sorted { $0.1.foot < $1.1.foot }
-            .prefix(FigureKit.most)
-            .flatMap { $0.1.values($0.0.shape) }
+        var drawn: [(shape: BotShape, motion: FigureMotion)] = []
+        for figure in figures {
+            guard let motion = motions[figure.id], motion.seen > 0.01, motion.half > 2 else { continue }
+            drawn.append((shape: figure.shape, motion: motion))
+        }
+        drawn.sort { $0.motion.foot < $1.motion.foot }
+        var data: [SIMD4<Float>] = []
+        for item in drawn.prefix(FigureKit.most) { data += item.motion.values(item.shape) }
+        return data
     }
 
     private func paint(_ commands: MTLCommandBuffer, to target: MTLRenderPassDescriptor, stage: [SIMD4<Float>], _ data: [SIMD4<Float>]) {
