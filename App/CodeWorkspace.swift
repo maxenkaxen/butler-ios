@@ -18,7 +18,7 @@ struct CodeFile: Decodable, Identifiable, Equatable {
         }
     }
 
-    var valid: Bool { Self.allowed(path) && text.utf16.count <= 32_000 && !text.utf8.contains(0) }
+    var valid: Bool { Self.allowed(path) && text.utf16.count <= 200_000 && !text.utf8.contains(0) }
 }
 
 struct CodePreview: Decodable, Equatable {

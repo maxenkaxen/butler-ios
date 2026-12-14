@@ -498,7 +498,7 @@ final class ServerTests: XCTestCase {
         for path in ["", "../del", "a/.git/config", "/del", "x//fil", "a.pem", "a\\b"] {
             XCTAssertFalse(CodeFile.allowed(path))
         }
-        XCTAssertFalse(CodeFile(path: "a", text: String(repeating: "a", count: 32_001)).valid)
+        XCTAssertFalse(CodeFile(path: "a", text: String(repeating: "a", count: 200_001)).valid)
         XCTAssertEqual(ServerEvent(line: #"data: {"type":"code"}"#)?.type, "code")
     }
 

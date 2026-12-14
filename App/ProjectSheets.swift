@@ -124,7 +124,7 @@ struct ProjectFileSheet: View {
                 Button("Välj från telefonen", systemImage: "folder") { importing = true }
                     .buttonStyle(CardButton())
                     .disabled(reading || workspace.saving)
-                Text("Välj en eller flera textfiler utan lösenord eller nycklar. Högst 20 filer, 32 000 tecken per fil och 80 000 totalt.")
+                Text("Välj en eller flera textfiler utan lösenord eller nycklar. Högst 20 filer, 200 000 tecken per fil och 500 000 totalt.")
                     .font(.footnote)
                 if let message = issue ?? workspace.problem { Text(message).font(.subheadline.weight(.medium)) }
                 if !batch.isEmpty {
@@ -178,7 +178,7 @@ struct ProjectFileSheet: View {
             .scrollContentBackground(.hidden).frame(minHeight: 300)
             .padding(10).background(.white, in: .rect(cornerRadius: 16))
             .accessibilityLabel("Filinnehåll")
-        Text("\(edited.text.utf16.count) av 32 000 tecken").font(.footnote)
+        Text("\(edited.text.utf16.count) av 200 000 tecken").font(.footnote)
     }
 
     private func save() {
@@ -188,8 +188,8 @@ struct ProjectFileSheet: View {
             return CodeFile(path: path, text: file.text)
         }
         let all = (project.files ?? []).filter { !replaceNames.contains($0.path) } + items
-        guard all.count <= 20, all.reduce(0, { $0 + $1.text.utf16.count }) <= 80_000 else {
-            issue = "Projektet rymmer högst 20 filer och 80 000 tecken."
+        guard all.count <= 20, all.reduce(0, { $0 + $1.text.utf16.count }) <= 500_000 else {
+            issue = "Projektet rymmer högst 20 filer och 500 000 tecken."
             return
         }
         issue = nil
