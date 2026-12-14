@@ -7,11 +7,11 @@ struct RootView: View {
 
     private static let spring = Animation.smooth(duration: 0.5)
 
-    /// I en ny chatt och i röstläget är kameran uppe bland molnen. När något är skickat sjunker den ner.
+    /// I en ny chatt, en tom karaktärschatt och i röstläget är kameran uppe bland molnen. När något är skickat sjunker den ner.
     private var place: SkyScene.Place {
         if Voice.shared.inCall || Voice.shared.state == .listening { return .voice }
         if chat.screen == .code { return .code }
-        return chat.open == nil && chat.rows.isEmpty ? .new : .chat
+        return (chat.open == nil || chat.activeBot != nil) && chat.rows.isEmpty ? .new : .chat
     }
 
     var body: some View {
@@ -128,7 +128,7 @@ struct SidePan: UIGestureRecognizerRepresentable {
 }
 
 struct SideMenu: View {
-    private enum Tab { case chats, routines }
+    private enum Tab { case chats, bots }
     let chat: ChatModel
     @State private var tab = Tab.chats
     @State private var renaming: ChatThread?
@@ -150,13 +150,13 @@ struct SideMenu: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Pills(choices: [(Tab.chats, "Chattar"), (.routines, "Rutiner")], choice: $tab, wide: true)
+            Pills(choices: [(Tab.chats, "Chattar"), (.bots, "Bottar")], choice: $tab, wide: true)
                 .accessibilityElement(children: chat.menuOpen ? .contain : .ignore)
                 .accessibilityHidden(!chat.menuOpen)
                 .padding(.horizontal, 14)
                 .padding(.top, 4)
             ScrollView {
-                Group { if tab == .chats { chats } else { RoutinesView(chat: chat) } }
+                Group { if tab == .chats { chats } else { BotsTabView(chat: chat) } }
                     .padding(.horizontal, 14)
                     .padding(.top, 16)
                     .padding(.bottom, 20)
@@ -170,9 +170,6 @@ struct SideMenu: View {
                 }
                 .ignoresSafeArea(edges: .bottom)
             }
-        }
-        .task(id: chat.menuOpen && tab == .routines ? chat.routineVersion : nil) {
-            if chat.menuOpen && tab == .routines { await chat.routines.load(from: chat.server) }
         }
         .safeAreaInset(edge: .bottom) {
             // Appen måste förnyas varje vecka, så datumet ska gå att se.

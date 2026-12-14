@@ -75,9 +75,20 @@ final class ChatModel {
     // Sidomenyn
     var menuOpen = false
     private(set) var threads: [ChatThread] = []
+    private(set) var bots: [BotProfile] = []
+    var editingBot: BotProfile?
+    private(set) var botMoods: [String: String] = [:]
     /// Falskt så länge servern är för gammal för trådar.
     private(set) var threadsReady = true
     private var cache: [String: [ChatRow]] = [:]
+
+    var companions: [BotProfile] { bots.filter { !$0.isMainButler } }
+    var activeBot: BotProfile? { open.flatMap { id in companions.first { $0.id == id } } }
+    var activeBotExpression: BotExpression {
+        if working { return .thinking }
+        guard let bot = activeBot else { return .idle }
+        return BotExpression.from(state: bot.stateName, mood: botMoods[bot.id])
+    }
     /// Spontan öppningsrad som Butlern skrev först i en ny chatt, innan Max har svarat.
     private(set) var pendingOpener: String?
     /// Nya chattar som ännu inte fått en automatisk rubrik när Max lämnar dem.
@@ -151,7 +162,7 @@ final class ChatModel {
                     handle(event)
                     if event.type == "ongoing" { reloadOngoingSoon() }
                     if event.type == "code", screen == .code || holding { code.reloadSoon(from: server) }
-                    if event.type == "threads" || event.type == "message" {
+                    if event.type == "threads" || event.type == "bots" || event.type == "message" {
                         let read = reading && event.message?.role == "assistant" && event.bot == open
                         reloadMenuSoon(read: read ? open : nil)
                     }
@@ -227,7 +238,7 @@ final class ChatModel {
             menuOpen = false
             screen = .chat
             showOngoing = true
-        case "chat":
+        case "chat", "bot":
             guard link.pathComponents.count == 2,
                   link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return }
             go(link.lastPathComponent)
@@ -263,9 +274,12 @@ final class ChatModel {
                 if open == Server.main {
                     let status = try await server.mainStatus()
                     turn = (status?.turn, status?.doing)
-                } else {
+                } else if open.hasPrefix("trad_") {
                     let thread = try await server.threads().first { $0.id == open }
                     turn = (thread?.turn, thread?.doing)
+                } else {
+                    let bot = try await server.bots().first { $0.id == open }
+                    turn = (bot?.turn, bot?.doing)
                 }
                 guard here == visit else { return }
                 if before == heard { break }
@@ -305,6 +319,9 @@ final class ChatModel {
 
     private func reloadMenu() async {
         guard let server else { return }
+        if let fetchedBots = try? await server.bots() {
+            bots = fetchedBots
+        }
         do {
             threads = try await server.threads()
             threadsReady = true
@@ -322,6 +339,10 @@ final class ChatModel {
 
     func handle(_ event: ServerEvent) {
         if event.type == "routines" { routineVersion += 1; return }
+        if event.type == "mood", let bot = event.bot, let mood = event.mood {
+            botMoods[bot] = mood
+            return
+        }
         if let card = event.card { return put(card) }
         guard let open, event.bot == open else { return }
         if event.type != "doing" { heard += 1 }
@@ -336,6 +357,7 @@ final class ChatModel {
                 landing = nil
                 working = true
                 doing = nil
+                botMoods[open] = nil
                 began = .now
             case "work":
                 // Svaret kan redan ha kommit, då ska flocken inte lyfta igen.
@@ -359,6 +381,7 @@ final class ChatModel {
         }
         let row = ChatRow(message)
         if message.role == "assistant" {
+            if activeBot != nil, botMoods[message.bot] == nil { botMoods[message.bot] = "happy" }
             if working, screen == .chat, !showOngoing, !Voice.shared.inCall { landing = row.id }
             if visible { Haptics.landed() }
             if !visible { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text)) }
@@ -461,6 +484,78 @@ final class ChatModel {
     private func keep(_ backdrop: Backdrop, for thread: String) {
         backdrops[thread] = backdrop
         if !demo { UserDefaults.standard.set(backdrops.mapValues(\.rawValue), forKey: "städer") }
+    }
+
+    func setBackdrop(_ backdrop: Backdrop, for id: String) {
+        keep(backdrop, for: id)
+    }
+
+    func saveBot(_ draft: BotDraft, existing: BotProfile?) async -> String? {
+        guard draft.valid else { return draft.validationNote ?? "Kontrollera fälten." }
+        if demo {
+            let id = existing?.id ?? "bot-\(UUID().uuidString.prefix(6))"
+            let saved = BotProfile(
+                id: id, name: draft.cleanName, shape: draft.shape.rawValue, color: draft.color,
+                brain: draft.brain.rawValue, persona: draft.cleanPersona,
+                checkin: draft.hasCheckin ? Routine.clock(draft.checkinClock) : nil
+            )
+            if let index = bots.firstIndex(where: { $0.id == id }) { bots[index] = saved }
+            else { bots.append(saved) }
+            keep(draft.backdrop, for: id)
+            if existing == nil { go(id) }
+            return nil
+        }
+        guard let server else { return "Inte ansluten till servern." }
+        do {
+            let saved: BotProfile
+            if let existing {
+                saved = try await server.updateBot(existing.id, draft.body())
+            } else {
+                saved = try await server.createBot(draft.body())
+            }
+            keep(draft.backdrop, for: saved.id)
+            await reloadMenu()
+            if existing == nil { go(saved.id) }
+            return nil
+        } catch ServerError.refused(let reason) {
+            return reason
+        } catch {
+            return "Kunde inte spara karaktären just nu."
+        }
+    }
+
+    func resetBot(_ bot: BotProfile) {
+        Haptics.warning()
+        cache[bot.id] = []
+        botMoods[bot.id] = nil
+        if open == bot.id {
+            rows = []
+            landing = nil
+            flying = nil
+            problem = nil
+            rest()
+        }
+        guard let server else { return }
+        Task {
+            do { try await server.resetBot(bot.id) } catch { show(error) }
+            await reloadMenu()
+        }
+    }
+
+    func deleteBot(_ bot: BotProfile) {
+        bots.removeAll { $0.id == bot.id }
+        botMoods[bot.id] = nil
+        if open == bot.id {
+            let menu = menuOpen
+            go(nil)
+            menuOpen = menu
+        }
+        cache[bot.id] = nil
+        guard let server else { return }
+        Task {
+            do { try await server.deleteBot(bot.id) } catch { show(error) }
+            await reloadMenu()
+        }
     }
 
     func rename(_ thread: ChatThread, to title: String) {
@@ -666,6 +761,9 @@ final class ChatModel {
         Voice.shared.hangUp()
         screen = .chat
         threads = []
+        bots = []
+        botMoods = [:]
+        editingBot = nil
         landing = nil
         menuOpen = false
         rest()

@@ -118,6 +118,7 @@ struct ServerEvent: Decodable {
     let message: Message?
     let id: Int?
     let reaction: String?
+    let mood: String?
     let card: Card?
 
     /// En rad ur serverns händelseström. Pingar och annat än data ger nil.
@@ -224,6 +225,16 @@ struct Server: Codable, Equatable {
         let bots: [Status] = try await get("/api/bots")
         return bots.first { $0.id == Self.main }
     }
+
+    func bots() async throws -> [BotProfile] { try await get("/api/bots") }
+    func createBot(_ body: [String: Any]) async throws -> BotProfile {
+        try JSONDecoder().decode(BotProfile.self, from: await load("POST", "/api/bots", body))
+    }
+    func updateBot(_ id: String, _ body: [String: Any]) async throws -> BotProfile {
+        try JSONDecoder().decode(BotProfile.self, from: await load("PATCH", "/api/bots/\(id)", body))
+    }
+    func deleteBot(_ id: String) async throws { try await load("DELETE", "/api/bots/\(id)") }
+    func resetBot(_ id: String) async throws { try await load("POST", "/api/bots/\(id)/reset") }
 
     func threads() async throws -> [ChatThread] { try await get("/api/threads") }
     func opener() async throws -> String? {

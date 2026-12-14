@@ -109,6 +109,9 @@ struct ChatView: View {
             Haptics.tap()
             if chat.showOngoing { chat.leaveCurrentThreadForAutoTitle() }
         }
+        .sheet(item: Binding(get: { chat.editingBot }, set: { chat.editingBot = $0 })) { bot in
+            BotEditorSheet(chat: chat, existing: bot)
+        }
         .sheet(isPresented: Binding(get: { chat.showOngoing }, set: { chat.showOngoing = $0 }), onDismiss: { chat.markVisibleChat() }) {
             OngoingView(chat: chat)
                 .overlay(alignment: .top) {
@@ -228,6 +231,13 @@ struct ChatView: View {
             ZStack {
                 if chat.open == nil, chat.rows.isEmpty {
                     BrainPicker(chat: chat).padding(.bottom, composerHeight).padding(.top, 56).transition(.opacity)
+                } else if let bot = chat.activeBot, chat.rows.isEmpty, !chat.working {
+                    BotEmptyHero(bot: bot, expression: chat.activeBotExpression) {
+                        chat.editingBot = bot
+                    }
+                    .padding(.bottom, composerHeight)
+                    .padding(.top, 56)
+                    .transition(.opacity)
                 }
             }
             .animation(.smooth(duration: 0.3), value: chat.rows.isEmpty)
@@ -268,16 +278,21 @@ struct ChatView: View {
             }
             .padding(.horizontal, keyboard ? 8 : 34)
             .animation(still ? nil : .spring(duration: 0.32, bounce: 0), value: keyboard)
-            Composer(draft: $draft, focus: $typing, prompt: "Fråga vad som helst", identifier: "skriv",
-                     addLabel: "Lägg till bild", sendLabel: "Skicka", ready: ready, busy: chat.busy,
+            Composer(draft: $draft, focus: $typing, prompt: chat.activeBot.map { "Skriv till \($0.name)" } ?? "Fråga vad som helst", identifier: "skriv",
+                     addLabel: chat.activeBot == nil ? "Lägg till bild" : "Fler val", sendLabel: "Skicka", ready: ready, busy: chat.busy,
                      project: nil, measure: { field = $0 }, send: send) {
-                Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
-                Group {
-                    if CameraPicker.exists { Button("Kamera", systemImage: "camera") { filming = true } }
-                    Button("Bilder", systemImage: "photo.on.rectangle") { picking = true }
-                    Button("Filer", systemImage: "folder") { importing = true }
+                if let bot = chat.activeBot {
+                    Button("Ändra \(bot.name)", systemImage: "slider.horizontal.3") { chat.editingBot = bot }
+                    Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
+                } else {
+                    Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
+                    Group {
+                        if CameraPicker.exists { Button("Kamera", systemImage: "camera") { filming = true } }
+                        Button("Bilder", systemImage: "photo.on.rectangle") { picking = true }
+                        Button("Filer", systemImage: "folder") { importing = true }
+                    }
+                    .disabled(photos.count >= Self.most)
                 }
-                .disabled(photos.count >= Self.most)
             }
             .modifier(ComposerInsets(keyboard: keyboard, lift: keyboardLift))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }

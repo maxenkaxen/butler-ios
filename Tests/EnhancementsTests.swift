@@ -128,4 +128,56 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertEqual(out.size.width, 800, accuracy: 1)
         XCTAssertEqual(out.size.height, 400, accuracy: 1)
     }
+
+    @MainActor func testBotsDecodeCreateMoodsAndSilhouettes() async throws {
+        // Avkodar både GET /api/bots (med state/unread) och POST /api/bots (utan state/unread)
+        let listJson = #"[{"id":"butlern","name":"Butlern","shape":"circle","color":"#141414","brain":"butler","persona":"","checkin":null,"featured":true,"builtin":true,"state":"idle","turn":null,"unread":0,"last":null},{"id":"nova","name":"Nova","shape":"cloud","color":"#7B61FF","brain":"gemini","persona":"Rolig och nyfiken kompis.","checkin":"07:30","featured":false,"builtin":true,"state":"notify","turn":null,"unread":2,"last":{"text":"God morgon!","ts":1,"role":"assistant"}}]"#
+        let decoded = try JSONDecoder().decode([BotProfile].self, from: Data(listJson.utf8))
+        XCTAssertEqual(decoded.count, 2)
+        XCTAssertTrue(decoded[0].isMainButler)
+        XCTAssertFalse(decoded[1].isMainButler)
+        XCTAssertEqual(decoded[1].botShape, .cloud)
+        XCTAssertEqual(decoded[1].unreadCount, 2)
+        XCTAssertEqual(decoded[1].expression, .notify)
+        XCTAssertEqual(decoded[1].checkinSummary, "Hör av sig 07:30")
+
+        let createdJson = #"{"id":"coach","name":"Coachen","shape":"pebble","color":"#141414","brain":"claude","persona":"Peppar och planerar träning.","checkin":null,"sleepsAtNight":false,"featured":false,"builtin":false,"created":123}"#
+        let created = try JSONDecoder().decode(BotProfile.self, from: Data(createdJson.utf8))
+        XCTAssertEqual(created.id, "coach")
+        XCTAssertEqual(created.stateName, "idle")
+        XCTAssertEqual(created.unreadCount, 0)
+
+        // Alla 5 siluetter bygger icke-tomma vägar
+        let box = CGRect(x: 0, y: 0, width: 100, height: 100)
+        for shape in BotShape.allCases {
+            XCTAssertFalse(BotSilhouette(shape: shape).path(in: box).isEmpty, shape.rawValue)
+        }
+
+        // BotDraft-validering, sparande, mood-händelser och djuplänk
+        var draft = BotDraft()
+        XCTAssertFalse(draft.valid)
+        draft.name = "Träningscoachen"
+        draft.shape = .cloud
+        draft.brain = .claude
+        draft.persona = "Hjälper mig hålla träningsrutiner och peppar kort."
+        draft.backdrop = .stockholm
+        XCTAssertTrue(draft.valid)
+
+        let chat = ChatModel(demo: true)
+        let err = await chat.saveBot(draft, existing: nil)
+        XCTAssertNil(err)
+        XCTAssertEqual(chat.companions.count, 1)
+        let bot = try XCTUnwrap(chat.activeBot)
+        XCTAssertEqual(chat.backdrop(of: bot.id), .stockholm)
+
+        let moodEvent = try XCTUnwrap(ServerEvent(line: "data: {\"type\":\"mood\",\"bot\":\"\(bot.id)\",\"mood\":\"wink\"}"))
+        chat.handle(moodEvent)
+        XCTAssertEqual(chat.activeBotExpression, .wink)
+
+        chat.follow(URL(string: "butlern://bot/nova")!)
+        XCTAssertEqual(chat.open, "nova")
+
+        chat.deleteBot(bot)
+        XCTAssertTrue(chat.companions.isEmpty)
+    }
 }

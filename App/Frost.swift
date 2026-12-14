@@ -75,7 +75,10 @@ private extension View {
 struct TopBar: View {
     @Bindable var chat: ChatModel
 
-    private var news: Bool { chat.threads.contains { $0.unread > 0 && ($0.id != chat.open || chat.screen == .code) } }
+    private var news: Bool {
+        chat.threads.contains { $0.unread > 0 && ($0.id != chat.open || chat.screen == .code) }
+            || chat.companions.contains { $0.unreadCount > 0 && ($0.id != chat.open || chat.screen == .code) }
+    }
 
     var body: some View {
         HStack {
@@ -117,7 +120,13 @@ struct TopBar: View {
             }
         }
         .overlay {
-            Pills(choices: [(ChatModel.Screen.chat, "Chatt"), (.code, "Kod")], choice: $chat.screen)
+            if chat.screen == .chat, let bot = chat.activeBot {
+                BotHeaderPill(bot: bot, expression: chat.activeBotExpression) {
+                    chat.editingBot = bot
+                }
+            } else {
+                Pills(choices: [(ChatModel.Screen.chat, "Chatt"), (.code, "Kod")], choice: $chat.screen)
+            }
         }
         .buttonStyle(Press())
         .padding(.horizontal, 16)
