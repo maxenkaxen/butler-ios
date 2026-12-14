@@ -131,7 +131,7 @@ final class EnhancementsTests: XCTestCase {
 
     @MainActor func testBotsDecodeCreateMoodsAndSilhouettes() async throws {
         // Avkodar både GET /api/bots (med state/unread) och POST /api/bots (utan state/unread)
-        let listJson = #"[{"id":"butlern","name":"Butlern","shape":"circle","color":"#141414","brain":"butler","persona":"","checkin":null,"featured":true,"builtin":true,"state":"idle","turn":null,"unread":0,"last":null},{"id":"nova","name":"Nova","shape":"cloud","color":"#7B61FF","brain":"gemini","persona":"Rolig och nyfiken kompis.","checkin":"07:30","featured":false,"builtin":true,"state":"notify","turn":null,"unread":2,"last":{"text":"God morgon!","ts":1,"role":"assistant"}}]"#
+        let listJson = ##"[{"id":"butlern","name":"Butlern","shape":"circle","color":"#141414","brain":"butler","persona":"","checkin":null,"featured":true,"builtin":true,"state":"idle","turn":null,"unread":0,"last":null},{"id":"nova","name":"Nova","shape":"cloud","color":"#7B61FF","brain":"gemini","persona":"Rolig och nyfiken kompis.","checkin":"07:30","featured":false,"builtin":true,"state":"notify","turn":null,"unread":2,"last":{"text":"God morgon!","ts":1,"role":"assistant"}}]"##
         let decoded = try JSONDecoder().decode([BotProfile].self, from: Data(listJson.utf8))
         XCTAssertEqual(decoded.count, 2)
         XCTAssertTrue(decoded[0].isMainButler)
@@ -141,7 +141,7 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertEqual(decoded[1].expression, .notify)
         XCTAssertEqual(decoded[1].checkinSummary, "Hör av sig 07:30")
 
-        let createdJson = #"{"id":"coach","name":"Coachen","shape":"pebble","color":"#141414","brain":"claude","persona":"Peppar och planerar träning.","checkin":null,"sleepsAtNight":false,"featured":false,"builtin":false,"created":123}"#
+        let createdJson = ##"{"id":"coach","name":"Coachen","shape":"pebble","color":"#141414","brain":"claude","persona":"Peppar och planerar träning.","checkin":null,"sleepsAtNight":false,"featured":false,"builtin":false,"created":123}"##
         let created = try JSONDecoder().decode(BotProfile.self, from: Data(createdJson.utf8))
         XCTAssertEqual(created.id, "coach")
         XCTAssertEqual(created.stateName, "idle")
