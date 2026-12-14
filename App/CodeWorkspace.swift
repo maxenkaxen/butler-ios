@@ -153,11 +153,21 @@ final class CodeWorkspace {
     private(set) var starting = false
     private(set) var loading = false
 
-    /// Sant medan en koduppgift håller på att startas eller körs, så bakgrunden tänder supernovan direkt.
+    /// Sant medan en koduppgift håller på att startas eller körs, så bakgrunden börjar röra sig direkt.
     var working: Bool {
         if starting { return true }
         if let selected { return selected.running }
         return projects?.contains(where: \.running) == true
+    }
+
+    /// Vad galaxen bakom Kod ska visa.
+    var work: Galaxy.Work {
+        if starting { return .building(selected?.id ?? "", since: nil) }
+        if let running = selected == nil ? activeProject : selected, running.running {
+            return .building(running.id, since: running.updated > 0 ? Date(timeIntervalSince1970: running.updated / 1000) : nil)
+        }
+        if let selected, selected.stage == .ready, selected.history?.isEmpty == false { return .done(selected.id) }
+        return .none
     }
 
     /// Det kodprojekt som arbetar just nu, för Dynamic Island när appen lämnas.

@@ -30,7 +30,7 @@ struct RootView: View {
                     menu: open,
                     typing: keyboard,
                     talking: chat.botThread,
-                    working: chat.screen == .code && chat.code.working,
+                    work: chat.code.work,
                     thinking: chat.conversation && !chat.showOngoing && chat.busy
                 )).ignoresSafeArea()
                 // Menyn och chatten sitter ihop och glider förbi som när kameran vrids åt sidan.
