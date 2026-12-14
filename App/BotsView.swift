@@ -1,104 +1,38 @@
 import SwiftUI
 
-/// Bottar-fliken i sidomenyn: karaktärerna med sina skulpturala vita figurer + genväg till rutiner & bevakningar.
-struct BotsTabView: View {
+/// Karaktärerna svävar över stranden. Håll in en figur för att ordna den.
+struct BotsView: View {
     let chat: ChatModel
-    @State private var creating = false
-    @State private var editing: BotProfile?
     @State private var deleting: BotProfile?
     @State private var resetting: BotProfile?
-    @State private var showRoutines = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                Haptics.tap()
-                creating = true
-            } label: {
-                Label("Ny karaktär", systemImage: "plus")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
-            .padding(.bottom, 6)
-
-            if chat.companions.isEmpty {
-                Text("Skapa en egen karaktär – till exempel en pluggkompis, nyhetsbevakare eller coach. Skriv sen i chatten om du vill att den ska sköta något på schema.")
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.75))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-            } else {
-                VStack(spacing: 4) {
-                    ForEach(chat.companions) { bot in
-                        BotMenuRow(
-                            bot: bot,
-                            place: chat.backdrop(of: bot.id).name,
-                            selected: chat.open == bot.id
-                        ) {
-                            chat.go(bot.id)
-                        }
-                        .contextMenu {
-                            Button("Ändra", systemImage: "slider.horizontal.3") { editing = bot }
-                            Button("Rensa chatt", systemImage: "arrow.counterclockwise") { resetting = bot }
-                            Button("Radera", systemImage: "trash", role: .destructive) { deleting = bot }
-                        }
+        GeometryReader { area in
+            ScrollView {
+                VStack(spacing: 18) {
+                    if let problem = chat.problem {
+                        Text(problem).font(.footnote).multilineTextAlignment(.center)
+                    }
+                    if chat.companions.isEmpty {
+                        empty
+                    } else {
+                        collection(width: area.size.width)
                     }
                 }
+                .foregroundStyle(.white)
+                .padding(.top, max(24, min(90, area.size.height * 0.095)))
+                .padding(.horizontal, 18)
+                .padding(.bottom, 64)
+                .frame(maxWidth: .infinity)
             }
-
-            Text("Övrigt")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.white.opacity(0.68))
-                .padding(.horizontal, 14)
-                .padding(.top, 18)
-                .padding(.bottom, 2)
-                .accessibilityAddTraits(.isHeader)
-
-            Button {
-                Haptics.tap()
-                showRoutines = true
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .frame(width: 30, height: 30)
-                        .background(.white.opacity(0.12), in: .circle)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Rutiner & bevakningar")
-                            .font(.subheadline.weight(.medium))
-                        Text("Morgonrapport, scheman och påminnelser")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.65))
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18))
+            .scrollIndicators(.hidden)
+            .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 56) }
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .refreshable { await chat.reloadMenu() }
         }
-        .sheet(isPresented: $creating) {
-            BotEditorSheet(chat: chat, existing: nil)
-        }
-        .sheet(item: $editing) { bot in
-            BotEditorSheet(chat: chat, existing: bot)
-        }
-        .sheet(isPresented: $showRoutines) {
-            RoutinesSheet(chat: chat)
-        }
+        .task { if chat.companions.isEmpty { await chat.reloadMenu() } }
         .alert("Rensa samtalet?", isPresented: Binding { resetting != nil } set: { if !$0 { resetting = nil } }, presenting: resetting) { bot in
             Button("Avbryt", role: .cancel) {}
             Button("Rensa", role: .destructive) { chat.resetBot(bot) }
@@ -109,70 +43,77 @@ struct BotsTabView: View {
             Button("Avbryt", role: .cancel) {}
             Button("Radera", role: .destructive) { chat.deleteBot(bot) }
         } message: { bot in
-            Text("\(bot.name) och hela dess samtal försvinner för alltid.")
+            Text("\(bot.name), samtalet och karaktärens egna scheman försvinner för alltid.")
         }
+    }
+
+    private var empty: some View {
+        VStack(spacing: 18) {
+            BotFigureView(shape: .cloud, expression: .happy, size: 96, animated: true)
+            Text("Din första bot")
+                .font(.system(size: 30, design: .serif))
+                .shadow(color: .black.opacity(0.35), radius: 5, y: 1)
+                .accessibilityAddTraits(.isHeader)
+            Button("Skapa en karaktär") { chat.creatingBot = true }
+                .buttonStyle(CardButton(dark: true))
+        }
+        .padding(.top, 16)
+    }
+
+    private func collection(width: CGFloat) -> some View {
+        let bots = chat.companions
+        let capacity = typeSize.isAccessibilitySize ? 1 : max(2, min(4, Int((width - 20) / 112)))
+        let count = max(1, min(capacity, bots.count))
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: count)
+        return LazyVGrid(columns: columns, alignment: .center, spacing: 30) {
+            ForEach(bots) { bot in
+                Button {
+                    withAnimation(still ? nil : .snappy(duration: 0.32)) { chat.go(bot.id, asBot: true) }
+                } label: {
+                    BotPortrait(bot: bot, mood: chat.botMoods[bot.id], large: count == 1)
+                }
+                .buttonStyle(Press())
+                .accessibilityLabel(bot.name)
+                .accessibilityValue(bot.unreadCount > 0 ? "Oläst svar" : "")
+                .contextMenu {
+                    Button("Ändra", systemImage: "slider.horizontal.3") { chat.editingBot = bot }
+                    Button("Rensa chatt", systemImage: "arrow.counterclockwise") { resetting = bot }
+                    Button("Radera", systemImage: "trash", role: .destructive) { deleting = bot }
+                }
+            }
+        }
+        .frame(maxWidth: CGFloat(count) * 145)
+        .padding(.top, bots.count <= count ? 32 : 0)
     }
 }
 
-private struct BotMenuRow: View {
+private struct BotPortrait: View {
     let bot: BotProfile
-    let place: String
-    let selected: Bool
-    let action: () -> Void
+    let mood: String?
+    let large: Bool
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                BotFigureView(shape: bot.botShape, expression: bot.expression, size: 38, animated: false)
-                    .frame(width: 40, height: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(bot.name)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Text("\(place) · \(bot.brainChoice.name)")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.68))
-                        .lineLimit(1)
+        VStack(spacing: 12) {
+            BotFigureView(shape: bot.botShape, expression: BotExpression.from(state: bot.stateName, mood: mood),
+                          size: large ? 92 : 72, animated: true, delay: bot.motionOffset)
+                .overlay(alignment: .topTrailing) {
+                    if bot.unreadCount > 0 {
+                        Circle().fill(.white).frame(width: 9, height: 9)
+                            .overlay(Circle().stroke(Color.ink.opacity(0.25), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.32), radius: 3)
+                            .offset(x: 4, y: -2)
+                    }
                 }
-                Spacer(minLength: 4)
-                if bot.unreadCount > 0 && !selected {
-                    Circle().fill(.white).frame(width: 8, height: 8)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Color.white.opacity(0.16) : .clear, in: .rect(cornerRadius: 18))
-            .contentShape(.rect)
+            Text(bot.name)
+                .font(.system(.headline, design: .serif, weight: .medium))
+                .lineLimit(2)
+                .minimumScaleFactor(0.84)
+                .multilineTextAlignment(.center)
+                .shadow(color: .black.opacity(0.8), radius: 4, y: 1)
+                .shadow(color: .black.opacity(0.35), radius: 1, y: 1)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(bot.unreadCount > 0 && !selected ? "\(bot.name), oläst" : bot.name)
-    }
-}
-
-/// Diskret, levande karaktärsbricka i toppen när man chattar med en bot.
-struct BotHeaderPill: View {
-    let bot: BotProfile
-    let expression: BotExpression
-    let tap: () -> Void
-
-    var body: some View {
-        Button(action: tap) {
-            HStack(spacing: 8) {
-                BotFigureView(shape: bot.botShape, expression: expression, size: 26, animated: true)
-                Text(bot.name)
-                    .font(.system(size: 16, weight: .medium, design: .serif))
-                    .foregroundStyle(Color.ink)
-                    .lineLimit(1)
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 14)
-            .frame(height: 44)
-            .frost(Capsule(), white: 0.34)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel("\(bot.name), tryck för att ändra")
+        .frame(maxWidth: .infinity)
+        .contentShape(.rect)
     }
 }
 
@@ -420,7 +361,7 @@ struct BotEditorSheet: View {
     }
 }
 
-/// Öppnar dina befintliga rutiner & bevakningar snyggt i ett eget ark från Bottar-fliken.
+/// Öppnar dina befintliga rutiner & bevakningar snyggt i ett eget ark från sidomenyn.
 struct RoutinesSheet: View {
     let chat: ChatModel
     @Environment(\.dismiss) private var dismiss
@@ -448,6 +389,7 @@ struct RoutinesSheet: View {
             .ignoresSafeArea()
         )
         .foregroundStyle(.white)
-        .task { await chat.routines.load(from: chat.server) }
+        .task(id: chat.routineVersion) { await chat.routines.load(from: chat.server) }
+        .refreshable { await chat.routines.load(from: chat.server) }
     }
 }

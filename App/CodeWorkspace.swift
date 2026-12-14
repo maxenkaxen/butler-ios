@@ -253,6 +253,7 @@ final class CodeWorkspace {
             problem = nil
             if let current = selected {
                 guard let summary = list.first(where: { $0.id == current.id }) else {
+                    drafts[current.id] = nil
                     selected = nil
                     panel = nil
                     problem = "Projektet finns inte kvar."
@@ -267,10 +268,10 @@ final class CodeWorkspace {
                             if detail.stage == .ready {
                                 Haptics.success()
                                 let reply = detail.history?.last.flatMap { $0.answer.isEmpty ? nil : $0.answer } ?? "Koden är klar."
-                                Island.shared.answer(reply)
+                                Island.shared.answer(reply, for: ReplyTarget(chat: detail.id, isCode: true, title: detail.title))
                             } else if detail.stage == .failed {
                                 Haptics.warning()
-                                Island.shared.answer(detail.issue ?? "Koduppgiften behöver ses över.")
+                                Island.shared.answer(detail.issue ?? "Koduppgiften behöver ses över.", for: ReplyTarget(chat: detail.id, isCode: true, title: detail.title))
                             }
                         }
                     }
@@ -284,32 +285,25 @@ final class CodeWorkspace {
     }
 
     func openById(_ id: String, at server: Server?) async {
-        if let existing = selected, existing.id == id { return }
-        if let listed = projects?.first(where: { $0.id == id }) {
-            await open(listed, at: server)
+        if selected?.id == id { return }
+        guard let server else {
+            if let item = projects?.first(where: { $0.id == id }) { await open(item, at: nil) }
             return
         }
-        guard let server else { return }
-        latest += 1
-        let request = latest
-        loading = true
-        defer { if latest == request { loading = false } }
-        do {
-            let detail = try await server.project(id)
-            guard latest == request, !Task.isCancelled else { return }
-            selected = detail
-            problem = nil
-        } catch {
-            if latest == request, !Task.isCancelled { problem = Self.words(error) }
-        }
+        await openProject(id, at: server)
     }
 
     func open(_ item: CodeProject, at server: Server?) async {
         guard !saving, !opening else { return }
+        guard let server else { selected = item; problem = nil; return }
+        await openProject(item.id, at: server)
+    }
+
+    private func openProject(_ id: String, at server: Server) async {
+        guard !saving else { return }
         refresh?.cancel()
         problem = nil
-
-        guard let server else { selected = item; return }
+        panel = nil
         latest += 1
         let request = latest
         loading = true
@@ -325,8 +319,9 @@ final class CodeWorkspace {
             }
         }
         do {
-            let detail = try await server.project(item.id)
-            if latest == request { selected = detail }
+            let detail = try await server.project(id)
+            guard request == latest, !Task.isCancelled else { return }
+            selected = detail
         } catch {
             if latest == request, !Task.isCancelled { problem = Self.words(error) }
         }
@@ -390,7 +385,7 @@ final class CodeWorkspace {
         let prompt = draft
         guard let selected, selected.id == id, !selected.running, prompt.utf16.count <= 8000,
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        LocalAlerts.prepare()
+        if server != nil { LocalAlerts.prepare() }
         starting = true
         defer { starting = false }
         let ok = await save("run", project: selected, fields: ["prompt": prompt], at: server)

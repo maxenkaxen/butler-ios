@@ -12,7 +12,7 @@ struct CodeView: View {
     @FocusState private var writing: Bool
     @State private var confirm: Confirmation?
     @State private var rising = false
-    @State private var livePreview = false
+    @State private var livePreview: LiveProject?
     @State private var zip: ProjectArchive?
     @State private var zipName = ""
     @State private var exporting = false
@@ -179,11 +179,7 @@ struct CodeView: View {
                 ProjectFileSheet(workspace: workspace, project: project, server: chat.server)
             }
         }
-        .fullScreenCover(isPresented: $livePreview) {
-            if let project = workspace.selected, let files = project.files, let entry = CodeLiveRunner.entryFile(in: files) {
-                CodeLiveSheet(title: project.title, files: files, entry: entry)
-            }
-        }
+        .fullScreenCover(item: $livePreview) { CodeLiveSheet(project: $0) }
         .alert("Skickat till datorn", isPresented: Binding(get: { pcNotice != nil }, set: { if !$0 { pcNotice = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -279,7 +275,7 @@ struct CodeView: View {
             if CodeLiveRunner.canRun(p.files) {
                 Button("Testa live", systemImage: "play.fill") {
                     Haptics.tap()
-                    livePreview = true
+                    livePreview = LiveProject(p)
                 }
                 Divider()
             }
@@ -322,7 +318,7 @@ struct CodeView: View {
                 let showLive = canRunLive && index == turns.count - 1 && !turn.answer.isEmpty
                 CodeExchange(index: index, turn: turn, server: chat.server, onLive: showLive ? {
                     Haptics.tap()
-                    livePreview = true
+                    livePreview = LiveProject(project)
                 } : nil) {
                     workspace.setDraft(turn.prompt, for: project.id)
                     writing = true
@@ -376,7 +372,7 @@ struct CodeView: View {
         Task {
             defer { sendingToPc = false }
             do {
-                let transfer = try await server.sendCodeToPc(project.id)
+                let transfer = try await server.sendCodeToPc(project)
                 Haptics.success()
                 let word = transfer.files == 1 ? "fil" : "filer"
                 pcNotice = "\(transfer.files) \(word) sparades i \(transfer.path)"

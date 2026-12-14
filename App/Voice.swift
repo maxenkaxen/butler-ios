@@ -31,19 +31,30 @@ struct ButlernShortcuts: AppShortcutsProvider {
 /// Orden som har hörts. Taligenkänningen skriver om sig själv hela tiden och börjar ibland om från noll efter en paus.
 struct Transcript {
     private var done: [String] = []
+    private var starts: [(time: TimeInterval, index: Int)] = []
     private var current: [String] = []
     var words: [String] { done + current }
 
     private static func bare(_ word: String) -> String { word.lowercased().filter { $0.isLetter || $0.isNumber } }
 
-    /// closes: igenkänningen är klar med den här meningen.
-    mutating func hear(_ text: String, closes: Bool) {
+    /// En rättning kan börja på samma ljud som en tidigare avslutad mening.
+    mutating func hear(_ text: String, closes: Bool, firstSound: TimeInterval? = nil) {
         let new = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !new.isEmpty else { return }
-        let start = done.prefix(3).map(Self.bare)
-        if !done.isEmpty, new.count >= done.count, new.prefix(start.count).map(Self.bare) == start { done = [] }
+        if let firstSound, let match = starts.firstIndex(where: { abs($0.time - firstSound) <= 0.12 }) {
+            done.removeSubrange(starts[match].index...)
+            starts.removeSubrange(match...)
+        } else if !done.isEmpty, firstSound == nil || starts.isEmpty {
+            // Äldre och preliminära resultat saknar ibland tider.
+            let prefix = done.prefix(3).map(Self.bare)
+            if new.count >= done.count, new.prefix(prefix.count).map(Self.bare) == prefix {
+                done = []
+                starts = []
+            }
+        }
         current = new
         if closes {
+            if let firstSound { starts.append((firstSound, done.count)) }
             done += current
             current = []
         }
@@ -125,6 +136,12 @@ final class Voice {
         let project: String?
     }
     var leftover: Dictation?
+    private(set) var destination: ChatDraft? {
+        didSet {
+            oldValue?.dictating = false
+            destination?.dictating = true
+        }
+    }
     private let simulated = ProcessInfo.processInfo.arguments.contains("-demo")
     var problem: String?
     /// Var flocken flyger ut. Nil är action button på mobilens sida.
@@ -283,7 +300,7 @@ final class Voice {
 
     func pauseCall(_ message: String? = nil) {
         guard inCall else { return }
-        endTurn()
+        endTurn(releaseAudio: true)
         keepAwake(false)
         callNote = message
         state = .paused
@@ -291,7 +308,7 @@ final class Voice {
 
     func hangUp() {
         guard inCall else { return }
-        endTurn()
+        endTurn(releaseAudio: true)
         keepAwake(false)
         showingCall = false
         words = []
@@ -303,18 +320,19 @@ final class Voice {
         inCall = false
     }
 
-    private func endTurn() {
+    private func endTurn(releaseAudio: Bool = false) {
         session += 1
         turn?.cancel()
         turn = nil
         playback?.stop()
         playback = nil
-        stop()
+        stop(keepingAudio: !releaseAudio)
     }
 
     func retryCall() {
         if let retryQuestion, state == .paused, inCall, canListen {
             keepAwake(true)
+            do { try activateAudio() } catch { return pauseCall("Ljudet gick inte att starta.") }
             ask(retryQuestion)
         }
     }
@@ -340,7 +358,7 @@ final class Voice {
                 state = .speaking
                 let all = answer.text.split(whereSeparator: \.isWhitespace).map(String.init)
                 phoneSpeaking = answer.audio == nil
-                try audio.play(answer, progress: { [weak self] fraction, local in
+                audio.play(answer, progress: { [weak self] fraction, local in
                     guard let self, self.session == current else { return }
                     self.phoneSpeaking = local
                     let size = min(all.count, max(1, Int((Double(all.count) * fraction).rounded(.up))))
@@ -364,19 +382,26 @@ final class Voice {
         }
     }
 
-    func start(from source: CGPoint?, project: String? = nil) {
+    func start(from source: CGPoint?, project: String? = nil, destination: ChatDraft? = nil) {
         guard state == .off, !starting else { return }
         guard Keychain.load() != nil else { return }
         starting = true
+        self.destination = destination
+        let current = session
         self.project = project
         problem = nil
         Task {
-            defer { starting = false }
-            guard await Self.allowed() else {
+            defer {
+                starting = false
+                if state == .off { self.destination = nil }
+            }
+            let allowed = await Self.allowed()
+            guard current == session else { return }
+            guard allowed else {
                 problem = "Butlern får inte använda mikrofonen. Slå på Mikrofon och Taligenkänning för Butlern i Inställningar."
                 return
             }
-            guard await waitForScreen() else { return }
+            guard await waitForScreen(), current == session else { return }
             begin(from: source)
             do { try listen() } catch {
                 stop()
@@ -398,9 +423,9 @@ final class Voice {
         state = .listening
     }
 
-    private func listen() throws {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "sv-SE")), recognizer.isAvailable else { throw CancellationError() }
-        self.recognizer = recognizer
+    // Samma ljudenhet från första frågan till paus eller avslut.
+    private func activateAudio() throws {
+        guard !usingAudio else { return }
         let audio = AVAudioSession.sharedInstance()
         if inCall {
             try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
@@ -410,6 +435,12 @@ final class Voice {
         try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try audio.setActive(true)
         usingAudio = true
+    }
+
+    private func listen() throws {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "sv-SE")), recognizer.isAvailable else { throw CancellationError() }
+        self.recognizer = recognizer
+        try activateAudio()
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -428,8 +459,8 @@ final class Voice {
         try engine.start()
 
         let session = self.session
-        recognition = recognizer.recognitionTask(with: request, resultHandler: Self.results { [weak self] text, closes, ended, failed in
-            self?.heard(text, closes: closes, ended: ended, failed: failed, session: session)
+        recognition = recognizer.recognitionTask(with: request, resultHandler: Self.results { [weak self] text, firstSound, closes, ended, failed in
+            self?.heard(text, firstSound: firstSound, closes: closes, ended: ended, failed: failed, session: session)
         })
     }
 
@@ -441,13 +472,15 @@ final class Voice {
         }
     }
 
-    nonisolated private static func results(_ heard: @escaping @MainActor (String?, Bool, Bool, Bool) -> Void) -> (SFSpeechRecognitionResult?, Error?) -> Void {
+    nonisolated private static func results(_ heard: @escaping @MainActor (String?, TimeInterval?, Bool, Bool, Bool) -> Void) -> (SFSpeechRecognitionResult?, Error?) -> Void {
         { result, error in
             let text = result?.bestTranscription.formattedString
+            let first = result?.bestTranscription.segments.first
+            let firstSound = (first?.duration ?? 0) > 0 ? first?.timestamp : nil
             let closes = result?.speechRecognitionMetadata != nil || result?.isFinal == true
             let ended = error != nil || result?.isFinal == true
             let failed = error != nil
-            Task { @MainActor in heard(text, closes, ended, failed) }
+            Task { @MainActor in heard(text, firstSound, closes, ended, failed) }
         }
     }
 
@@ -459,10 +492,10 @@ final class Voice {
         return await AVAudioApplication.requestRecordPermission()
     }
 
-    private func heard(_ text: String?, closes: Bool, ended: Bool, failed: Bool, session: Int) {
+    private func heard(_ text: String?, firstSound: TimeInterval?, closes: Bool, ended: Bool, failed: Bool, session: Int) {
         guard session == self.session, state == .listening else { return }
         if let text {
-            transcript.hear(text, closes: closes)
+            transcript.hear(text, closes: closes, firstSound: firstSound)
             words = transcript.words
         }
         guard ended else { return }
@@ -481,6 +514,7 @@ final class Voice {
     }
 
     private func fail() {
+        destination = nil
         stop()
         state = .off
         problem = "Jag hörde inget. Försök igen."
@@ -500,6 +534,7 @@ final class Voice {
                 ask(text)
             } else {
                 stop()
+                if words.isEmpty { destination = nil }
                 state = words.isEmpty ? .off : .sent
             }
         }
@@ -507,7 +542,9 @@ final class Voice {
 
     func cancel() {
         if inCall { return hangUp() }
-        guard state == .listening else { return }
+        session += 1
+        destination = nil
+        guard state == .listening || state == .sent else { return }
         stop()
         state = .off
     }
@@ -516,13 +553,16 @@ final class Voice {
     func leave() {
         if inCall { return pauseCall() }
         guard state == .listening else { return }
-        if !words.isEmpty { leftover = Dictation(words: text, project: project) }
+        if !words.isEmpty {
+            if let destination { destination.append(text) }
+            else { leftover = Dictation(words: text, project: project) }
+        }
         cancel()
     }
 
     /// Flocken har lämnat över till chatten.
     func close() {
-        if state == .sent { state = .off }
+        if state == .sent { destination = nil; state = .off }
     }
 
     private func silence() {
@@ -534,13 +574,13 @@ final class Voice {
         request?.endAudio()
     }
 
-    private func stop() {
+    private func stop(keepingAudio: Bool = false) {
         silence()
         recognition?.cancel()
         recognition = nil
         recognizer = nil
         request = nil
-        if usingAudio {
+        if usingAudio, !keepingAudio {
             usingAudio = false
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }

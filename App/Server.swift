@@ -96,6 +96,7 @@ struct ChatThread: Decodable, Identifiable, Equatable {
     let turn: String?
     let doing: String?
     var pinned: Bool? = nil
+    var last: String? = nil
 
     var isPinned: Bool { pinned == true }
     var date: Date { Date(timeIntervalSince1970: updated / 1000) }
@@ -191,7 +192,10 @@ struct Server: Codable, Equatable {
         try JSONDecoder().decode(T.self, from: await load("GET", path))
     }
 
-    func messages(_ chat: String) async throws -> [Message] { try await get("/api/bots/\(chat)/messages?limit=80") }
+    func messages(_ chat: String, limit: Int = 80, before: Int? = nil) async throws -> [Message] {
+        let boundary = before.map { "&before=\($0)" } ?? ""
+        return try await get("/api/bots/\(chat)/messages?limit=\(limit)\(boundary)")
+    }
     /// Märket gör att servern känner igen meddelandet om det skickas en gång till för att nätet dog.
     func send(_ text: String, files: [String] = [], key: String, to chat: String) async throws {
         try await load("POST", "/api/bots/\(chat)/messages", ["text": text, "files": files, "key": key])
@@ -281,8 +285,8 @@ struct Server: Codable, Equatable {
     func archive(_ project: CodeProject) async throws -> Data {
         try await load("GET", "/api/code/\(project.id)/archive?revision=\(project.revision)")
     }
-    func sendCodeToPc(_ id: String) async throws -> PcTransfer {
-        try JSONDecoder().decode(PcTransfer.self, from: await load("POST", "/api/code/\(id)/send-pc"))
+    func sendCodeToPc(_ project: CodeProject) async throws -> PcTransfer {
+        try JSONDecoder().decode(PcTransfer.self, from: await load("POST", "/api/code/\(project.id)/send-pc?revision=\(project.revision)"))
     }
     func updateCode(_ id: String?, _ body: [String: Any]) async throws -> CodeProject? {
         let path = id.map { "/api/code/\($0)" } ?? "/api/code"
@@ -325,15 +329,24 @@ enum Keychain {
         return try? JSONDecoder().decode(Server.self, from: data)
     }
 
-    static func save(_ server: Server?) {
-        SecItemDelete(query as CFDictionary)
-        guard let server, let data = try? JSONEncoder().encode(server) else { return }
-        let item = query.merging([
+    @discardableResult
+    static func save(_ server: Server?) -> Bool {
+        guard let server else {
+            let removed = SecItemDelete(query as CFDictionary)
+            return removed == errSecSuccess || removed == errSecItemNotFound
+        }
+        guard let data = try? JSONEncoder().encode(server) else { return false }
+        let fields: [String: Any] = [
             kSecValueData as String: data,
-            // iOS kan starta appen med ett svar medan telefonen är låst. Då måste nyckeln gå att läsa.
+            // iOS kan starta appen med ett svar medan telefonen är låst.
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]) { $1 }
-        SecItemAdd(item as CFDictionary, nil)
+        ]
+        let result = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
+        if result == errSecItemNotFound {
+            let item = query.merging(fields) { $1 }
+            return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        }
+        return result == errSecSuccess
     }
 }
 

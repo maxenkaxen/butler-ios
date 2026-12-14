@@ -47,25 +47,50 @@ final class Pictures {
 
     private init() { cache.totalCostLimit = 120 * 1024 * 1024 }
 
-    func ready(_ photo: Photo) -> UIImage? { cache.object(forKey: photo.id as NSString) }
+    private var downloads: [String: Task<UIImage, Error>] = [:]
 
-    func load(_ photo: Photo, from server: Server?) async throws -> UIImage {
-        if let image = ready(photo) { return image }
-        let data: Data
-        if let picked = photo.data {
-            data = picked
-        } else if let file = photo.file, file.hasPrefix("demo/"),
-                  let url = Bundle.main.url(forResource: String(file.dropFirst(5)), withExtension: "webp") {
-            data = try Data(contentsOf: url)
-        } else if let file = photo.file, let server {
-            data = try await server.file(file)
-        } else {
-            throw ServerError.missing
+    private func key(_ photo: Photo, full: Bool) -> String {
+        (full ? "stor-" : "liten-") + photo.id
+    }
+
+    func ready(_ photo: Photo, full: Bool) -> UIImage? {
+        cache.object(forKey: key(photo, full: full) as NSString)
+    }
+
+    func clear() {
+        for task in downloads.values { task.cancel() }
+        downloads.removeAll()
+        cache.removeAllObjects()
+    }
+
+    func load(_ photo: Photo, from server: Server?, full: Bool) async throws -> UIImage {
+        if let image = ready(photo, full: full) { return image }
+        let name = key(photo, full: full)
+        if let other = downloads[name] { return try await other.value }
+        let task = Task<UIImage, Error> {
+            let data: Data
+            if let picked = photo.data {
+                data = picked
+            } else if let file = photo.file, file.hasPrefix("demo/"),
+                      let url = Bundle.main.url(forResource: String(file.dropFirst(5)), withExtension: "webp") {
+                data = try await Task.detached { try Data(contentsOf: url) }.value
+            } else if let file = photo.file, let server {
+                data = try await server.file(file)
+            } else {
+                throw ServerError.missing
+            }
+            try Task.checkCancellation()
+            let decoded = await Task.detached(priority: .userInitiated) {
+                Photo.decode(data, side: full ? 2400 : 800)
+            }.value
+            try Task.checkCancellation()
+            guard let decoded else { throw ServerError.missing }
+            cache.setObject(decoded, forKey: name as NSString, cost: Int(decoded.size.width * decoded.size.height) * 4)
+            return decoded
         }
-        let decoded = await Task.detached(priority: .userInitiated) { Photo.decode(data, side: 2400) }.value
-        guard let decoded else { throw ServerError.missing }
-        cache.setObject(decoded, forKey: photo.id as NSString, cost: Int(decoded.size.width * decoded.size.height) * 4)
-        return decoded
+        downloads[name] = task
+        defer { if downloads[name] == task { downloads[name] = nil } }
+        return try await task.value
     }
 }
 
@@ -73,6 +98,7 @@ final class Pictures {
 struct PhotoView<Content: View>: View {
     let photo: Photo
     let server: Server?
+    var full = false
     @ViewBuilder let content: (UIImage) -> Content
     @State private var image: UIImage?
     @State private var problem: String?
@@ -80,7 +106,7 @@ struct PhotoView<Content: View>: View {
 
     var body: some View {
         ZStack {
-            if let shown = image ?? Pictures.shared.ready(photo) {
+            if let shown = image ?? Pictures.shared.ready(photo, full: full) {
                 content(shown)
             } else if let problem {
                 VStack(spacing: 6) {
@@ -96,7 +122,7 @@ struct PhotoView<Content: View>: View {
         .task(id: attempt) {
             problem = nil
             do {
-                image = try await Pictures.shared.load(photo, from: server)
+                image = try await Pictures.shared.load(photo, from: server, full: full)
             } catch ServerError.missing {
                 problem = photo.file?.hasPrefix("/api/files/code/") == true
                     ? "Förhandsvisningen finns inte kvar."
@@ -131,9 +157,7 @@ struct PhotoPile: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(photos.prefix(Self.shown).enumerated()), id: \.element.id) { index, photo in
-                Button { open = photo } label: { face(photo, index) }
-                    .buttonStyle(Press())
-                    .accessibilityLabel("Bild \(index + 1) av \(photos.count)")
+                face(photo, index)
                     .matchedTransitionSource(id: photo.id, in: zoom)
                     .rotationEffect(.degrees(several ? Self.tilt[index] : mine ? 1.2 : -1.2))
                     .offset(x: several ? Self.across[index] : 0, y: several ? Self.down[index] : 0)
@@ -150,7 +174,12 @@ struct PhotoPile: View {
 
     private func face(_ photo: Photo, _ index: Int) -> some View {
         PhotoView(photo: photo, server: server) { image in
-            Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
+            Button { open = photo } label: {
+                Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
+                    .contentShape(.rect)
+            }
+            .buttonStyle(Press())
+            .accessibilityLabel("Bild \(index + 1) av \(photos.count)")
         }
         .frame(width: card.width - 8, height: card.height - 8)
         .clipShape(.rect(cornerRadius: 18))
@@ -161,6 +190,7 @@ struct PhotoPile: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.black.opacity(0.4), in: .rect(cornerRadius: 18))
+                    .allowsHitTesting(false)
             }
         }
         .padding(4)
@@ -175,12 +205,18 @@ struct Gallery: View {
     let photos: [Photo]
     let server: Server?
     @State var shown: Photo.ID
+    @State private var share: (id: Photo.ID, image: UIImage)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         TabView(selection: $shown) {
             ForEach(photos) { photo in
-                PhotoView(photo: photo, server: server) { ZoomImage(image: $0) }
+                PhotoView(photo: photo, server: server, full: true) { image in
+                    ZoomImage(image: image)
+                        .onChange(of: shown, initial: true) {
+                            if shown == photo.id { share = (photo.id, image) }
+                        }
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
                     .tag(photo.id)
@@ -195,7 +231,8 @@ struct Gallery: View {
                     .labelStyle(Sign())
                     .accessibilityLabel("Stäng")
                 Spacer()
-                if let photo = photos.first(where: { $0.id == shown }), let image = Pictures.shared.ready(photo) {
+                if let share, share.id == shown {
+                    let image = share.image
                     ShareLink(item: Image(uiImage: image), preview: SharePreview("Bild från Butlern", image: Image(uiImage: image))) {
                         Label("Dela", systemImage: "square.and.arrow.up")
                     }

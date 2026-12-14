@@ -87,6 +87,8 @@ final class OngoingList {
     /// Jobb där Max precis har tryckt på Stoppa.
     private(set) var stopping: Set<Int> = []
     @ObservationIgnored private var latest = 0
+    @ObservationIgnored private var account = 0
+    @ObservationIgnored private var retrying: Set<Int> = []
 
     var runningCount: Int { snapshot?.jobs.count ?? 0 }
 
@@ -114,6 +116,8 @@ final class OngoingList {
 
     func clear() {
         latest += 1
+        account += 1
+        retrying.removeAll()
         snapshot = nil
         stopping = []
         problem = nil
@@ -131,7 +135,8 @@ final class OngoingList {
         guard !stopping.contains(job.id) else { return }
         Haptics.warning()
         stopping.insert(job.id)
-        defer { stopping.remove(job.id) }
+        let current = account
+        defer { if current == account { stopping.remove(job.id) } }
 
         guard let server else {
             guard var current = snapshot else { return }
@@ -148,18 +153,25 @@ final class OngoingList {
         }
 
         latest += 1
+        let request = latest
         do {
             let fresh = try await server.stop(job: job.id)
+            guard current == account else { return }
+            if request != latest { await load(from: server); return }
             snapshot = fresh
             problem = nil
         } catch {
-            problem = Self.words(for: error)
+            guard current == account else { return }
             await load(from: server)
+            if current == account { problem = Self.words(for: error) }
         }
     }
 
     /// Startar om ett avslutat jobb. Ger felet i ord, eller nil om det gick bra.
     func retry(_ job: RecentJob, at server: Server?) async -> String? {
+        guard retrying.insert(job.id).inserted else { return "Jobbet håller redan på att starta." }
+        let current = account
+        defer { if current == account { retrying.remove(job.id) } }
         Haptics.tap()
         guard let server else {
             guard var current = snapshot else { return nil }
@@ -178,8 +190,12 @@ final class OngoingList {
         }
 
         latest += 1
+        let request = latest
         do {
-            snapshot = try await server.retry(job: job.id)
+            let fresh = try await server.retry(job: job.id)
+            guard current == account else { return nil }
+            if request != latest { await load(from: server); return nil }
+            snapshot = fresh
             problem = nil
             return nil
         } catch {

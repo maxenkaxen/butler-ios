@@ -3,11 +3,142 @@ import XCTest
 @testable import Butlern
 
 final class EnhancementsTests: XCTestCase {
+    @MainActor func testTabsOpenBotsAndRestoreTheConversation() throws {
+        let chat = ChatModel(demo: true)
+        chat.go("trad_priv")
+        chat.draft.text = "Min fråga"
+        chat.select(.bots)
+        XCTAssertTrue(chat.botDirectory)
+        XCTAssertFalse(chat.conversation)
+        chat.follow(try XCTUnwrap(URL(string: "butlern://bot/vera")))
+        XCTAssertTrue(chat.botThread)
+        XCTAssertTrue(chat.conversation)
+        XCTAssertEqual(chat.screen, .bots)
+        chat.draft.text = "Till Vera"
+        chat.select(.code)
+        XCTAssertFalse(chat.conversation)
+        chat.select(.chat)
+        XCTAssertEqual(chat.open, "trad_priv")
+        XCTAssertEqual(chat.draft.text, "Min fråga")
+        chat.go("vera", asBot: true)
+        XCTAssertEqual(chat.draft.text, "Till Vera")
+        chat.select(.bots)
+        XCTAssertTrue(chat.botDirectory)
+        chat.select(.chat)
+        XCTAssertEqual(chat.open, "trad_priv")
+        XCTAssertFalse(chat.botThread)
+        XCTAssertEqual(chat.draft.text, "Min fråga")
+    }
+
+    @MainActor func testThreeSignsAndSwipes() {
+        XCTAssertEqual(ChatModel.Screen.allCases.map(\.title), ["Chatt", "Kod", "Bottar"])
+        XCTAssertEqual(ScreenPan.target(from: .code, moved: -80, speed: 0), .bots)
+        XCTAssertEqual(ScreenPan.target(from: .bots, moved: 1, speed: 550), .code)
+        XCTAssertEqual(ScreenPan.target(from: .bots, moved: -80, speed: -550), .bots)
+        XCTAssertEqual(ScreenPan.target(from: .chat, moved: 80, speed: 550), .chat)
+        for tab in ChatModel.Screen.allCases {
+            let path = SectionSign(section: tab).path(in: CGRect(x: 0, y: 0, width: 24, height: 24))
+            XCTAssertGreaterThan(path.boundingRect.width, 18)
+            XCTAssertLessThanOrEqual(path.boundingRect.width, 25)
+        }
+    }
+
+    func testChatKeepsTheAnswerWithoutACodePanel() {
+        let parts = RichText.parts("**Här**\n```swift\nlet x = 1\n```\nKlart.")
+        XCTAssertEqual(parts.chatText, "**Här**\nlet x = 1\nKlart.")
+        XCTAssertTrue(parts.hasCode, "Kodverktygen kan fortfarande använda blockindelningen")
+    }
+
     func testCallVoiceMapsServerNamesAndDefaults() {
         XCTAssertEqual(CallVoice.mattias.serverName, "mattias")
         XCTAssertEqual(CallVoice.sofie.serverName, "sofie")
         XCTAssertNil(CallVoice.phone.serverName)
         XCTAssertEqual(CallVoice.allCases.count, 3)
+    }
+
+    func testThreadSearchUsesTitleRecentTextAndPlace() throws {
+        let data = Data(#"{"id":"trad_1","title":"Resan med Elsa","model":"auto","updated":1,"unread":0,"last":"Tåget går på fredag"}"#.utf8)
+        let thread = try JSONDecoder().decode(ChatThread.self, from: data)
+        XCTAssertTrue(SideMenu.matches(thread, place: "Paris", query: "  ELSA  fredag paris "))
+        XCTAssertFalse(SideMenu.matches(thread, place: "Paris", query: "Elsa mars"))
+        XCTAssertTrue(SideMenu.matches(thread, place: "Paris", query: " "))
+    }
+
+    @MainActor func testPagesKeepPlaceOnReconnectAndNeverMixChats() {
+        let chat = ChatModel(demo: true)
+        chat.go("trad_1")
+        let all = (1...164).map { Message(id: $0, bot: "trad_1", role: "assistant", text: "Rad \($0)") }
+        chat.latest(Array(all[82...162]), knownThrough: 0)
+        XCTAssertTrue(chat.hasEarlier)
+        XCTAssertEqual(chat.rows.first?.message.id, 84)
+        let first = chat.rows.first?.id
+        XCTAssertTrue(chat.prepend(Array(all[2...82])))
+        XCTAssertEqual(chat.rows[80].id, first)
+        XCTAssertTrue(chat.hasEarlier)
+        XCTAssertTrue(chat.prepend(Array(all[0...2])))
+        XCTAssertFalse(chat.hasEarlier)
+        chat.latest(Array(all.suffix(81)), knownThrough: 163)
+        XCTAssertEqual(chat.rows.map(\.message.id), Array(1...164))
+        XCTAssertFalse(chat.hasEarlier)
+        XCTAssertFalse(chat.prepend(Array(all.suffix(81))))
+        chat.go("trad_2")
+        chat.latest([Message(id: 200, bot: "trad_2", role: "assistant", text: "Nästa")], knownThrough: 0)
+        XCTAssertFalse(chat.prepend(all))
+        XCTAssertEqual(chat.rows.count, 1)
+        chat.latest([], knownThrough: 200)
+        XCTAssertTrue(chat.rows.isEmpty)
+    }
+
+    func testLivePreviewKeepsFilesLocalAndDoesNotTouchTheOriginal() throws {
+        let page = CodeFile(path: "index.html", text: "<!doctype html><h1>Hej</h1>")
+        let safe = try CodeLiveRunner.stage([page], entry: page, protect: true)
+        defer { try? FileManager.default.removeItem(at: safe.directory) }
+        let html = try String(contentsOf: safe.entryURL, encoding: .utf8)
+        XCTAssertTrue(html.hasPrefix("<!doctype html><meta"))
+        XCTAssertTrue(html.contains("connect-src file:"))
+        XCTAssertTrue(CodeLiveRunner.within(safe.entryURL, root: safe.directory))
+        let other = URL(fileURLWithPath: safe.directory.path + "-extra/index.html")
+        XCTAssertFalse(CodeLiveRunner.within(other, root: safe.directory))
+        XCTAssertThrowsError(try CodeLiveRunner.stage([page], entry: CodeFile(path: "../index.html", text: "")))
+        XCTAssertThrowsError(try CodeLiveRunner.stage([page, page], entry: page))
+        XCTAssertFalse(page.text.contains("<meta"))
+    }
+
+    @MainActor func testBackgroundAnswersKeepTheirOwnDestination() {
+        let photo = ReplyTarget(chat: "trad_1", title: "Kamera")
+        let code = ReplyTarget(chat: "trad_1", isCode: true, title: "Vädersidan")
+        XCTAssertEqual(ReplyTarget.decode(photo.description), photo)
+        XCTAssertEqual(ReplyTarget.decode(code.description), code)
+        XCTAssertEqual(photo.link, "butlern://chat/trad_1")
+        XCTAssertEqual(code.link, "butlern://code/trad_1")
+        XCTAssertNil(ReplyTarget.decode(nil))
+    }
+
+    func testSpeechCorrectionsRespectAudioTiming() {
+        var result = Transcript()
+        result.hear("En sjuk sköterska", closes: true, firstSound: 0.25)
+        result.hear("En sjuksköterska", closes: true, firstSound: 0.3)
+        XCTAssertEqual(result.words, ["En", "sjuksköterska"])
+        result.hear("Kom nu", closes: true, firstSound: 2)
+        result.hear("Kom in", closes: true, firstSound: 2.01)
+        XCTAssertEqual(result.words, ["En", "sjuksköterska", "Kom", "in"])
+        result.hear("En sjuksköterska", closes: true, firstSound: 4)
+        XCTAssertEqual(result.words.count, 6)
+    }
+
+    @MainActor func testInterruptedDictationGoesToOriginalDraft() {
+        let chat = ChatModel(demo: true)
+        let first = chat.draft
+        first.dictating = true
+        chat.go("trad_2")
+        XCTAssertFalse(chat.sendDictation("Vid sju", into: first, spoken: nil))
+        first.dictating = false
+        XCTAssertTrue(chat.rows.isEmpty)
+        XCTAssertTrue(chat.draft.text.isEmpty)
+        chat.go(nil)
+        XCTAssertEqual(chat.draft.text, "Vid sju")
+        XCTAssertFalse(chat.sendDictation("nästa vecka", into: first, spoken: nil))
+        XCTAssertEqual(chat.draft.text, "Vid sju nästa vecka")
     }
 
     func testComposerInsetsProgressTracksKeyboardSmoothly() {
@@ -98,6 +229,54 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertNil(chat.pendingOpener)
         XCTAssertTrue(chat.rows.isEmpty)
         XCTAssertEqual(AskButlerIntent.preferredModel, "claude-sonnet-5-5")
+    }
+
+    @MainActor func testDraftStaysInItsOwnChatEvenWhenImageArrivesLate() {
+        let chat = ChatModel(demo: true)
+        chat.brain = .claude
+        chat.model = Brain.claude.models.last
+        chat.draft.text = "Till en ny chatt"
+        let newDraft = chat.draft
+        newDraft.importing = true
+        chat.go("trad_1")
+        XCTAssertTrue(chat.draft.text.isEmpty)
+        chat.draft.text = "Till ettan"
+        newDraft.photos.append(Photo(picked: Data([1])))
+        newDraft.importing = false
+        XCTAssertTrue(chat.draft.photos.isEmpty)
+        chat.go(nil)
+        XCTAssertEqual(chat.draft.text, "Till en ny chatt")
+        XCTAssertEqual(chat.draft.photos.count, 1)
+        XCTAssertEqual(chat.model, Brain.claude.models.last)
+        chat.applyOpener("Öppning")
+        XCTAssertTrue(chat.rows.isEmpty)
+        chat.go("trad_1")
+        XCTAssertEqual(chat.draft.text, "Till ettan")
+        XCTAssertTrue(chat.draft.photos.isEmpty)
+    }
+
+    @MainActor func testBotEditKeepsTimeAndResetClearsOnlyThisBot() async throws {
+        let chat = ChatModel(demo: true)
+        var draft = BotDraft()
+        draft.name = "Vera"
+        draft.persona = "Hjälper till med musiken."
+        draft.hasCheckin = true
+        draft.checkinClock = try XCTUnwrap(Routine.date("07:30"))
+        _ = await chat.saveBot(draft, existing: nil)
+        let bot = try XCTUnwrap(chat.activeBot)
+        var edit = BotDraft(bot: bot, backdrop: .sky)
+        edit.name = "Vera Musik"
+        XCTAssertEqual(edit.body()["checkin"] as? String, "07:30")
+        edit.hasCheckin = false
+        XCTAssertTrue(edit.body()["checkin"] is NSNull)
+        chat.draft.text = "Privat"
+        chat.go("trad_2")
+        chat.draft.text = "Behåll"
+        chat.resetBot(bot)
+        XCTAssertEqual(chat.draft.text, "Behåll")
+        chat.go(bot.id)
+        XCTAssertTrue(chat.draft.text.isEmpty)
+        XCTAssertNotNil(chat.activeBot)
     }
 
     func testImageActivityMetadataAndCompression() throws {

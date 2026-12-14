@@ -20,15 +20,62 @@ final class Errand {
     }
 }
 
+/// Bara i minnet. Bildläsning och diktering hör till samma utkast även efter ett chattbyte.
+@MainActor @Observable
+final class ChatDraft {
+    var text = ""
+    var photos: [Photo] = []
+    var importing = false
+    var dictating = false
+    var hasContent: Bool { !text.isEmpty || !photos.isEmpty || importing || dictating }
+
+    func append(_ words: String) {
+        text += (text.isEmpty || text.last?.isWhitespace == true ? "" : " ") + words
+    }
+}
+
 @MainActor @Observable
 final class ChatModel {
-    enum Screen: Hashable { case chat, code }
+    enum Screen: Int, Hashable, CaseIterable {
+        case chat, code, bots
+        var title: String {
+            switch self {
+            case .chat: "Chatt"
+            case .code: "Kod"
+            case .bots: "Bottar"
+            }
+        }
+    }
 
     private(set) var server: Server?
     var problem: String?
     let demo: Bool
-    /// Pågår öppnas separat från menyn så man kan återgå till sitt projekt.
-    var screen = Screen.chat
+    /// Den förra fliken avgör åt vilket håll innehållet glider.
+    private(set) var previousScreen = Screen.chat
+    var screen = Screen.chat {
+        didSet { if oldValue != screen { previousScreen = oldValue } }
+    }
+    private(set) var botThread = false
+    private var returnChat: String?
+    var creatingBot = false
+    var botDirectory: Bool { screen == .bots && !botThread }
+    var conversation: Bool { screen == .chat || (screen == .bots && botThread) }
+
+    func select(_ tab: Screen) {
+        if tab == .chat, botThread {
+            go(returnChat)
+        } else if tab == .bots, screen == .bots, botThread {
+            backToBots()
+        } else {
+            screen = tab
+        }
+    }
+
+    /// En bot har sitt eget samtal. Den vanliga chatten finns kvar när man lämnar det.
+    func backToBots() {
+        if botThread { go(returnChat) }
+        screen = .bots
+    }
     var showOngoing = false
     let code = CodeWorkspace()
 
@@ -38,6 +85,14 @@ final class ChatModel {
     /// Räknas upp när Max byter chatt, så att svar till en chatt han har lämnat inte hamnar i fel chatt.
     private(set) var visit = 0
     private(set) var rows: [ChatRow] = []
+    private static let pageSize = 80
+    private var olderChats: Set<String> = []
+    private(set) var loadingEarlier = false
+    var hasEarlier: Bool { self.open.map { olderChats.contains($0) } ?? false }
+    private(set) var draft = ChatDraft()
+    @ObservationIgnored private var drafts: [String: ChatDraft] = [:]
+    @ObservationIgnored private var recentChats: [String] = []
+    private var clearing: Set<String> = []
     private(set) var working = false
     /// Vad Butlern gör just nu, om han har sagt det.
     private(set) var doing: String?
@@ -83,7 +138,7 @@ final class ChatModel {
     private var cache: [String: [ChatRow]] = [:]
 
     var companions: [BotProfile] { bots.filter { !$0.isMainButler } }
-    var activeBot: BotProfile? { open.flatMap { id in companions.first { $0.id == id } } }
+    var activeBot: BotProfile? { self.open.flatMap { id in companions.first { $0.id == id } } }
     var activeBotExpression: BotExpression {
         if working { return .thinking }
         guard let bot = activeBot else { return .idle }
@@ -108,7 +163,7 @@ final class ChatModel {
     private var began = Date.now
 
     var paired: Bool { server != nil || demo }
-    var busy: Bool { working || creating }
+    var busy: Bool { working || creating || (sending && !demo) || clearing.contains(open ?? "") }
     private var sending: Bool { rows.last?.delivery == .sending }
 
     init(demo: Bool = false) {
@@ -133,10 +188,14 @@ final class ChatModel {
             return
         }
         do {
-            threads = try await candidate.threads()
+            let found = try await candidate.threads()
+            guard Keychain.save(candidate) else {
+                problem = "Telefonen kunde inte spara anslutningen. Lås upp den och försök igen."
+                return
+            }
+            threads = found
             threadsReady = true
             problem = nil
-            Keychain.save(candidate)
             server = candidate
         } catch { show(error) }
     }
@@ -147,6 +206,7 @@ final class ChatModel {
         while !Task.isCancelled {
             do {
                 let lines = try await server.events()
+                guard !Task.isCancelled, self.server == server else { return }
                 try await refresh()
                 await reloadMenu()
                 if !initialOpenerTried {
@@ -158,6 +218,7 @@ final class ChatModel {
                 if screen == .code { code.reloadSoon(from: server) }
                 problem = nil
                 for try await line in lines {
+                    guard !Task.isCancelled, self.server == server else { return }
                     guard let event = ServerEvent(line: line) else { continue }
                     handle(event)
                     if event.type == "ongoing" { reloadOngoingSoon() }
@@ -168,7 +229,7 @@ final class ChatModel {
                     }
                 }
             } catch {
-                if Task.isCancelled { return }
+                guard !Task.isCancelled, self.server == server else { return }
                 show(error)
                 if self.server == nil { return }
             }
@@ -227,21 +288,22 @@ final class ChatModel {
         case "open":
             menuOpen = false
             showOngoing = false
-            screen = .chat
+            select(.chat)
         case "voice":
             menuOpen = false
             showOngoing = false
-            screen = .chat
+            select(.chat)
             if !Voice.shared.inCall { Voice.shared.startCall() }
         case "ongoing":
             leaveCurrentThreadForAutoTitle()
             menuOpen = false
-            screen = .chat
+            select(.chat)
             showOngoing = true
         case "chat", "bot":
             guard link.pathComponents.count == 2,
                   link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return }
-            go(link.lastPathComponent)
+            let id = link.lastPathComponent
+            go(id, asBot: id != Server.main && !id.hasPrefix("trad_"))
         case "code":
             guard link.pathComponents.count == 2,
                   link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return }
@@ -267,10 +329,13 @@ final class ChatModel {
         let here = visit
         do {
             var messages: [Message] = []
+            var knownThrough = 0
             var turn: (String?, String?) = (nil, nil)
             for _ in 0..<3 {
                 let before = heard
-                messages = try await server.messages(open)
+                knownThrough = rows.last(where: { $0.delivery == .sent })?.message.id ?? 0
+                messages = try await server.messages(open, limit: Self.pageSize + 1)
+                guard here == visit, self.server == server, !Task.isCancelled else { return }
                 if open == Server.main {
                     let status = try await server.mainStatus()
                     turn = (status?.turn, status?.doing)
@@ -281,10 +346,10 @@ final class ChatModel {
                     let bot = try await server.bots().first { $0.id == open }
                     turn = (bot?.turn, bot?.doing)
                 }
-                guard here == visit else { return }
+                guard here == visit, self.server == server, !Task.isCancelled else { return }
                 if before == heard { break }
             }
-            merge(messages)
+            latest(messages, knownThrough: knownThrough)
             // Är sista raden ett svar så är turen klar, även om läget hann hämtas strax innan.
             if rows.last?.mine == true, turn.0 == "dots" || turn.0 == "work" {
                 landing = nil
@@ -294,7 +359,9 @@ final class ChatModel {
             if reading { await server.markRead(open) }
         } catch ServerError.missing {
             // Tråden raderades på ett annat ställe.
-            if here == visit { go(nil) }
+            if here == visit {
+                if botThread { backToBots() } else { go(nil) }
+            }
         }
     }
 
@@ -310,22 +377,25 @@ final class ChatModel {
         }
     }
 
-    private var reading: Bool { visible && screen == .chat && !showOngoing && !Voice.shared.inCall }
+    private var reading: Bool { visible && conversation && !showOngoing && !Voice.shared.inCall }
 
     func markVisibleChat() {
         guard reading, let open, !demo else { return }
         reloadMenuSoon(read: open)
     }
 
-    private func reloadMenu() async {
+    func reloadMenu() async {
         guard let server else { return }
-        if let fetchedBots = try? await server.bots() {
+        async let incoming = server.threads()
+        if let fetchedBots = try? await server.bots(), !Task.isCancelled, self.server == server {
             bots = fetchedBots
         }
         do {
-            threads = try await server.threads()
+            let list = try await incoming
+            guard !Task.isCancelled, self.server == server else { return }
+            threads = list
             threadsReady = true
-        } catch ServerError.missing { threadsReady = false } catch {}
+        } catch ServerError.missing { if self.server == server { threadsReady = false } } catch {}
     }
 
     private func reloadOngoingSoon() {
@@ -382,20 +452,62 @@ final class ChatModel {
         let row = ChatRow(message)
         if message.role == "assistant" {
             if activeBot != nil, botMoods[message.bot] == nil { botMoods[message.bot] = "happy" }
-            if working, screen == .chat, !showOngoing, !Voice.shared.inCall { landing = row.id }
+            if working, conversation, !showOngoing, !Voice.shared.inCall { landing = row.id }
             if visible { Haptics.landed() }
-            if !visible { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text)) }
+            if !visible, !demo { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text), for: ReplyTarget(chat: message.bot)) }
             rest()
         }
         rows.append(row)
     }
 
+    /// Behåll inlästa sidor vid återanslutning om historiken fortfarande hänger ihop.
+    func latest(_ messages: [Message], knownThrough: Int) {
+        guard let open else { return }
+        let recent = Array(messages.suffix(Self.pageSize))
+        var previous: [ChatRow] = []
+        if messages.count > Self.pageSize {
+            if let first = recent.first, let overlap = rows.firstIndex(where: { $0.message.id == first.id }) {
+                previous = rows.prefix(overlap).filter { $0.delivery == .sent && $0.message.id > 0 }
+            }
+            if previous.isEmpty { olderChats.insert(open) }
+        } else {
+            olderChats.remove(open)
+        }
+        merge(recent, previous: previous, knownThrough: knownThrough)
+    }
+
+    func loadEarlier() async -> ChatRow.ID? {
+        guard hasEarlier, !loadingEarlier, let server, let open,
+              let first = rows.first, first.message.id > 0 else { return nil }
+        let here = visit
+        loadingEarlier = true
+        defer { if here == visit { loadingEarlier = false } }
+        do {
+            let page = try await server.messages(open, limit: Self.pageSize + 1, before: first.message.id)
+            guard here == visit, self.server == server, !Task.isCancelled, rows.first?.id == first.id else { return nil }
+            return prepend(page) ? first.id : nil
+        } catch {
+            if here == visit, self.server == server, !Task.isCancelled { show(error) }
+            return nil
+        }
+    }
+
+    func prepend(_ page: [Message]) -> Bool {
+        guard let open, let first = rows.first?.message.id else { return false }
+        // En äldre server kan ha ignorerat gränsen. Visa aldrig samma meddelanden två gånger.
+        let earlier = page.filter { $0.bot == open && $0.id < first }
+        if earlier.count <= Self.pageSize { olderChats.remove(open) }
+        guard !earlier.isEmpty else { return false }
+        rows.insert(contentsOf: earlier.suffix(Self.pageSize).map { ChatRow($0) }, at: 0)
+        return true
+    }
+
     /// Byter till serverns meddelanden utan att rader som redan syns får nya nycklar.
-    func merge(_ messages: [Message]) {
+    func merge(_ messages: [Message], previous: [ChatRow] = [], knownThrough: Int = 0) {
         let newest = messages.last?.id ?? 0
         var waiting = rows.filter { $0.delivery != .sent }
         // Det som kom medan listan hämtades är nyare än listan och ska vara kvar.
-        let arrived = rows.filter { $0.delivery == .sent && $0.message.id > newest }
+        let arrived = rows.filter { $0.delivery == .sent && $0.message.id > max(newest, knownThrough) }
         let known = Dictionary(rows.filter { $0.delivery == .sent && $0.message.id > 0 }.map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
         var openerRow = rows.first { $0.isOpener && $0.message.id < 0 }
         let saved = messages.map { message -> ChatRow in
@@ -414,31 +526,63 @@ final class ChatModel {
             row.message = message
             return row
         }
-        rows = saved + arrived + waiting
+        rows = previous + saved + arrived + waiting
     }
 
     // MARK: Chattar
 
     /// Öppnar en tråd, eller börjar en ny chatt när chat är nil.
-    func go(_ chat: String?) {
+    func go(_ chat: String?, asBot: Bool = false) {
         menuOpen = false
         showOngoing = false
-        screen = .chat
+        let openingBot = chat.map { id in asBot || companions.contains { $0.id == id } } ?? false
+        if openingBot && !botThread { returnChat = open }
+        if !openingBot { returnChat = nil }
+        botThread = openingBot
+        screen = openingBot ? .bots : .chat
         guard chat == nil || chat != open else { return }
         leaveCurrentThreadForAutoTitle()
         openerTask?.cancel()
         openerTask = nil
         pendingOpener = nil
-        if let open { cache[open] = rows }
+        let departing = open ?? ""
+        if draft.hasContent || (openingBot && open == nil) || (open == nil && rows.contains(where: { $0.delivery != .sent })) {
+            drafts[departing] = draft
+        } else {
+            drafts[departing] = nil
+        }
+        if let open {
+            cache[open] = rows.map { row in
+                guard row.delivery == .sent, row.message.files?.isEmpty == false, !row.picked.isEmpty else { return row }
+                var saved = row
+                saved.picked = []
+                return saved
+            }
+            recentChats.removeAll { $0 == open }
+            recentChats.append(open)
+            // Släpp äldre bilder och meddelanden. Osända rader och utkast får alltid ligga kvar.
+            while recentChats.count > 8 {
+                let old = recentChats.removeFirst()
+                if cache[old]?.allSatisfy({ $0.delivery == .sent }) == true { cache[old] = nil }
+            }
+        } else if drafts[""] != nil {
+            cache[""] = rows
+        }
         visit += 1
         open = chat
-        rows = chat.flatMap { cache[$0] } ?? []
+        loadingEarlier = false
+        let restored = drafts.removeValue(forKey: chat ?? "")
+        draft = restored ?? ChatDraft()
+        rows = cache.removeValue(forKey: chat ?? "") ?? []
         landing = nil
         flying = nil
-        creating = false
+        spoken = nil
+        creating = chat == nil && sending
         problem = nil
         rest()
-        if chat == nil {
+        if chat == nil, restored != nil {
+            pendingOpener = rows.first(where: { $0.isOpener })?.message.text
+        } else if chat == nil {
             brain = .auto
             // En ny chatt får bakgrunden (himmel & hav eller en stad) som det är längst sedan han fick.
             let recent = threads.map { backdrop(of: $0.id) }
@@ -459,7 +603,7 @@ final class ChatModel {
         openerTask?.cancel()
         openerTask = nil
         pendingOpener = nil
-        guard open == nil, rows.isEmpty, let server, !demo else { return }
+        guard open == nil, rows.isEmpty, !draft.hasContent, let server, !demo else { return }
         let here = visit
         openerTask = Task {
             guard let text = try? await server.opener(), !Task.isCancelled else { return }
@@ -471,7 +615,7 @@ final class ChatModel {
     /// Visar Butlerns öppningsrad i en ny chatt utan att skapa någon skräpchatt på servern än.
     func applyOpener(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, open == nil, rows.isEmpty else { return }
+        guard !trimmed.isEmpty, open == nil, rows.isEmpty, !draft.hasContent, brain == .auto else { return }
         pendingOpener = trimmed
         let row = ChatRow(opener: trimmed)
         if visible {
@@ -502,7 +646,7 @@ final class ChatModel {
             if let index = bots.firstIndex(where: { $0.id == id }) { bots[index] = saved }
             else { bots.append(saved) }
             keep(draft.backdrop, for: id)
-            if existing == nil { go(id) }
+            if existing == nil { go(id, asBot: true) }
             return nil
         }
         guard let server else { return "Inte ansluten till servern." }
@@ -513,9 +657,13 @@ final class ChatModel {
             } else {
                 saved = try await server.createBot(draft.body())
             }
+            guard self.server == server else { return "Anslutningen har ändrats." }
             keep(draft.backdrop, for: saved.id)
+            if let index = bots.firstIndex(where: { $0.id == saved.id }) { bots[index] = saved }
+            else { bots.append(saved) }
             await reloadMenu()
-            if existing == nil { go(saved.id) }
+            guard self.server == server else { return "Anslutningen har ändrats." }
+            if existing == nil { go(saved.id, asBot: true) }
             return nil
         } catch ServerError.refused(let reason) {
             return reason
@@ -526,36 +674,11 @@ final class ChatModel {
 
     func resetBot(_ bot: BotProfile) {
         Haptics.warning()
-        cache[bot.id] = []
-        botMoods[bot.id] = nil
-        if open == bot.id {
-            rows = []
-            landing = nil
-            flying = nil
-            problem = nil
-            rest()
-        }
-        guard let server else { return }
-        Task {
-            do { try await server.resetBot(bot.id) } catch { show(error) }
-            await reloadMenu()
-        }
+        clearChat(bot.id, reset: true, isBot: true)
     }
 
     func deleteBot(_ bot: BotProfile) {
-        bots.removeAll { $0.id == bot.id }
-        botMoods[bot.id] = nil
-        if open == bot.id {
-            let menu = menuOpen
-            go(nil)
-            menuOpen = menu
-        }
-        cache[bot.id] = nil
-        guard let server else { return }
-        Task {
-            do { try await server.deleteBot(bot.id) } catch { show(error) }
-            await reloadMenu()
-        }
+        clearChat(bot.id, reset: false, isBot: true)
     }
 
     func rename(_ thread: ChatThread, to title: String) {
@@ -583,24 +706,86 @@ final class ChatModel {
     }
 
     func delete(_ thread: ChatThread) {
-        threads.removeAll { $0.id == thread.id }
-        if open == thread.id {
-            let menu = menuOpen
-            go(nil)
-            menuOpen = menu
+        clearChat(thread.id, reset: false, isBot: false)
+    }
+
+    /// Behåll allt på telefonen om rensningen nekas eller anslutningen bryts.
+    private func clearChat(_ id: String, reset: Bool, isBot: Bool) {
+        guard !clearing.contains(id) else { return }
+        guard let server else {
+            if demo { cleared(id, reset: reset) }
+            return
         }
-        cache[thread.id] = nil
-        guard let server else { return }
+        clearing.insert(id)
         Task {
-            do { try await server.delete(thread.id) } catch { show(error) }
+            defer { clearing.remove(id) }
+            do {
+                if reset { try await server.resetBot(id) }
+                else if isBot { try await server.deleteBot(id) }
+                else { try await server.delete(id) }
+                guard self.server == server else { return }
+                cleared(id, reset: reset)
+            } catch ServerError.missing {
+                if !reset, self.server == server { cleared(id, reset: false) }
+                else if self.server == server { show(ServerError.missing) }
+            } catch {
+                guard self.server == server else { return }
+                show(error)
+            }
             await reloadMenu()
         }
     }
 
+    private func cleared(_ id: String, reset: Bool) {
+        botMoods[id] = nil
+        olderChats.remove(id)
+        freshThreads.remove(id)
+        if !reset {
+            if returnChat == id { returnChat = nil }
+            threads.removeAll { $0.id == id }
+            bots.removeAll { $0.id == id }
+            backdrops[id] = nil
+            if !demo { UserDefaults.standard.set(backdrops.mapValues(\.rawValue), forKey: "städer") }
+        }
+        if open == id {
+            if reset {
+                visit += 1
+                loadingEarlier = false
+                rows = []
+                draft = ChatDraft()
+                landing = nil
+                flying = nil
+                spoken = nil
+                problem = nil
+                rest()
+            } else {
+                let menu = menuOpen
+                if botThread { backToBots() } else { go(nil) }
+                menuOpen = menu
+            }
+        }
+        drafts[id] = nil
+        cache[id] = nil
+        recentChats.removeAll { $0 == id }
+    }
+
     // MARK: Meddelanden
 
+    /// Om en annan chatt öppnades eller ett svar pågår får orden vänta i rätt skrivfält.
+    func sendDictation(_ words: String, into destination: ChatDraft?, spoken: CGRect?) -> Bool {
+        let target = destination ?? draft
+        guard target === draft, conversation, !busy, target.text.isEmpty, target.photos.isEmpty,
+              !target.importing, words.utf16.count <= 8000 else {
+            target.append(words)
+            return false
+        }
+        send(words, spoken: spoken)
+        return true
+    }
+
     func send(_ text: String, photos: [Photo] = [], spoken: CGRect? = nil) {
-        LocalAlerts.prepare()
+        guard demo || !busy else { return }
+        if !demo { LocalAlerts.prepare() }
         let row = ChatRow(draft: text, picked: photos)
         flying = row.id
         self.spoken = spoken
@@ -618,7 +803,9 @@ final class ChatModel {
         openerTask?.cancel()
         openerTask = nil
         let chat = open
-        let here = visit
+        let original = draft
+        let choice = model?.id ?? brain.rawValue
+        let background = nextBackdrop
         let openerText = chat == nil ? pendingOpener : nil
         if chat == nil { creating = true }
         began = .now
@@ -638,30 +825,47 @@ final class ChatModel {
                 }
                 if let chat {
                     try await server.send(row.message.text, files: files, key: row.id, to: chat)
-                    if !visible { AnswerWaiter.shared.wait(for: chat, on: server) }
+                    if !visible, self.server == server { AnswerWaiter.shared.wait(for: ReplyTarget(chat: chat), on: server) }
+                    // Servern kan redan ha tagit emot meddelandet när liveflödet tappar kontakten.
+                    if draft === original, rows.contains(where: { $0.id == row.id && $0.delivery == .sending }) {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        if draft === original, self.server == server, rows.contains(where: { $0.id == row.id && $0.delivery == .sending }) {
+                            try? await refresh()
+                        }
+                    }
                 } else {
-                    let thread = try await server.create(model?.id ?? brain.rawValue, text: row.message.text, files: files, key: row.id, opener: openerText)
-                    freshThreads.insert(thread.id)
+                    let thread = try await server.create(choice, text: row.message.text, files: files, key: row.id, opener: openerText)
+                    guard self.server == server else { return }
+                    if !visible { AnswerWaiter.shared.wait(for: ReplyTarget(chat: thread.id), on: server) }
                     errand.end()
-                    if here == visit {
+                    keep(background, for: thread.id)
+                    if draft === original {
+                        freshThreads.insert(thread.id)
                         creating = false
                         pendingOpener = nil
-                        keep(nextBackdrop, for: thread.id)
                         if !threads.contains(where: { $0.id == thread.id }) { threads.insert(thread, at: 0) }
                         open = thread.id
+                        let here = visit
                         // Chatten finns på servern nu. Bubblan ska inte fastna för att nätet dog precis efteråt.
                         while here == visit, self.server != nil {
                             do { try await refresh(); break } catch { show(error) }
                             try? await Task.sleep(for: .seconds(2))
                         }
+                    } else if drafts[""] === original {
+                        drafts[""] = nil
+                        cache[""] = nil
+                        if original.hasContent { drafts[thread.id] = original }
+                        if botThread, returnChat == nil { returnChat = thread.id }
+                        await server.autoTitle(thread.id)
                     }
                     await reloadMenu()
                 }
-                if here == visit, self.server != nil { problem = nil }
+                if draft === original, self.server == server { problem = nil }
             } catch {
-                if here == visit { creating = false }
+                guard self.server == server else { return }
+                if draft === original { creating = false }
                 change(row.id) { if $0.delivery == .sending { $0.delivery = .failed } }
-                show(error)
+                if draft === original { show(error) }
             }
         }
     }
@@ -695,7 +899,10 @@ final class ChatModel {
 
     /// Mejlet som det ser ut på kortet just nu, med Maxs egna ändringar.
     func mail(on card: Card) -> Mail? { edits[card.id] ?? card.mail }
-    func edit(_ card: Card, to mail: Mail) { edits[card.id] = mail }
+    func edit(_ card: Card, to mail: Mail) {
+        guard card.state == .waiting else { return }
+        edits[card.id] = mail
+    }
 
     func answer(_ card: Card, yes: Bool) {
         guard card.state == .waiting else { return }
@@ -723,6 +930,7 @@ final class ChatModel {
 
     private func put(_ card: Card) {
         heard += 1
+        if card.state != .waiting, card.state != .running { edits[card.id] = nil }
         func swap(_ rows: inout [ChatRow]) {
             for row in rows.indices {
                 if let index = rows[row].message.cards?.firstIndex(where: { $0.id == card.id }) { rows[row].message.cards?[index] = card }
@@ -745,6 +953,21 @@ final class ChatModel {
     func unpair() {
         Keychain.save(nil)
         server = nil
+        visit += 1
+        menuReload?.cancel()
+        ongoingReload?.cancel()
+        creating = false
+        holding = false
+        flying = nil
+        spoken = nil
+        draft = ChatDraft()
+        drafts = [:]
+        recentChats = []
+        olderChats.removeAll()
+        loadingEarlier = false
+        clearing.removeAll()
+        brain = .auto
+        model = nil
         openerTask?.cancel()
         openerTask = nil
         initialOpenerTried = false
@@ -758,8 +981,14 @@ final class ChatModel {
         ongoing.clear()
         showOngoing = false
         code.clear()
-        Voice.shared.hangUp()
+        Pictures.shared.clear()
+        Island.shared.clear()
+        Voice.shared.cancel()
+        Voice.shared.leftover = nil
         screen = .chat
+        returnChat = nil
+        botThread = false
+        creatingBot = false
         threads = []
         bots = []
         botMoods = [:]
@@ -786,6 +1015,20 @@ final class ChatModel {
     func playDemo() async {
         guard demo, rows.isEmpty else { return }
         if open == nil { open = Server.main }
+        if ProcessInfo.processInfo.arguments.contains("-bottar") {
+            let names = ["Nova", "Atlas", "Mio", "Luna", "Vera", "Otis"]
+            let shapes: [BotShape] = [.cloud, .squircle, .pentagon, .circle, .cloud, .pebble]
+            bots = names.enumerated().map { index, name in
+                BotProfile(id: name.lowercased(), name: name, shape: shapes[index].rawValue, color: "#141414",
+                           brain: "claude", persona: "Hjälper dig att planera veckan.", checkin: nil,
+                           state: index == 0 ? "notify" : "idle", unread: index == 0 ? 1 : 0)
+            }
+            botMoods["mio"] = "wink"
+            threads = [
+                ChatThread(id: "trad_1", title: "Rom i mars", model: "auto", updated: 1, unread: 0, turn: nil, doing: nil),
+                ChatThread(id: "trad_2", title: "Matteprovet", model: "gpt", updated: 2, unread: 0, turn: nil, doing: nil),
+            ]
+        }
         if ProcessInfo.processInfo.arguments.contains("-lang") {
             // En chatt som är längre än skärmen och kommer en stund efter starten, som från servern.
             if ProcessInfo.processInfo.arguments.contains("-trad") { go("a") }
@@ -796,6 +1039,9 @@ final class ChatModel {
                 return Message(id: i, bot: Server.main, role: role, text: text)
             }
             merge(sample)
+            if ProcessInfo.processInfo.arguments.contains("-pagar") {
+                follow(URL(string: "butlern://ongoing")!)
+            }
             guard ProcessInfo.processInfo.arguments.contains("-langsvar") else { return }
             try? await Task.sleep(for: .seconds(2))
             for json in [#"{"type":"state","bot":"butlern","turn":"dots"}"#,

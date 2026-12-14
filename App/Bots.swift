@@ -65,6 +65,11 @@ struct BotProfile: Decodable, Identifiable, Equatable {
     var isMainButler: Bool { id == Server.main || brain == "butler" }
     var botShape: BotShape { BotShape(rawValue: shape) ?? .cloud }
     var brainChoice: Brain { Brain(rawValue: brain) ?? .auto }
+    // En egen rytm per karaktär så att figurerna inte blinkar i kör.
+    var motionOffset: Double {
+        Double(id.utf8.reduce(0) { ($0 * 31 + Int($1)) % 4200 }) / 1000
+    }
+
     var stateName: String { state ?? "idle" }
     var unreadCount: Int { unread ?? 0 }
     var expression: BotExpression { BotExpression.from(state: stateName, mood: nil) }
@@ -128,7 +133,7 @@ struct BotDraft: Equatable {
             "color": color,
             "brain": brain.rawValue,
             "persona": cleanPersona,
-            "checkin": NSNull(),
+            "checkin": hasCheckin ? Routine.clock(checkinClock) as Any : NSNull(),
         ]
     }
 }

@@ -10,12 +10,20 @@ extension Color {
 extension View {
     /// Ljust, frostat glas med himlen svagt igenom. Vitt är hur mycket av himlen som täcks.
     func frost(_ shape: some InsettableShape, white: Double) -> some View {
-        background {
-            ZStack {
-                shape.fill(.ultraThinMaterial).environment(\.colorScheme, .light)
-                shape.fill(Color(red: 0.98, green: 0.984, blue: 0.992).opacity(white))
-                shape.strokeBorder(.white.opacity(0.6), lineWidth: 0.5)
-            }
+        background { FrostSurface(shape: shape, white: white) }
+    }
+}
+
+private struct FrostSurface<S: InsettableShape>: View {
+    let shape: S
+    let white: Double
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    var body: some View {
+        ZStack {
+            if !solid { shape.fill(.ultraThinMaterial).environment(\.colorScheme, .light) }
+            shape.fill(Color(red: 0.98, green: 0.984, blue: 0.992).opacity(solid ? 1 : white))
+            shape.strokeBorder(.white.opacity(0.6), lineWidth: 0.5)
         }
     }
 }
@@ -71,17 +79,119 @@ private extension View {
     func roundButton() -> some View { frame(width: 44, height: 44).frost(Circle(), white: 0.3).contentShape(.circle) }
 }
 
-/// Samma plats för ny chatt och nytt projekt.
-struct TopBar: View {
-    @Bindable var chat: ChatModel
+/// Tre massiva tecken. Ögonen och pratbubblans punkter är hål så att glaset syns igenom.
+struct SectionSign: Shape {
+    let section: ChatModel.Screen
 
-    private var news: Bool {
-        chat.threads.contains { $0.unread > 0 && ($0.id != chat.open || chat.screen == .code) }
-            || chat.companions.contains { $0.unreadCount > 0 && ($0.id != chat.open || chat.screen == .code) }
+    func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width, rect.height) / 24
+        let box = CGRect(x: rect.midX - 12 * scale, y: rect.midY - 12 * scale, width: 24 * scale, height: 24 * scale)
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: box.minX + x * scale, y: box.minY + y * scale)
+        }
+        var shape = Path()
+        switch section {
+        case .chat:
+            shape.move(to: point(12, 2.2))
+            shape.addCurve(to: point(23, 11.6), control1: point(18.5, 2.2), control2: point(23, 6.1))
+            shape.addCurve(to: point(12, 21), control1: point(23, 17.1), control2: point(18.3, 21))
+            shape.addQuadCurve(to: point(8.7, 20.6), control: point(10.3, 21))
+            shape.addCurve(to: point(3.4, 22.1), control1: point(7.4, 21.5), control2: point(5.5, 22.2))
+            shape.addQuadCurve(to: point(2.9, 21.1), control: point(2.4, 22))
+            shape.addQuadCurve(to: point(4, 18.1), control: point(3.8, 19.7))
+            shape.addCurve(to: point(1, 11.6), control1: point(2.1, 16.4), control2: point(1, 14.2))
+            shape.addCurve(to: point(12, 2.2), control1: point(1, 6.1), control2: point(5.5, 2.2))
+            shape.closeSubpath()
+            for x: CGFloat in [7.3, 12, 16.7] {
+                let center = point(x, 11.7)
+                shape.addEllipse(in: CGRect(x: center.x - 1.35 * scale, y: center.y - 1.35 * scale,
+                                            width: 2.7 * scale, height: 2.7 * scale))
+            }
+        case .code:
+            shape.move(to: point(6.7, 6.7))
+            shape.addLine(to: point(1.7, 12))
+            shape.addLine(to: point(6.7, 17.3))
+            shape.move(to: point(14.1, 3.7))
+            shape.addLine(to: point(9.9, 20.3))
+            shape.move(to: point(17.3, 6.7))
+            shape.addLine(to: point(22.3, 12))
+            shape.addLine(to: point(17.3, 17.3))
+            return shape.strokedPath(StrokeStyle(lineWidth: 2.85 * scale, lineCap: .round, lineJoin: .round))
+        case .bots:
+            shape = BotSilhouette(shape: .cloud).path(in: box)
+            var eyes = Path()
+            eyes.move(to: point(5.2, 10.95))
+            eyes.addCurve(to: point(9.55, 10.65), control1: point(5.95, 9.35), control2: point(8.45, 9.15))
+            eyes.move(to: point(14, 10.05))
+            eyes.addCurve(to: point(18.35, 9.85), control1: point(14.85, 8.55), control2: point(17.25, 8.35))
+            shape.addPath(eyes.strokedPath(StrokeStyle(lineWidth: 2.28 * scale, lineCap: .round)))
+        }
+        return shape
+    }
+}
+
+private struct SectionSwitch: View {
+    let chat: ChatModel
+    @Namespace private var glass
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private var unread: Bool {
+        chat.companions.contains { $0.unreadCount > 0 && ($0.id != chat.open || !chat.conversation) }
     }
 
     var body: some View {
-        HStack {
+        HStack(spacing: 0) {
+            ForEach(ChatModel.Screen.allCases, id: \.self) { tab in
+                let selected = chat.screen == tab
+                let notify = tab == .bots && unread
+                Button {
+                    withAnimation(still ? nil : .snappy(duration: 0.3)) { chat.select(tab) }
+                } label: {
+                    SectionSign(section: tab)
+                        .fill(selected ? Color.white : Color.ink.opacity(0.82), style: FillStyle(eoFill: true))
+                        .frame(width: tab == .code ? 24 : 21, height: tab == .code ? 24 : 21)
+                        .frame(width: 54, height: 44)
+                        .background {
+                            if selected {
+                                Capsule().fill(Color.ink).padding(.vertical, 2)
+                                    .matchedGeometryEffect(id: "vald", in: glass)
+                            }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if notify {
+                                Circle().fill(selected ? .white : Color.ink)
+                                    .frame(width: 6, height: 6).offset(x: -9, y: 8)
+                            }
+                        }
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityValue(notify ? "Olästa svar" : "")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 2)
+        .frost(Capsule(), white: 0.3)
+    }
+}
+
+struct TopBar: View {
+    let chat: ChatModel
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private var news: Bool {
+        chat.threads.contains { $0.unread > 0 && ($0.id != chat.open || !chat.conversation) }
+    }
+
+    @ViewBuilder private var leading: some View {
+        if chat.screen == .bots && chat.botThread {
+            Button { chat.backToBots() } label: {
+                Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                    .foregroundStyle(Color.ink).roundButton()
+            }
+            .accessibilityLabel("Alla bottar")
+        } else {
             Button { chat.menuOpen = true } label: {
                 MenuSign()
                     .stroke(Color.ink, style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
@@ -89,49 +199,63 @@ struct TopBar: View {
                     .roundButton()
             }
             .overlay(alignment: .topTrailing) {
-                if news { Circle().fill(.white).frame(width: 10, height: 10).offset(x: -1, y: 1) }
+                if news { Circle().fill(.white).frame(width: 10, height: 10).overlay(Circle().stroke(Color.ink.opacity(0.45), lineWidth: 1)).offset(x: -1, y: 1) }
             }
             .accessibilityLabel(news ? "Meny, något är oläst" : "Meny")
+        }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if chat.screen == .code {
+            Button {
+                if chat.code.selected == nil { chat.code.newProject() }
+                else { chat.code.back() }
+            } label: {
+                Image(systemName: chat.code.selected == nil ? "folder.badge.plus" : "folder")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color.ink)
+                    .roundButton()
+            }
+            .disabled(!chat.code.ready || chat.code.saving || (chat.code.loading && chat.code.selected == nil))
+            .accessibilityLabel(chat.code.selected == nil ? "Nytt projekt" : "Alla projekt")
+        } else if chat.botDirectory {
+            Button { chat.creatingBot = true } label: {
+                PlusSign().stroke(Color.ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: 16, height: 16).roundButton()
+            }
+            .accessibilityLabel("Ny karaktär")
+        } else if chat.screen == .bots, let bot = chat.activeBot {
+            Button { chat.editingBot = bot } label: {
+                BotFigureView(shape: bot.botShape, expression: chat.activeBotExpression, size: 28, animated: true)
+                    .roundButton()
+            }
+            .accessibilityLabel("Ändra \(bot.name)")
+        } else if chat.threadsReady, (chat.open != nil || !chat.rows.isEmpty) {
+            Button { chat.go(nil) } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color.ink)
+                    .offset(y: -1)
+                    .roundButton()
+            }
+            .accessibilityLabel("Ny chatt")
+            .transition(.opacity)
+        } else {
+            Color.clear.frame(width: 44, height: 44)
+        }
+    }
+
+    var body: some View {
+        HStack {
+            leading
             Spacer(minLength: 8)
-            if chat.screen == .code {
-                Button {
-                    if chat.code.selected == nil { chat.code.newProject() }
-                    else { chat.code.back() }
-                } label: {
-                    Image(systemName: chat.code.selected == nil ? "folder.badge.plus" : "folder")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Color.ink)
-                        .roundButton()
-                }
-                .disabled(!chat.code.ready || chat.code.saving || (chat.code.loading && chat.code.selected == nil))
-                .accessibilityLabel(chat.code.selected == nil ? "Nytt projekt" : "Alla projekt")
-            } else if chat.threadsReady, (chat.open != nil || !chat.rows.isEmpty) {
-                Button { chat.go(nil) } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Color.ink)
-                        .offset(y: -1)
-                        .roundButton()
-                }
-                .accessibilityLabel("Ny chatt")
-                .transition(.opacity)
-            } else {
-                Color.clear.frame(width: 44, height: 44)
-            }
+            trailing
         }
-        .overlay {
-            if chat.screen == .chat, let bot = chat.activeBot {
-                BotHeaderPill(bot: bot, expression: chat.activeBotExpression) {
-                    chat.editingBot = bot
-                }
-            } else {
-                Pills(choices: [(ChatModel.Screen.chat, "Chatt"), (.code, "Kod")], choice: $chat.screen)
-            }
-        }
+        .overlay { SectionSwitch(chat: chat) }
         .buttonStyle(Press())
         .padding(.horizontal, 16)
-        .animation(.smooth(duration: 0.25), value: chat.open == nil)
-        .animation(.smooth(duration: 0.25), value: chat.screen)
+        .animation(still ? nil : .smooth(duration: 0.25), value: chat.open == nil)
+        .animation(still ? nil : .smooth(duration: 0.25), value: chat.screen)
     }
 }
 

@@ -19,6 +19,7 @@ struct Routine: Decodable, Identifiable, Equatable {
     var blocked: String?
     // Äldre svar saknar modelluppgifter. En reserv ändrar aldrig förstavalet.
     var model: String?
+    var botName: String?
     var lastModel: String?
     var usedBackup: Bool?
     let editable: Bool
@@ -26,7 +27,12 @@ struct Routine: Decodable, Identifiable, Equatable {
 
     var mine: Bool { kind != "auto" }
     var opens: Bool { editable || removable }
-    var modelName: String? { model.map(Brain.displayName) }
+    var modelName: String? {
+        guard let model else { return botName }
+        let name = Brain.displayName(model)
+        if let botName, !botName.isEmpty { return "\(botName) · \(name)" }
+        return name
+    }
     var lastRun: String? {
         guard let lastModel, !lastModel.isEmpty else { return nil }
         let name = Brain.displayName(lastModel)
@@ -58,7 +64,7 @@ struct Routine: Decodable, Identifiable, Equatable {
     /// Ett datum med rätt klockslag, för hjulet. Dagen spelar ingen roll.
     static func date(_ clock: String, calendar: Calendar = .current) -> Date? {
         let parts = clock.split(separator: ":").compactMap { Int($0) }
-        guard parts.count == 2 else { return nil }
+        guard parts.count == 2, (0...23).contains(parts[0]), (0...59).contains(parts[1]) else { return nil }
         return calendar.date(from: DateComponents(year: 2026, month: 1, day: 5, hour: parts[0], minute: parts[1]))
     }
 
@@ -84,6 +90,8 @@ final class RoutineList {
     private(set) var ready = true
     private(set) var problem: String?
     @ObservationIgnored private var latest = 0
+    @ObservationIgnored private var account = 0
+    private(set) var changes: [String: Bool] = [:]
 
     func load(from server: Server?) async {
         guard let server else {
@@ -93,9 +101,12 @@ final class RoutineList {
         latest += 1
         let mine = latest
         do {
-            let fresh = try await server.routines()
+            var fresh = try await server.routines()
             // Ett nyare tryck kan ha hunnit ändra något medan listan hämtades.
             guard mine == latest else { return }
+            for i in fresh.indices {
+                if let chosen = changes[fresh[i].id] { fresh[i].on = chosen }
+            }
             all = fresh
             ready = true
             problem = nil
@@ -109,6 +120,8 @@ final class RoutineList {
 
     func clear() {
         latest += 1
+        account += 1
+        changes.removeAll()
         all = nil
         ready = true
         problem = nil
@@ -116,14 +129,22 @@ final class RoutineList {
 
     /// Knappen ska svara direkt. Gick det inte hos servern hoppar den tillbaka.
     func turn(_ routine: Routine, on: Bool, at server: Server?) async {
+        guard changes[routine.id] == nil, let old = all?.first(where: { $0.id == routine.id })?.on, old != on else { return }
         latest += 1
+        let current = account
         set(routine.id) { $0.on = on }
         guard let server else { return }
+        changes[routine.id] = on
         do {
             try await server.change(routine: routine.id, ["on": on])
+            guard account == current else { return }
+            changes[routine.id] = nil
             await load(from: server)
         } catch {
-            set(routine.id) { $0.on = !on }
+            guard account == current else { return }
+            changes[routine.id] = nil
+            latest += 1
+            set(routine.id) { $0.on = old }
             problem = Self.words(for: error)
         }
     }
@@ -135,17 +156,22 @@ final class RoutineList {
                 if let text = edits["text"] as? String { $0.text = text }
                 if let time = edits["time"] as? String { $0.time = time }
                 if let days = edits["days"] as? [Int] { $0.days = days }
+                if let once = edits["once"] as? Int { $0.once = Double(once) }
             }
             return nil
         }
+        let current = account
         do { try await server.change(routine: routine.id, edits) } catch { return Self.words(for: error) }
+        guard account == current else { return nil }
         await load(from: server)
         return nil
     }
 
     func remove(_ routine: Routine, at server: Server?) async -> String? {
         if let server {
+            let current = account
             do { try await server.delete(routine: routine.id) } catch ServerError.missing {} catch { return Self.words(for: error) }
+            guard account == current else { return nil }
         }
         latest += 1
         all?.removeAll { $0.id == routine.id }

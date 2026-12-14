@@ -164,10 +164,9 @@ import XCTest
         keyboard(false, "stängt")
         XCTAssertFalse(close.exists)
         XCTAssertFalse(app.buttons["Huvudchatten"].exists)
-        let tabs = app.buttons.matching(NSPredicate(format: "label IN %@", ["Chattar", "Rutiner"])).allElementsBoundByIndex
-        print("MATT flikar med stängd meny: \(tabs.map { "\($0.label) \($0.frame) går att trycka: \($0.isHittable)" })")
         app.buttons["Meny"].tap()
-        XCTAssert(app.buttons["Huvudchatten"].waitForExistence(timeout: 4), "menyn öppnas inte")
+        XCTAssert(app.buttons["Rutiner och bevakningar"].waitForExistence(timeout: 4), "menyn öppnas inte")
+        XCTAssertFalse(app.buttons["Huvudchatten"].exists)
         sleep(2)
         shot("16-meny")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
@@ -215,8 +214,8 @@ import XCTest
         // Som med tummen: ett svep åt höger var som helst i chatten.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
-        XCTAssert(app.buttons["Rutiner"].waitForExistence(timeout: 4))
-        app.buttons["Rutiner"].tap()
+        XCTAssert(app.buttons["Rutiner och bevakningar"].waitForExistence(timeout: 4))
+        app.buttons["Rutiner och bevakningar"].tap()
         let mine = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Påminn mig om gymväskan")).firstMatch
         XCTAssert(mine.waitForExistence(timeout: 4))
         XCTAssert(mine.label.contains("Gemini Neon"))
@@ -235,7 +234,7 @@ import XCTest
         app.buttons["lördag"].tap()
         XCTAssert(app.buttons["lördag"].isSelected)
         app.buttons["Klar"].tap()
-        XCTAssert(app.buttons["Klar"].waitForNonExistence(timeout: 4))
+        XCTAssert(app.buttons["lördag"].waitForNonExistence(timeout: 4))
         mine.tap()
         XCTAssert(app.buttons["lördag"].waitForExistence(timeout: 4))
         XCTAssert(app.buttons["lördag"].isSelected, "ändringen sparades inte")
@@ -281,15 +280,9 @@ import XCTest
     }
 
     func testOngoingAndStopJob() {
-        app.launchArguments = ["-demo", "-lang", "-klockan", "12"]
+        // Pågår nås via genvägen och har inte längre en flik i menyn.
+        app.launchArguments = ["-demo", "-lang", "-pagar", "-klockan", "12"]
         app.launch()
-        XCTAssert(last.waitForExistence(timeout: 8))
-        sleep(1)
-
-        app.buttons["Meny"].tap()
-        let ongoingTab = app.buttons["Pågår"]
-        XCTAssert(ongoingTab.waitForExistence(timeout: 4))
-        ongoingTab.tap()
 
         let stop = app.buttons["Stoppa Jämför tågbiljetter till Göteborg"]
         XCTAssert(stop.waitForExistence(timeout: 4))
@@ -417,11 +410,47 @@ import XCTest
     func testChatDetails() {
         app.launchArguments = ["-demo", "-kod", "-klockan", "12"]
         app.launch()
-        XCTAssert(app.buttons["Kopiera kod"].waitForExistence(timeout: 6))
-        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "swift.org")).firstMatch.waitForExistence(timeout: 4))
-        sleep(1)
-        shot("29-kod-och-lank")
-        app.buttons["Kopiera kod"].tap()
-        XCTAssert(app.buttons["Kod kopierad"].waitForExistence(timeout: 4))
+        XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "swift.org")).firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Kopiera kod"].exists)
+        XCTAssert(app.buttons["Kopiera"].exists)
+        shot("29-enkel-text-och-lank")
+    }
+
+    func testBotsAndSearch() {
+        app.launchArguments = ["-demo", "-lang", "-bottar", "-klockan", "18.6"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        field.tap()
+        app.typeText("Mitt utkast")
+        app.buttons["Bottar"].tap()
+        let nova = app.buttons["Nova"]
+        XCTAssert(nova.waitForExistence(timeout: 4))
+        keyboard(false, "Stranden ska ha hela skärmen")
+        XCTAssertTrue(app.buttons["Bottar"].isSelected)
+        shot("38-bottar")
+        nova.tap()
+        XCTAssert(app.buttons["Alla bottar"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["Sista svaret i chatten."].exists)
+        shot("39-bot")
+        app.buttons["Alla bottar"].tap()
+        XCTAssert(nova.waitForExistence(timeout: 4))
+        app.swipeRight()
+        XCTAssert(app.buttons["Min väderapp"].waitForExistence(timeout: 4))
+        app.swipeLeft()
+        XCTAssert(nova.waitForExistence(timeout: 4))
+        app.buttons["Chatt"].tap()
+        XCTAssert(last.waitForExistence(timeout: 4))
+        XCTAssertEqual(field.value as? String, "Mitt utkast")
+        app.buttons["Meny"].tap()
+        let search = app.buttons["Sök i chattar"]
+        XCTAssert(search.waitForExistence(timeout: 4))
+        search.tap()
+        let input = app.textFields["chattsok"]
+        XCTAssert(input.waitForExistence(timeout: 4))
+        input.tap()
+        input.typeText("Rom")
+        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Rom i mars")).firstMatch.exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Matteprovet")).firstMatch.exists)
+        shot("40-sok")
     }
 }

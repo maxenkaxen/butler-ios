@@ -19,6 +19,26 @@ import XCTest
         XCTAssertEqual(Daylight.at(12).view, 0)
     }
 
+    func testBeachAppearsOnlyInBotDirectory() {
+        let light = Daylight.at(18.6)
+        var camera = Camera()
+        let beach = SkyScene(place: .beach)
+        camera.jump(to: SkyScene(place: .code, working: true), light: light)
+        camera.move(to: beach, light: light, seconds: 0.1)
+        XCTAssertGreaterThan(camera.shore.value, 0)
+        XCTAssertLessThan(camera.shore.value, 1)
+        camera.jump(to: beach, light: light)
+        XCTAssertEqual(camera.shore.value, 1)
+        XCTAssertEqual(camera.northern.value, 0)
+        XCTAssertEqual(camera.energy.value, 0)
+        XCTAssertTrue(camera.resting(at: beach, light: light))
+        XCTAssertEqual(SkyScene(place: .beach, menu: 1).shore, 0)
+        for place: SkyScene.Place in [.voice, .chat, .code, .new] {
+            camera.jump(to: SkyScene(place: place), light: light)
+            XCTAssertEqual(camera.shore.value, 0)
+        }
+    }
+
     func testCodeHasItsOwnSkyAndReturnsToChat() {
         let scene = SkyScene(place: .code)
         let light = Daylight.at(12)

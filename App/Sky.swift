@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Vart kameran tittar. Alla lägen delar samma himmel, så att den kan åka mellan dem.
 struct SkyScene: Equatable {
-    enum Place { case chat, new, voice, code }
+    enum Place { case chat, new, voice, code, beach }
     var place = Place.chat
     /// Staden i chatten. Nil är huvudchatten, där himlen ligger över havet.
     var city: City?
@@ -16,6 +16,7 @@ struct SkyScene: Equatable {
     /// Sant när Butlern tänker i Chatt. Då andas horisonten med en varm glöd.
     var thinking = false
 
+    var shore: Double { place == .beach ? 1 - menu : 0 }
     var northern: Double { place == .code ? 1 : 0 }
     var energy: Double {
         if place == .code { return working ? 1 : 0 }
@@ -28,6 +29,7 @@ struct SkyScene: Equatable {
         let here: Double = switch place {
         case .new: 0.98
         case .voice: 1.10
+        case .beach: 0.105
         case .code: typing ? 0.02 : 0.27
         case .chat: city == nil ? 0.50 + ((typing ? 0.03 : 0.245) - 0.50) * Double(light.view) : typing ? -0.03 : 0.134
         }
@@ -57,6 +59,7 @@ struct Camera {
     var pan = Axis(value: 0)
     var dim = Axis(value: 0.35)
     var northern = Axis(value: 0)
+    var shore = Axis(value: 0)
     var energy = Axis(value: 0)
 
     mutating func move(to scene: SkyScene, light: Daylight, seconds: Double) {
@@ -74,6 +77,7 @@ struct Camera {
             pan.follow(scene.pan, pace: pace, dt)
             dim.follow(scene.dim, pace: pace, dt)
             northern.follow(scene.northern, pace: 10, dt)
+            shore.follow(scene.shore, pace: 10, dt)
             energy.follow(scene.energy, pace: energyPace, dt)
             left -= dt
         }
@@ -84,6 +88,7 @@ struct Camera {
         pan = Axis(value: scene.pan)
         dim = Axis(value: scene.dim)
         northern = Axis(value: scene.northern)
+        shore = Axis(value: scene.shore)
         energy = Axis(value: scene.energy)
     }
 
@@ -92,7 +97,7 @@ struct Camera {
     func resting(at scene: SkyScene, light: Daylight) -> Bool {
         abs(pitch.value - scene.pitch(light)) < 0.001 && abs(pan.value - scene.pan) < 0.001 &&
             abs(pitch.speed) < 0.001 && abs(northern.value - scene.northern) < 0.001 &&
-            abs(energy.value - scene.energy) < 0.001
+            abs(shore.value - scene.shore) < 0.001 && abs(energy.value - scene.energy) < 0.001
     }
 }
 
@@ -117,9 +122,22 @@ struct SkyView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MTKView, context: Context) {
+        let active = phase == .active
+        let changed = context.coordinator?.scene != scene || context.coordinator?.still != still
+        let resumed = context.coordinator?.active != true && active
         context.coordinator?.scene = scene
         context.coordinator?.still = still
-        view.isPaused = phase == .background
+        context.coordinator?.active = active
+        view.enableSetNeedsDisplay = still
+        view.isPaused = !active || still
+        context.coordinator?.clock(for: view, enabled: active && still)
+        if active, still, changed || resumed { view.setNeedsDisplay() }
+    }
+
+    static func dismantleUIView(_ view: MTKView, coordinator: SkyRenderer?) {
+        coordinator?.clock(for: view, enabled: false)
+        view.isPaused = true
+        view.delegate = nil
     }
 }
 
@@ -141,6 +159,28 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
     var scene = SkyScene()
     var still = false
+    var active = true
+    private weak var stillView: MTKView?
+    private var daylightTimer: Task<Void, Never>?
+
+    /// En stillbild behöver bara förnyas när scenen eller dagsljuset ändras.
+    func clock(for view: MTKView, enabled: Bool) {
+        guard enabled else {
+            daylightTimer?.cancel()
+            daylightTimer = nil
+            stillView = nil
+            return
+        }
+        stillView = view
+        guard daylightTimer == nil else { return }
+        daylightTimer = Task { [weak view] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard let view else { return }
+                view.setNeedsDisplay()
+            }
+        }
+    }
     private let queue: MTLCommandQueue
     private let airPass: MTLRenderPipelineState
     private let townPass: MTLRenderPipelineState
@@ -182,11 +222,13 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         super.init()
     }
 
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        if active && still { view.setNeedsDisplay() }
+    }
 
     func draw(in view: MTKView) {
         let size = view.drawableSize
-        guard size.width > 8, size.height > 8, let target = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+        guard active, size.width > 8, size.height > 8, let target = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let commands = queue.makeCommandBuffer() else { return }
         let now = CACurrentMediaTime()
         let values = step(now, size: size)
@@ -199,7 +241,8 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         let glow = (camera?.energy.value ?? 0) > 0.01 && scene.place != .code
         let info = ProcessInfo.processInfo
         let tired = info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let pace = still ? 10 : (moving || nova) ? (tired ? 60 : 120) : glow ? (tired ? 30 : 60) : tired ? 15 : 30
+        guard !still else { return }
+        let pace = (moving || nova) ? (tired ? 60 : 120) : glow ? (tired ? 30 : 60) : tired ? 15 : 30
         if view.preferredFramesPerSecond != pace { view.preferredFramesPerSecond = pace }
     }
 
@@ -216,21 +259,24 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         self.camera = camera
 
         if let city = scene.city { load(city) }
-        if scene.city != shown, shown == nil || presence < 0.02 || camera.aboveTown {
+        if scene.city != shown, still || shown == nil || presence < 0.02 || camera.aboveTown {
             shown = scene.city
             presence = 0
         }
         let ready = shown.map { towns[$0] != nil } ?? false
         let wanted: Float = shown != nil && shown == scene.city && ready ? 1 : 0
-        presence += (wanted - presence) * Float(1 - exp(-7 * min(0.25, seconds)))
+        if still { presence = wanted }
+        else { presence += (wanted - presence) * Float(1 - exp(-7 * min(0.25, seconds))) }
 
         var values = Values()
         values.view = SIMD4(Float(size.width), Float(size.height), Float(still ? 300 : now - began), Float(camera.pitch.value))
         let north = Float(camera.northern.value)
         let energy = Float(camera.energy.value)
-        values.look = SIMD4(Float(camera.pan.value), Float(camera.dim.value), ready ? presence * (1 - north) : 0, shown?.ground ?? 0)
+        let shore = Float(camera.shore.value)
+        let town = ready ? presence * (1 - north) * (1 - shore) : 0
+        values.look = SIMD4(Float(camera.pan.value), Float(camera.dim.value), town, shown?.ground ?? 0)
         values.mood = SIMD4(light.night + (1 - light.night) * north, light.glow, north, energy)
-        values.zenith = SIMD4(light.zenith, 0)
+        values.zenith = SIMD4(light.zenith, shore)
         values.middle = SIMD4(light.middle, 0)
         values.horizon = SIMD4(light.horizon, 0)
         values.lit = SIMD4(light.lit, 0)
@@ -282,6 +328,7 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
             // Varje stad tar ungefär 16 MB, så bara den som syns och den nya är kvar.
             towns = towns.filter { $0.key == shown }
             towns[city] = texture
+            if scene.city == city { stillView?.setNeedsDisplay() }
         }
     }
 

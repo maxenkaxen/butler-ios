@@ -87,12 +87,14 @@ struct BotFigureView: View {
     var expression: BotExpression = .idle
     var size: CGFloat = 44
     var animated: Bool = false
+    var delay: Double = 0
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         if animated && !still {
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-                figure(at: timeline.date.timeIntervalSinceReferenceDate)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: phase != .active)) { timeline in
+                figure(at: timeline.date.timeIntervalSinceReferenceDate + delay)
             }
         } else {
             figure(at: 0)

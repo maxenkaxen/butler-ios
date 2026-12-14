@@ -47,10 +47,7 @@ final class CallAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDeleg
         synth.delegate = self
     }
 
-    func play(_ reply: CallReply, progress: @escaping (Double, Bool) -> Void, done: @escaping () -> Void) throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
-        try session.setActive(true)
+    func play(_ reply: CallReply, progress: @escaping (Double, Bool) -> Void, done: @escaping () -> Void) {
         words = reply.text
         self.progress = progress
         finished = done
@@ -104,7 +101,6 @@ final class CallAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDeleg
         player?.stop()
         player = nil
         level.set(0)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func complete() {

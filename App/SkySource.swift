@@ -288,11 +288,100 @@ static float4 supernova(constant Values &v, float2 u, float time) {
     return float4(c, mix(0.55, 0.90, reveal));
 }
 
+// Bottarnas vik. En lugn yta bakom namnen, sedan uddar, glitter och vatten som drar sig tillbaka.
+static float4 strand(float2 u, float aspect, float t, float night, float dusk) {
+    float x = u.x;
+    float y = u.y - 0.404;
+    float sunX = 0.714;
+    float dx = (x - sunX) * aspect;
+    float dy = y - (0.057 + 0.025 * night);
+    float radius = sqrt(dx * dx + dy * dy);
+    float3 skyTop = mix(float3(0.078, 0.295, 0.489), float3(0.042, 0.065, 0.166), night);
+    float3 skyBand = mix(float3(0.32, 0.604, 0.738), float3(0.135, 0.205, 0.39), night);
+    float3 blush = mix(float3(0.995, 0.812, 0.625), float3(0.52, 0.425, 0.59), night);
+    float3 lamp = mix(float3(1.0, 0.807, 0.48), float3(0.69, 0.86, 1.0), night);
+    skyBand = mix(skyBand, float3(0.56, 0.436, 0.621), dusk * 0.64);
+    blush = mix(blush, float3(1.0, 0.55, 0.34), dusk * 0.85);
+
+    if (y >= 0.0) {
+        float3 c = mix(blush, skyBand, ramp(0.0, 0.178, y));
+        c = mix(c, skyTop, ramp(0.115, 0.54, y));
+        c += lamp * exp(-radius * 10.2) * mix(0.36, 0.20, night);
+        c += lamp * exp(-radius * 45.0) * 0.32;
+        float disc = mix(0.022, 0.017, night);
+        c = mix(c, mix(float3(1.24, 1.21, 1.078), float3(0.95, 0.99, 1.08), night), 1.0 - ramp(disc - 0.0007, disc + 0.0007, radius));
+        // Tunna vindstrak och soldis, lagre och tatare nara horisonten.
+        float2 loc = float2(2.6 * x + 0.012 * t, 19.0 * y + 0.42 * x);
+        float mist = layers5(loc + 0.83 * layers3(loc * 1.55 + t * 0.003));
+        float haze = ramp(0.49, 0.84, mist) * ramp(0.012, 0.09, y) * (1.0 - ramp(0.15, 0.38, y));
+        c = mix(c, mix(float3(1.0, 0.91, 0.82), float3(0.46, 0.53, 0.76), night), 0.40 * haze);
+        // Tva disiga uddar med en smal ljus rand vid vattnet.
+        float hill = layers5(float2(9.0 * x, 8.3));
+        float ridge = (0.034 + 0.051 * hill) * (1.0 - ramp(-0.02, 0.42, x)) + 0.054 * hill * ramp(0.85, 1.04, x);
+        float bluff = (0.024 + 0.041 * layers5(float2(14.0 * x, 5.6))) * (1.0 - ramp(-0.08, 0.26, x));
+        if (ridge > 0.0007) c = mix(c, mix(skyTop, blush, 0.48 + 0.13 * hill), 1.0 - ramp(ridge - 0.0006, ridge + 0.0006, y));
+        if (bluff > 0.0007) c = mix(c, mix(skyTop, blush, 0.21 + 0.1 * hill), 1.0 - ramp(bluff - 0.0006, bluff + 0.0006, y));
+        float stars = ramp(0.11, 0.31, y) * (1.0 - haze);
+        return float4(c, 1.0 - stars);
+    }
+
+    float z = -y;
+    float distanceScale = 1.0 / (0.05 + z);
+    float2 sea = float2((x - 0.5) * aspect * distanceScale, 0.8 * distanceScale);
+    float ripple = noise(sea * float2(8.4, 17.0) + float2(t * 0.24, t * 0.88));
+    float ripple2 = noise(sea * float2(20.0, 46.0) + float2(-t * 0.52, t * 1.7));
+    float swell = layers3(sea * float2(1.2, 2.4) + float2(t * 0.05, t * 0.15));
+    float w = 0.58 * ripple + 0.42 * ripple2 - 0.5;
+    float3 deep = mix(float3(0.063, 0.361, 0.505), float3(0.065, 0.138, 0.27), night);
+    float3 shallows = mix(float3(0.196, 0.735, 0.744), float3(0.092, 0.342, 0.455), night);
+    float3 surf = mix(float3(0.975, 1.0, 0.976), float3(0.65, 0.815, 0.972), night);
+    float3 water = mix(deep, shallows, ramp(0.013, 0.206, z + 0.061 * (swell - 0.5)));
+    float inlet = (1.0 - ramp(0.05, 0.38, x + 0.07 * w)) + 0.55 * ramp(0.86, 1.0, x + 0.06 * w);
+    water += (w * 0.22 + 0.13 * (swell - 0.5)) * (1.0 - 0.46 * night);
+    water = mix(water, blush, exp(-z * 29.0) * (0.68 + 0.45 * w));
+    water = mix(water, mix(skyTop, blush, 0.32), inlet * 0.87 * exp(-z * 40.0));
+    // Strimman av ljus breddas i forgrunden och bryts upp i korta reflexer.
+    float litX = dx + z * (0.11 * w + 0.07 * (swell - 0.5));
+    float glint = exp(-abs(litX) / (0.011 + 0.21 * z));
+    water += lamp * glint * (0.22 + 1.55 * ramp(-0.04, 0.35, w)) * exp(-z * 6.4);
+    water += surf * ramp(0.32, 0.48, w) * 0.36;
+
+    // En sned strandlinje med tre mjuka branningar, tunn skumkant och en vat spegel i sanden.
+    float coast = 0.201 + 0.094 * x + 0.014 * sin(x * 5.2 + 0.4) + 0.008 * noise(float2(7.5 * x, 3.8));
+    float flow = 0.019 * sin(1.12 * t + 2.1 * x) + 0.006 * sin(2.09 * t - 5.6 * x);
+    float wrinkle = layers3(float2(10.0 * x + 0.16 * t, 28.0 * z - t * 0.57));
+    float edge = coast + flow + (wrinkle - 0.5) * 0.019 - z;
+    float3 sand = mix(float3(0.941, 0.778, 0.593), float3(0.293, 0.29, 0.391), night);
+    float3 shore = mix(sand, blush, 0.25 * dusk);
+    float grit = noise(float2(x * 326.0, z * 512.0));
+    shore += (grit - 0.5) * 0.045 + 0.046 * (noise(float2(x * 8.5, z * 33.0)) - 0.5);
+    float wet = ramp(-0.095, -0.003, coast - z + 0.2 * flow + 0.014 * (wrinkle - 0.5));
+    float3 reflection = mix(skyBand, blush, 0.5 + 0.34 * glint) + lamp * 0.31 * glint;
+    shore = mix(shore, reflection * 0.92, wet * 0.86);
+    water = mix(water, mix(shore, shallows, 0.36), 1.0 - ramp(0.0, 0.068, edge));
+
+    float breakers = 0.0;
+    for (int i = 1; i <= 3; i++) {
+        float k = float(i);
+        float dist = coast - z - 0.052 * k + 0.004 * k * k;
+        dist += 0.012 * sin(t * 1.13 + x * 3.3 - k * 2.45) + 0.009 * (wrinkle - 0.5) + 0.003 * w;
+        float lace = exp(-abs(dist) * (162.0 + k * 62.0));
+        breakers += lace * (0.42 + 0.48 * w) * (1.05 - 0.19 * k);
+    }
+    water = mix(water, surf, saturate(breakers));
+    float2 foamAt = float2(79.0 * x + 0.25 * t, 170.0 * edge + t * 0.65);
+    float foam = layers3(foamAt + 1.3 * wrinkle);
+    float rim = edge + (foam - 0.5) * 0.006;
+    float3 c = mix(shore, water, ramp(-0.0016, 0.002, rim));
+    c *= 1.0 - 0.16 * exp(-abs(rim + 0.0026) * 420.0);
+    float froth = (1.0 - ramp(0.0, 0.008 + 0.009 * wrinkle, rim)) * ramp(-0.002, 0.001, rim);
+    froth += ramp(0.5, 0.78, foam) * ramp(0.0, 0.005, edge) * (1.0 - ramp(0.006, 0.035, edge));
+    c = mix(c, surf, saturate(froth * (0.54 + 0.83 * foam)));
+    return float4(c, 1.0);
+}
+
 // Luften, molnen och havet. Alfa ar hur mycket moln som skymmer stjarnorna.
-fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
-    float2 size = floor(v.view.xy * 0.42);
-    float2 u = float2(in.position.x / size.x, 1.0 - in.position.y / size.y);
-    float time = v.view.z;
+static float4 weather(constant Values &v, float2 u, float time) {
     float3 d = ray(v, u);
     if (v.mood.z > 0.999) return supernova(v, u, time);
     float e = max(d.y, 0.0);
@@ -328,6 +417,16 @@ fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
     }
     if (v.mood.z > 0.001) return mix(float4(c, cover), supernova(v, u, time), v.mood.z);
     return float4(c, cover);
+}
+
+fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
+    float2 size = max(float2(8.0), floor(v.view.xy * 0.42));
+    float2 u = float2(in.position.x / size.x, 1.0 - in.position.y / size.y);
+    float shore = saturate(v.zenith.w);
+    if (shore < 0.001) return weather(v, u, v.view.z);
+    float4 beach = strand(u, v.view.x / v.view.y, v.view.z, v.mood.x, v.mood.y);
+    if (shore > 0.999) return beach;
+    return mix(weather(v, u, v.view.z), beach, shore);
 }
 
 // Stjarnorna, staden och nedtoningen bakom texten.

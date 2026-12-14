@@ -2,60 +2,71 @@ import ActivityKit
 import UIKit
 import UserNotifications
 
-/// Flyttar turen upp i Dynamic Island när Max lämnar appen mitt i ett svar.
-///
-/// iOS låter appen köra ungefär en halv minut till. Efter det står orden stilla, men systemet håller kvar en
-/// förfrågan till servern och väcker appen när svaret finns.
+/// Länken och rubriken följer varje enskild hämtning, även när iOS startar om appen.
+struct ReplyTarget: Codable, Equatable, Sendable {
+    let chat: String
+    var isCode = false
+    var title = "Butlern"
+
+    var link: String { "butlern://\(isCode ? "code" : "chat")/\(chat)" }
+    var description: String? {
+        guard let data = try? JSONEncoder().encode(self) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func decode(_ value: String?) -> ReplyTarget? {
+        guard let value else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: Data(value.utf8))
+    }
+}
+
+private extension ButlernActivity {
+    var target: ReplyTarget { ReplyTarget(chat: chat, isCode: isCode, title: badgeTitle) }
+}
+
 @MainActor
 final class Island {
     static let shared = Island()
-
     private var ticker: Task<Void, Never>?
-    private var closing: Task<Void, Never>?
+    private var closing: [String: Task<Void, Never>] = [:]
+    private var updates: [String: Task<Void, Never>] = [:]
     private var time = UIBackgroundTaskIdentifier.invalid
     private var expired: (() -> Void)?
-    private var activeTitle = "Butlern"
-    private var activeLink: String?
-    /// Hindrar att samma svar ger dubbla notiser om både SSE och bakgrundshämtningen hinner fram.
-    private var lastDelivered: (text: String, at: Date)?
+    private var current: ReplyTarget?
 
-    private var activity: Activity<ButlernActivity>? {
+    private func activity(for target: ReplyTarget) -> Activity<ButlernActivity>? {
         Activity<ButlernActivity>.activities.first {
-            ($0.activityState == .active || $0.activityState == .stale) && $0.content.state.answer == nil
+            $0.attributes.target.link == target.link && ($0.activityState == .active || $0.activityState == .stale)
         }
     }
 
-    /// Måste göras innan appen har försvunnit (eller via LiveActivityIntent i bakgrunden).
     func start(chat: String, doing: String?, since: Date, server: Server?, title: String? = nil, kind: String? = nil, prompt: String? = nil) {
-        lastDelivered = nil
         let cleanPrompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines)
         let shortPrompt = cleanPrompt.flatMap { $0.isEmpty ? nil : ($0.count > 90 ? String($0.prefix(87)) + "…" : $0) }
         let attrs = ButlernActivity(chat: chat, since: since, kind: kind, title: title, prompt: shortPrompt)
-        activeTitle = attrs.badgeTitle
-        activeLink = attrs.link?.absoluteString
-        if let server {
-            let req = kind == "code" ? server.codeAnswerRequest(chat) : server.answerRequest(chat)
-            AnswerWaiter.shared.wait(request: req)
-        }
-        let finished = Activity<ButlernActivity>.activities.filter { $0.content.state.answer != nil }
-        if !finished.isEmpty {
-            Task { for old in finished { await old.end(nil, dismissalPolicy: .immediate) } }
-        }
-        guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let target = attrs.target
+        if prompt == nil, !attrs.isImage { current = target }
+        if let server { AnswerWaiter.shared.wait(for: target, on: server) }
+
+        let old = activity(for: target)
+        if let old, old.content.state.answer == nil, updates[target.link] == nil { return }
+        closing.removeValue(forKey: target.link)?.cancel()
+        updates.removeValue(forKey: target.link)?.cancel()
+        if let old { Task { await old.end(nil, dismissalPolicy: .immediate) } }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = ButlernActivity.ContentState(doing: doing ?? "Tänker", pose: 0, answer: nil)
         _ = try? Activity.request(attributes: attrs, content: ActivityContent(state: state, staleDate: nil))
     }
 
-    /// Håller ön levande så länge iOS tillåter. doing frågas varje sekund.
     func carry(doing: @escaping () -> String?, expired: @escaping () -> Void) {
-        guard activity != nil else { return expired() }
+        guard let current, let activity = activity(for: current) else { return expired() }
         self.expired = expired
         stayAwake()
         ticker?.cancel()
         ticker = Task {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, let activity, activity.content.state.answer == nil else { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard activity.content.state.answer == nil else { return }
                 var state = activity.content.state
                 state.pose += 1
                 if let doing = doing() { state.doing = doing }
@@ -64,50 +75,59 @@ final class Island {
         }
     }
 
-    /// Svaret kommer antingen från appens egen anslutning eller från förfrågan som systemet höll i. Det första gäller.
-    /// Ger alltid exakt EN avisering: antingen Dynamic Island (om aktiv) eller en lokal notis (om ön saknas).
-    func answer(_ text: String) {
-        guard UIApplication.shared.applicationState != .active, closing == nil else { return }
+    /// Samma svar kan komma både från appen och från iOS. Bara den första leveransen aviserar.
+    @discardableResult
+    func answer(_ text: String, for target: ReplyTarget) -> Task<Void, Never>? {
+        let key = target.link
+        if let sent = updates[key] { return sent }
+        guard UIApplication.shared.applicationState != .active else { return nil }
         let body = text.count > 260 ? text.prefix(257).trimmingCharacters(in: .whitespacesAndNewlines) + "…" : text
-        if let last = lastDelivered, last.text == body, Date().timeIntervalSince(last.at) < 15 { return }
-        lastDelivered = (body, Date())
-        AnswerWaiter.shared.cancel()
-        if let activity {
-            guard activity.content.state.answer == nil else { return }
-            ticker?.cancel()
-            stayAwake()
-            var state = activity.content.state
-            state.answer = body
-            let title = activeTitle
-            closing = Task {
-                // Aviseringen är det som öppnar ön — ingen extra lokal notis behövs då.
-                await activity.update(ActivityContent(state: state, staleDate: nil), alertConfiguration: AlertConfiguration(title: "\(title)", body: "\(body)", sound: .default))
-                try? await Task.sleep(for: .seconds(12))
-                guard !Task.isCancelled else { return }
-                await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: .after(.now + 30 * 60))
-                closing = nil
-                rest()
+        let live = activity(for: target)
+        guard live?.content.state.answer == nil else { return nil }
+        if current?.link == key { ticker?.cancel() }
+        let job = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            let errand = Errand()
+            defer { errand.end() }
+            guard let live else {
+                await LocalAlerts.notify(title: target.title, body: body, link: key)
+                if self.current?.link == key { self.rest() }
+                return
             }
-        } else {
-            LocalAlerts.notify(title: activeTitle, body: body, link: activeLink)
+            var state = live.content.state
+            state.answer = body
+            let content = ActivityContent(state: state, staleDate: nil)
+            let title = live.attributes.badgeTitle
+            await live.update(content, alertConfiguration: AlertConfiguration(title: "\(title)", body: "\(body)", sound: .default))
+            guard !Task.isCancelled else { return }
+            self.stayAwake()
+            self.closing[key] = Task {
+                do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                await live.end(content, dismissalPolicy: .after(.now + 30 * 60))
+                guard !Task.isCancelled else { return }
+                self.closing[key] = nil
+                if self.closing.isEmpty, self.ticker == nil || self.ticker?.isCancelled == true { self.rest() }
+            }
         }
+        updates[key] = job
+        return job
     }
 
-    /// Servern gav inget svar. Utan det här skulle ön stå kvar på "Tänker".
-    func lost() {
-        guard UIApplication.shared.applicationState != .active, let activity, activity.content.state.answer == nil, closing == nil else { return }
-        ticker?.cancel()
-        var state = activity.content.state
+    func lost(_ target: ReplyTarget) -> Task<Void, Never>? {
+        guard UIApplication.shared.applicationState != .active, updates[target.link] == nil,
+              let live = activity(for: target), live.content.state.answer == nil else { return nil }
+        if current?.link == target.link { ticker?.cancel() }
+        var state = live.content.state
         state.doing = "Öppna appen för mer"
-        Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
+        return Task { await live.update(ActivityContent(state: state, staleDate: nil)) }
     }
 
-    /// Max är tillbaka i appen.
     func clear() {
-        ticker?.cancel()
-        closing?.cancel()
-        closing = nil
-        lastDelivered = nil
+        for task in closing.values { task.cancel() }
+        for task in updates.values { task.cancel() }
+        closing.removeAll()
+        updates.removeAll()
+        current = nil
         AnswerWaiter.shared.cancel()
         let old = Activity<ButlernActivity>.activities
         if !old.isEmpty { Task { for activity in old { await activity.end(nil, dismissalPolicy: .immediate) } } }
@@ -149,48 +169,83 @@ final class AnswerWaiter: NSObject, URLSessionDownloadDelegate {
         return URLSession(configuration: config, delegate: self, delegateQueue: .main)
     }()
 
-    private struct Reply: Decodable { let text: String? }
+    private struct Reply: Decodable { let id: Int?; let text: String? }
+    private var pending: [Task<Void, Never>] = []
+    private var latest: [String: Int] = [:]
+    private var generation = 0
 
-    func wait(for chat: String, on server: Server) {
-        wait(request: server.answerRequest(chat))
-    }
-
-    func wait(request: URLRequest) {
-        session.getAllTasks { [session] old in
-            old.forEach { $0.cancel() }
-            session.downloadTask(with: request).resume()
+    /// Starta direkt, innan en genväg hinner avslutas. Andra frågor ska fortsätta vänta.
+    @MainActor func wait(for target: ReplyTarget, on server: Server) {
+        let request = target.isCode ? server.codeAnswerRequest(target.chat) : server.answerRequest(target.chat)
+        let task = session.downloadTask(with: request)
+        task.taskDescription = target.description
+        latest[target.link] = task.taskIdentifier
+        task.resume()
+        let identifier = task.taskIdentifier
+        session.getAllTasks { tasks in
+            for other in tasks where other.taskIdentifier < identifier && ReplyTarget.decode(other.taskDescription)?.link == target.link {
+                other.cancel()
+            }
         }
     }
 
-    func cancel() {
-        session.getAllTasks { $0.forEach { $0.cancel() } }
+    @MainActor func cancel() {
+        generation += 1
+        pending.removeAll()
+        latest.removeAll()
+        let ticket = generation
+        session.getAllTasks { [weak self] tasks in
+            Task { @MainActor in
+                guard let self, self.generation == ticket else { return }
+                for task in tasks {
+                    if let target = ReplyTarget.decode(task.taskDescription), self.latest[target.link] == task.taskIdentifier { continue }
+                    task.cancel()
+                }
+            }
+        }
     }
 
-    /// Kopplar ihop appen med förfrågan igen om iOS har startat om den.
     func reconnect(_ handled: @escaping () -> Void) {
         self.handled = handled
         _ = session
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200,
-              let data = try? Data(contentsOf: location),
-              let text = (try? JSONDecoder().decode(Reply.self, from: data))?.text, !text.isEmpty
-        else {
-            MainActor.assumeIsolated { Island.shared.lost() }
-            return
+    @MainActor private func finish(_ task: URLSessionTask, reply: Reply?) {
+        guard let target = ReplyTarget.decode(task.taskDescription) else { return }
+        if let newer = latest[target.link], newer != task.taskIdentifier { return }
+        let update: Task<Void, Never>?
+        if let text = reply?.text, !text.isEmpty {
+            update = Island.shared.answer(RichText.plain(text), for: target)
+        } else if reply?.id != nil {
+            update = Island.shared.answer("Du fick en bilaga", for: target)
+        } else {
+            update = Island.shared.lost(target)
         }
-        MainActor.assumeIsolated { Island.shared.answer(text) }
+        if let update { pending.append(update) }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        var reply: Reply?
+        if (downloadTask.response as? HTTPURLResponse)?.statusCode == 200, let data = try? Data(contentsOf: location) {
+            reply = try? JSONDecoder().decode(Reply.self, from: data)
+        }
+        MainActor.assumeIsolated { finish(downloadTask, reply: reply) }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, (error as? URLError)?.code != .cancelled else { return }
-        MainActor.assumeIsolated { Island.shared.lost() }
+        MainActor.assumeIsolated { finish(task, reply: nil) }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        handled?()
+        let complete = handled
         handled = nil
+        let work = pending
+        pending.removeAll()
+        Task { @MainActor in
+            for job in work { await job.value }
+            complete?()
+        }
     }
 }
 
@@ -206,9 +261,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        if let raw = response.notification.request.content.userInfo["link"] as? String, let url = URL(string: raw) {
-            NotificationCenter.default.post(name: .butlerOpenLink, object: url)
+        let raw = response.notification.request.content.userInfo["link"] as? String
+        Task { @MainActor in
+            if let raw, let url = URL(string: raw) { LocalAlerts.open(url) }
+            completionHandler()
         }
-        completionHandler()
     }
 }

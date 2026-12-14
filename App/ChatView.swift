@@ -8,9 +8,7 @@ struct ChatView: View {
     let keyboard: Bool
     var keyboardLift: CGFloat = 0
     private let voice = Voice.shared
-    @State private var draft = ""
-    /// Bilderna som ska med i nästa meddelande.
-    @State private var photos: [Photo] = []
+    @State private var importTarget: ChatDraft?
     @State private var picking = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var importing = false
@@ -30,20 +28,21 @@ struct ChatView: View {
     @State private var field: CGRect = .zero
     @State private var composerHeight: CGFloat = 80
     @State private var fieldHeight: CGFloat = 80
-    /// Hur mycket skärmen följer fingret när Max sveper mellan Chatt och Kod.
+    /// Hur mycket skärmen följer fingret vid ett sidbyte.
     @State private var screenDrag: CGFloat = 0
     @FocusState private var typing: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var still
 
     private static let glide = Animation.smooth(duration: 0.45)
-    private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var photos: [Photo] { chat.draft.photos }
+    private var text: String { chat.draft.text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var ready: Bool { !text.isEmpty || !photos.isEmpty }
     private static let most = 4
     private var listening: Bool { voice.inCall || voice.state == .listening }
     private var online: Bool { phase != .background || chat.holding }
 
-    var body: some View {
+    private var conversationStage: some View {
         stage
             .onChange(of: listening, initial: true) {
                 guard listening else { return }
@@ -54,14 +53,14 @@ struct ChatView: View {
             .onChange(of: voice.leftover) {
                 guard let note = voice.leftover else { return }
                 if let id = note.project { chat.code.dictate(note.words, to: id) }
-                else { draft = draft.isEmpty ? note.words : draft + " " + note.words }
+                else { chat.draft.append(note.words) }
                 voice.leftover = nil
             }
             .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
             .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
             .onChange(of: chat.screen) {
                 Haptics.tap()
-                if chat.screen == .code {
+                if !chat.conversation {
                     chat.leaveCurrentThreadForAutoTitle()
                     typing = false
                     Speaker.shared.stop()
@@ -71,6 +70,13 @@ struct ChatView: View {
                 Haptics.tap()
                 if chat.showOngoing { chat.leaveCurrentThreadForAutoTitle() }
             }
+    }
+
+    var body: some View {
+        conversationStage
+            .sheet(isPresented: Binding<Bool>(get: { chat.creatingBot }, set: { chat.creatingBot = $0 })) {
+                BotEditorSheet(chat: chat, existing: nil)
+            }
             .sheet(item: Binding<BotProfile?>(get: { chat.editingBot }, set: { chat.editingBot = $0 })) { bot in
                 BotEditorSheet(chat: chat, existing: bot)
             }
@@ -78,13 +84,11 @@ struct ChatView: View {
                 ongoingSheet
             }
             .onChange(of: chat.visit) {
-                draft = ""
-                photos = []
                 Speaker.shared.stop()
                 arrived = false
                 place = ScrollPosition(edge: .bottom)
                 newest = true
-                typing = chat.open == nil && !chat.demo
+                typing = chat.conversation && chat.open == nil && !chat.demo
             }
             .onChange(of: phase, initial: true) {
                 if phase == .inactive, voice.inCall, voice.state != .connecting { voice.pauseCall() }
@@ -103,7 +107,7 @@ struct ChatView: View {
 
     private var stage: some View {
         ZStack {
-            if chat.screen == .chat {
+            if chat.conversation {
                 messages
                     .id(chat.visit)
                     .animation(.smooth(duration: 0.25), value: chat.visit)
@@ -112,22 +116,33 @@ struct ChatView: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
                     }
                     .offset(x: screenDrag)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .transition(still ? AnyTransition.opacity : .move(edge: chat.botThread ? .trailing : .leading).combined(with: .opacity))
+            } else if chat.botDirectory {
+                BotsView(chat: chat)
+                    .offset(x: screenDrag)
+                    .transition(still ? AnyTransition.opacity : .move(edge: .trailing).combined(with: .opacity))
             } else {
                 CodeView(chat: chat, workspace: chat.code, keyboard: keyboard, keyboardLift: keyboardLift)
                     .offset(x: screenDrag)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(still ? AnyTransition.opacity : .move(edge: chat.previousScreen == .bots ? .leading : .trailing).combined(with: .opacity))
             }
         }
         .clipped()
         .animation(still ? nil : .snappy(duration: 0.32), value: chat.screen)
         .gesture(ScreenPan(screen: chat.screen, enabled: !chat.menuOpen && Voice.shared.state == .off) { moved in
-            let clamped = chat.screen == .chat ? min(0, moved) : max(0, moved)
-            screenDrag = clamped * 0.35
+            guard !still else { return }
+            switch chat.screen {
+            case .chat: screenDrag = min(0, moved) * 0.35
+            case .code: screenDrag = moved * 0.35
+            case .bots: screenDrag = max(0, moved) * 0.35
+            }
         } ended: { moved, speed in
             let next = ScreenPan.target(from: chat.screen, moved: moved, speed: speed)
-            withAnimation(.snappy(duration: 0.32)) {
-                chat.screen = next
+            withAnimation(still ? nil : .snappy(duration: 0.32)) {
+                if next != chat.screen {
+                    if chat.screen == .bots, chat.botThread { chat.backToBots() }
+                    else { chat.select(next) }
+                }
                 screenDrag = 0
             }
         })
@@ -158,9 +173,31 @@ struct ChatView: View {
             .presentationDragIndicator(.visible)
     }
 
+    private func earlierMessages(_ reader: ScrollViewProxy) -> some View {
+        Button {
+            Task {
+                if let anchor = await chat.loadEarlier() {
+                    reader.scrollTo(anchor, anchor: .top)
+                }
+            }
+        } label: {
+            Group {
+                if chat.loadingEarlier { ProgressView().tint(.white) }
+                else { Text("Tidigare meddelanden").font(.footnote.weight(.medium)) }
+            }
+            .foregroundStyle(.white.opacity(0.82))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(chat.loadingEarlier)
+        .accessibilityLabel("Läs tidigare meddelanden")
+    }
+
     private var messages: some View {
         ScrollViewReader { reader in ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                if chat.hasEarlier { earlierMessages(reader) }
                 ForEach(chat.rows) { row in
                     Group { if row.mine {
                         MineRow(row: row, server: chat.server, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
@@ -191,7 +228,7 @@ struct ChatView: View {
             .padding(.horizontal, 18)
             .padding(.top, 14)
             .padding(.bottom, 8)
-            .animation(chat.rows.count > 1 && arrived ? Self.glide : nil, value: chat.rows.map(\.id))
+            .animation(!still && chat.rows.count > 1 && arrived ? Self.glide : nil, value: chat.rows.last?.id)
             .animation(Self.glide, value: chat.working)
         }
         // Raderna kan nu passera bakom glaset. Den sista stannar ovanför skrivfältet.
@@ -230,9 +267,9 @@ struct ChatView: View {
         .simultaneousGesture(TapGesture().onEnded { typing = false })
         .modifier(ChatEdges(newest: $newest, composerHeight: chat.rows.isEmpty ? 0 : composerHeight,
                             fieldHeight: fieldHeight, keyboard: keyboard, jump: { toNewest(reader) }))
-        .onChange(of: chat.rows.map(\.id)) { before, _ in
+        .onChange(of: chat.rows.last?.id) { before, _ in
             // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
-            if !before.isEmpty, chat.rows.last?.mine == true { toNewest(reader) }
+            if before != nil, chat.rows.last?.mine == true { toNewest(reader) }
             arrived = !chat.rows.isEmpty
         }
         .overlay {
@@ -278,28 +315,35 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        VStack(spacing: 8) {
+        @Bindable var draft = chat.draft
+        let excess = text.utf16.count - 8000
+        return VStack(spacing: 8) {
             Group {
-                if let problem = voice.problem ?? chat.problem { Text(problem).font(.footnote).foregroundStyle(.white) }
-                if chat.open == nil, chat.rows.isEmpty, !ready, chat.brain == .auto { Suggestions { chat.send($0) }.transition(.opacity) }
-                if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in photos.removeAll { $0.id == photo.id } } }
+                if excess > 0 {
+                    Text("Korta meddelandet med \(excess) tecken.").font(.footnote).foregroundStyle(.white)
+                } else if let problem = voice.problem ?? chat.problem {
+                    Text(problem).font(.footnote).foregroundStyle(.white)
+                }
+                if draft.importing { ProgressView("Förbereder bilder").font(.footnote).tint(.white).foregroundStyle(.white) }
+                if chat.open == nil, chat.rows.isEmpty, !ready, !draft.importing, chat.brain == .auto { Suggestions { chat.send($0) }.transition(.opacity) }
+                if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in draft.photos.removeAll { $0.id == photo.id } } }
             }
             .padding(.horizontal, keyboard ? 8 : 34)
             .animation(still ? nil : .spring(duration: 0.32, bounce: 0), value: keyboard)
-            Composer(draft: $draft, focus: $typing, prompt: chat.activeBot.map { "Skriv till \($0.name)" } ?? "Fråga vad som helst", identifier: "skriv",
-                     addLabel: chat.activeBot == nil ? "Lägg till bild" : "Fler val", sendLabel: "Skicka", ready: ready, busy: chat.busy,
-                     project: nil, measure: { field = $0 }, send: send) {
+            Composer(draft: $draft.text, focus: $typing, prompt: chat.activeBot.map { "Skriv till \($0.name)" } ?? "Fråga vad som helst", identifier: "skriv",
+                     addLabel: chat.activeBot == nil ? "Lägg till bild" : "Fler val", sendLabel: "Skicka", ready: ready || draft.importing, busy: chat.busy || draft.importing || excess > 0,
+                     project: nil, destination: draft, measure: { field = $0 }, send: send) {
                 if let bot = chat.activeBot {
                     Button("Ändra \(bot.name)", systemImage: "slider.horizontal.3") { chat.editingBot = bot }
                     Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
                 } else {
                     Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
                     Group {
-                        if CameraPicker.exists { Button("Kamera", systemImage: "camera") { filming = true } }
-                        Button("Bilder", systemImage: "photo.on.rectangle") { picking = true }
-                        Button("Filer", systemImage: "folder") { importing = true }
+                        if CameraPicker.exists { Button("Kamera", systemImage: "camera") { importTarget = draft; filming = true } }
+                        Button("Bilder", systemImage: "photo.on.rectangle") { importTarget = draft; picking = true }
+                        Button("Filer", systemImage: "folder") { importTarget = draft; importing = true }
                     }
-                    .disabled(photos.count >= Self.most)
+                    .disabled(photos.count >= Self.most || draft.importing)
                 }
             }
             .modifier(ComposerInsets(keyboard: keyboard, lift: keyboardLift))
@@ -312,33 +356,44 @@ struct ChatView: View {
             guard !picked.isEmpty else { return }
             let items = picked
             picked = []
-            Task { for item in items { await add(try? await item.loadTransferable(type: Data.self)) } }
+            prepare(items) { try? await $0.loadTransferable(type: Data.self) }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
             let files = (try? result.get()) ?? []
-            Task {
-                for file in files {
+            prepare(files) { file in
+                await Task.detached(priority: .userInitiated) {
                     let allowed = file.startAccessingSecurityScopedResource()
-                    await add(try? Data(contentsOf: file))
-                    if allowed { file.stopAccessingSecurityScopedResource() }
-                }
+                    defer { if allowed { file.stopAccessingSecurityScopedResource() } }
+                    return try? Data(contentsOf: file)
+                }.value
             }
         }
-        .fullScreenCover(isPresented: $filming) { CameraPicker { data in Task { await add(data) } }.ignoresSafeArea() }
+        .fullScreenCover(isPresented: $filming) { CameraPicker { data in prepare([data]) { $0 } }.ignoresSafeArea() }
     }
 
-    private func add(_ data: Data?) async {
-        guard let data, let photo = await Photo.prepare(data) else {
-            chat.problem = "Bilden gick inte att läsa."
-            return
+    private func prepare<Item>(_ items: [Item], read: @escaping (Item) async -> Data?) {
+        guard let target = importTarget, target === chat.draft, !items.isEmpty else { return }
+        importTarget = nil
+        target.importing = true
+        let remaining = max(0, Self.most - target.photos.count)
+        if items.count > remaining { chat.problem = "Högst fyra bilder per meddelande." }
+        Task {
+            defer { target.importing = false }
+            for item in items.prefix(remaining) {
+                guard let data = await read(item), let photo = await Photo.prepare(data) else {
+                    if chat.draft === target { chat.problem = "Bilden gick inte att läsa." }
+                    continue
+                }
+                target.photos.append(photo)
+            }
         }
-        if photos.count < Self.most { photos.append(photo) }
     }
 
     private func send() {
+        guard !chat.busy, !chat.draft.importing, ready, text.utf16.count <= 8000 else { return }
         chat.send(text, photos: photos)
-        draft = ""
-        photos = []
+        chat.draft.text = ""
+        chat.draft.photos = []
     }
 }
 
@@ -425,28 +480,21 @@ struct AnswerRow: View {
     private var lines: Double { max(1, (Double((height + AnswerText.spacing) / AnswerText.lineHeight)).rounded()) }
     private var speed: Double { lines / Flock.writing(lines: lines) }
     private var parts: RichText.Parts { RichText.parts(row.message.text) }
-    private var hasCode: Bool { parts.hasCode }
-    private var animating: Bool { landing && !still && !hasCode && !row.message.text.isEmpty }
+    private var animating: Bool { landing && !still && !parts.hasCode && !row.message.text.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if hasCode {
-                AnswerBlocks(parts: parts)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-                .modifier(Reactable(row: row, react: react))
-            } else {
-                Group {
-                    if animating {
-                        AnswerText(text: row.message.text).textRenderer(Written(pen: pen, width: width, speed: speed))
-                    } else {
-                        AnswerText(text: row.message.text)
-                    }
+            Group {
+                if animating {
+                    AnswerText(text: row.message.text).textRenderer(Written(pen: pen, width: width, speed: speed))
+                } else {
+                    AnswerText(text: parts.chatText)
                 }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
-                    .modifier(Reactable(row: row, react: react))
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+            .modifier(Reactable(row: row, react: react))
             ReactionBadge(reaction: row.message.reaction)
             if !parts.links.isEmpty {
                 LinkChips(items: parts.links)
@@ -494,7 +542,7 @@ struct AnswerRow: View {
     }
 }
 
-/// Svep åt vänster i chatten för att öppna Kod och åt höger för att gå tillbaka.
+/// Chatt, Kod och Bottar ligger i samma ordning som de tre ikonerna.
 struct ScreenPan: UIGestureRecognizerRepresentable {
     let screen: ChatModel.Screen
     let enabled: Bool
@@ -502,10 +550,11 @@ struct ScreenPan: UIGestureRecognizerRepresentable {
     let ended: (CGFloat, CGFloat) -> Void
 
     static func target(from screen: ChatModel.Screen, moved: CGFloat, speed: CGFloat) -> ChatModel.Screen {
-        switch screen {
-        case .chat: (moved < -55 || speed < -350) ? .code : .chat
-        case .code: (moved > 55 || speed > 350) ? .chat : .code
-        }
+        let step: Int
+        if abs(moved) > 55 { step = moved < 0 ? 1 : -1 }
+        else if abs(speed) > 350 { step = speed < 0 ? 1 : -1 }
+        else { return screen }
+        return ChatModel.Screen(rawValue: screen.rawValue + step) ?? screen
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
@@ -516,7 +565,11 @@ struct ScreenPan: UIGestureRecognizerRepresentable {
             guard enabled, let pan = recognizer as? UIPanGestureRecognizer else { return false }
             let speed = pan.velocity(in: pan.view)
             guard abs(speed.x) > abs(speed.y) * 1.2 else { return false }
-            return screen == .chat ? speed.x < 0 : speed.x > 0
+            switch screen {
+            case .chat: return speed.x < 0
+            case .code: return true
+            case .bots: return speed.x > 0
+            }
         }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {

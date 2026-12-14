@@ -15,14 +15,27 @@ enum LocalAlerts {
     static func prepare() {
         guard !asked else { return }
         asked = true
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
             guard settings.authorizationStatus == .notDetermined else { return }
-            center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
         }
     }
 
-    static func notify(title: String, body: String, link: String?) {
+    // När iOS startar appen kan klicket komma innan den första vyn har skapats.
+    private static var pendingLink: URL?
+    static func open(_ url: URL) {
+        pendingLink = url
+        NotificationCenter.default.post(name: .butlerOpenLink, object: nil)
+    }
+
+    static func takeLink() -> URL? {
+        defer { pendingLink = nil }
+        return pendingLink
+    }
+
+    static func notify(title: String, body: String, link: String?) async {
         guard UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = title.isEmpty ? "Butlern" : title
@@ -30,7 +43,7 @@ enum LocalAlerts {
         content.sound = .default
         if let link { content.userInfo = ["link": link] }
         let request = UNNotificationRequest(identifier: "butlern-\(UUID().uuidString)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        try? await UNUserNotificationCenter.current().add(request)
     }
 
     static func clearDelivered() {

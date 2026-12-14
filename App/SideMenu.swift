@@ -11,6 +11,7 @@ struct RootView: View {
     private var place: SkyScene.Place {
         if Voice.shared.inCall || Voice.shared.state == .listening { return .voice }
         if chat.screen == .code { return .code }
+        if chat.botDirectory { return .beach }
         return (chat.open == nil || chat.activeBot != nil) && chat.rows.isEmpty ? .new : .chat
     }
 
@@ -25,11 +26,11 @@ struct RootView: View {
             ZStack(alignment: .leading) {
                 SkyView(scene: SkyScene(
                     place: place,
-                    city: chat.screen == .code ? nil : chat.city,
+                    city: chat.conversation ? chat.city : nil,
                     menu: open,
                     typing: keyboard,
                     working: chat.screen == .code && chat.code.working,
-                    thinking: chat.screen == .chat && !chat.showOngoing && chat.busy
+                    thinking: chat.conversation && !chat.showOngoing && chat.busy
                 )).ignoresSafeArea()
                 // Menyn och chatten sitter ihop och glider förbi som när kameran vrids åt sidan.
                 SideMenu(chat: chat)
@@ -64,8 +65,9 @@ struct RootView: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: Voice.shared.state)
         .onChange(of: chat.code.working) { if chat.code.working { Haptics.ignite() } }
         .onOpenURL { chat.follow($0) }
-        .onReceive(NotificationCenter.default.publisher(for: .butlerOpenLink)) { note in
-            if let url = note.object as? URL { chat.follow(url) }
+        .onAppear { if let url = LocalAlerts.takeLink() { chat.follow(url) } }
+        .onReceive(NotificationCenter.default.publisher(for: .butlerOpenLink)) { _ in
+            if let url = LocalAlerts.takeLink() { chat.follow(url) }
         }
         .accessibilityAction(named: chat.menuOpen ? "Stäng menyn" : "Visa menyn") { chat.menuOpen.toggle() }
     }
@@ -128,12 +130,30 @@ struct SidePan: UIGestureRecognizerRepresentable {
 }
 
 struct SideMenu: View {
-    private enum Tab { case chats, bots }
     let chat: ChatModel
-    @State private var tab = Tab.chats
+    @State private var showRoutines = false
     @State private var renaming: ChatThread?
     @State private var title = ""
     @State private var deleting: ChatThread?
+    @State private var searching = false
+    @State private var query = ""
+    @FocusState private var searchFocus: Bool
+
+    nonisolated static func matches(_ thread: ChatThread, place: String, query: String) -> Bool {
+        let haystack = [thread.title, thread.last ?? "", place].joined(separator: " ")
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { haystack.localizedStandardContains(String($0)) }
+    }
+
+    private var filtered: [ChatThread] {
+        guard searching, !query.isEmpty else { return chat.threads }
+        return chat.threads.filter { Self.matches($0, place: chat.backdrop(of: $0.id).name, query: query) }
+    }
+
+    private func closeSearch() {
+        searchFocus = false
+        searching = false
+        query = ""
+    }
 
     /// Fästa chattar ligger först, sedan Idag, Igår och Tidigare.
     nonisolated static func sections(_ threads: [ChatThread], calendar: Calendar = .current) -> [(name: String, threads: [ChatThread])] {
@@ -150,19 +170,16 @@ struct SideMenu: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Pills(choices: [(Tab.chats, "Chattar"), (.bots, "Bottar")], choice: $tab, wide: true)
-                .accessibilityElement(children: chat.menuOpen ? .contain : .ignore)
-                .accessibilityHidden(!chat.menuOpen)
-                .padding(.horizontal, 14)
-                .padding(.top, 4)
             ScrollView {
-                Group { if tab == .chats { chats } else { BotsTabView(chat: chat) } }
+                chats
                     .padding(.horizontal, 14)
                     .padding(.top, 16)
                     .padding(.bottom, 20)
             }
-            .id(tab)
+            .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.hidden)
+            .onChange(of: chat.menuOpen) { if !chat.menuOpen { closeSearch() } }
+            .sheet(isPresented: $showRoutines) { RoutinesSheet(chat: chat) }
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
@@ -195,21 +212,83 @@ struct SideMenu: View {
         }
     }
 
-    private var chats: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { chat.go(nil) } label: {
-                Label("Ny chatt", systemImage: "square.and.pencil")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                    .contentShape(.rect)
+    private var shortcuts: some View {
+        HStack(spacing: 8) {
+            if searching {
+                HStack(spacing: 9) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.7))
+                    TextField("Sök i chattar", text: $query)
+                        .focused($searchFocus)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .submitLabel(.search)
+                        .accessibilityLabel("Sök i rubrik, senaste text och plats")
+                        .accessibilityIdentifier("chattsok")
+                        .onAppear { searchFocus = true }
+                    Button { closeSearch() } label: {
+                        Image(systemName: "xmark").font(.footnote.weight(.semibold))
+                            .frame(width: 44, height: 48)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stäng sökningen")
+                }
+                .tint(.white)
+                .padding(.leading, 14)
+                .glassEffect(.regular, in: .rect(cornerRadius: 20))
+            } else {
+                Button { chat.go(nil) } label: {
+                    Label("Ny chatt", systemImage: "square.and.pencil")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+                .disabled(!chat.threadsReady)
+                .opacity(chat.threadsReady ? 1 : 0.5)
+                if !chat.threads.isEmpty {
+                    Button { searching = true } label: {
+                        Image(systemName: "magnifyingglass").font(.body.weight(.medium))
+                            .frame(width: 48, height: 48)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Sök i chattar")
+                }
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
-            .disabled(!chat.threadsReady)
-            .opacity(chat.threadsReady ? 1 : 0.5)
-            .padding(.bottom, 10)
+        }
+        .padding(.bottom, 10)
+    }
+
+    private var chats: some View {
+        let threads = filtered
+        return LazyVStack(alignment: .leading, spacing: 4) {
+            shortcuts
+            if !searching {
+                Button { showRoutines = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock.arrow.circlepath").font(.body.weight(.medium))
+                        Text("Rutiner & bevakningar").font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).opacity(0.65)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(Press())
+                .accessibilityLabel("Rutiner och bevakningar")
+            }
+            if searching && threads.isEmpty {
+                Text("Inga chattar hittades")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(14)
+            }
 
             if !chat.threadsReady {
                 Text("Egna chattar kommer när Butlern har uppdaterats.")
@@ -217,7 +296,7 @@ struct SideMenu: View {
                     .foregroundStyle(.white.opacity(0.75))
                     .padding(14)
             }
-            ForEach(Self.sections(chat.threads), id: \.name) { section in
+            ForEach(Self.sections(threads), id: \.name) { section in
                 Text(section.name)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.white.opacity(0.7))

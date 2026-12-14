@@ -47,7 +47,11 @@ struct CardButton: ButtonStyle {
 struct CardView: View {
     let card: Card
     let chat: ChatModel
-    @State private var editing = false
+    private struct MailDraft: Identifiable {
+        let id = UUID()
+        let mail: Mail
+    }
+    @State private var editing: MailDraft?
 
     private var mail: Mail? { chat.mail(on: card) }
 
@@ -76,8 +80,9 @@ struct CardView: View {
         .paper()
         .animation(.smooth(duration: 0.3), value: card.state)
         .sensoryFeedback(.success, trigger: card.state) { _, now in now == .done }
-        .sheet(isPresented: $editing) {
-            if let mail { MailSheet(mail: mail) { chat.edit(card, to: $0) } }
+        .onChange(of: card.state) { if card.state != .waiting { editing = nil } }
+        .sheet(item: $editing) { draft in
+            MailSheet(mail: draft.mail) { chat.edit(card, to: $0) }
         }
     }
 
@@ -89,7 +94,7 @@ struct CardView: View {
                     .buttonStyle(CardButton(dark: true))
                     .disabled(card.blocked != nil)
                     .accessibilityLabel(mail == nil ? "Ja" : "Skicka mejlet")
-                if mail != nil { Button("Ändra") { editing = true }.buttonStyle(CardButton()) }
+                if let mail { Button("Ändra") { editing = MailDraft(mail: mail) }.buttonStyle(CardButton()) }
                 Button(mail == nil ? "Nej" : "Släng") { chat.answer(card, yes: false) }.buttonStyle(CardButton())
             }
         }

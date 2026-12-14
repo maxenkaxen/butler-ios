@@ -197,6 +197,7 @@ struct Composer<Actions: View>: View {
     let ready: Bool
     let busy: Bool
     let project: String?
+    var destination: ChatDraft? = nil
     let measure: (CGRect) -> Void
     let send: () -> Void
     @ViewBuilder let actions: () -> Actions
@@ -230,7 +231,7 @@ struct Composer<Actions: View>: View {
     }
 
     private var talkButton: some View {
-        Button { Voice.shared.start(from: CGPoint(x: microphone.midX, y: microphone.midY), project: project) } label: {
+        Button { Voice.shared.start(from: CGPoint(x: microphone.midX, y: microphone.midY), project: project, destination: destination) } label: {
             MicSign().stroke(Color.sign, lineWidth: 2).frame(width: 16, height: 16)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { microphone = $0 }
                 .offset(x: -2.6)

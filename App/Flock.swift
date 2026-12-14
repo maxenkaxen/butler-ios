@@ -26,8 +26,11 @@ struct Letters {
         guard drawn else { return }
         size = CGSize(width: CGFloat(w) / 2, height: CGFloat(h) / 2)
         var ink: [CGPoint] = []
-        for y in 0..<h {
-            for x in 0..<w where pixels[(y * w + x) * 4 + 3] > 120 {
+        ink.reserveCapacity(max(0, count))
+        // Täta, långa svar har långt fler bläckpunkter än fåglar.
+        let step = w * h > 180_000 ? 2 : 1
+        for y in Swift.stride(from: 0, to: h, by: step) {
+            for x in Swift.stride(from: 0, to: w, by: step) where pixels[(y * w + x) * 4 + 3] > 120 {
                 ink.append(CGPoint(x: CGFloat(x) / 2, y: CGFloat(y) / 2))
             }
         }
@@ -129,7 +132,7 @@ final class Flock {
 
     @MainActor func say(_ text: String?, width: CGFloat) {
         guard let text, width > 0 else { next = nil; return }
-        if next?.text != text { next = Phrase(text: text, letters: Letters(WorkText(text: text), width: width, count: Self.birds)) }
+        if next?.text != text || abs((next?.letters.size.width ?? 0) - width) > 1 { next = Phrase(text: text, letters: Letters(WorkText(text: text), width: width, count: Self.birds)) }
     }
 
     /// Svaret som flocken skriver. Läget på raden räknas i rader: 1.5 är mitt på den andra raden.
@@ -337,9 +340,10 @@ struct FlockView: View {
     let width: CGFloat
     /// Höjden på det som flocken skriver.
     var height = Flock.rowHeight
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(paused: phase != .active)) { timeline in
             Canvas { context, size in flock.draw(&context, size: size, now: timeline.date) }
         }
         .frame(width: width + 2 * Flock.side, height: Flock.above + min(height, AnswerText.lineHeight * CGFloat(Flock.lines)) + Flock.below)

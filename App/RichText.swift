@@ -27,11 +27,14 @@ enum RichText {
         let blocks: [Block]
         let links: [LinkItem]
         let hasCode: Bool
+        let chatText: String
 
         init(_ text: String) {
             blocks = RichText.blocks(text)
             links = RichText.webLinks(text)
             hasCode = blocks.contains { if case .code = $0 { return true }; return false }
+            // Behåll innehållet och länkarna även i äldre svar, utan kodrutor i chatten.
+            chatText = RichText.withoutFences(text)
         }
     }
 
@@ -68,12 +71,15 @@ enum RichText {
         return text
     }
 
-    static func plain(_ source: String) -> String {
-        guard source.contains("```") else { return parse(source).0 }
-        let cleaned = source.components(separatedBy: "\n")
+    private static func withoutFences(_ source: String) -> String {
+        guard source.contains("```") else { return source }
+        return source.components(separatedBy: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
             .joined(separator: "\n")
-        return parse(cleaned).0
+    }
+
+    static func plain(_ source: String) -> String {
+        parse(withoutFences(source)).0
     }
 
     /// Det som läses upp. Ingen vill höra en adress bokstaverad.

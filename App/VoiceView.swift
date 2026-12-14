@@ -313,11 +313,12 @@ struct VoiceView: View {
     let next: CGPoint
     @State private var flock = VoiceFlock()
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         ZStack(alignment: .bottom) {
             GeometryReader { space in
-                TimelineView(.animation(minimumInterval: still ? 1.0 / 15 : nil)) { timeline in
+                TimelineView(.animation(minimumInterval: still ? 1.0 / 15 : nil, paused: phase != .active)) { timeline in
                     Canvas { context, size in
                         flock.draw(&context, size: size, loudness: voice.level.value, birds: !still, now: timeline.date)
                     }
@@ -336,7 +337,10 @@ struct VoiceView: View {
                         voice.close()
                         return
                     }
-                    chat.send(voice.text, spoken: flock.block(in: space.size))
+                    guard chat.sendDictation(voice.text, into: voice.destination, spoken: flock.block(in: space.size)) else {
+                        voice.close()
+                        return
+                    }
                     flock.leave(to: next)
                     Task {
                         try? await Task.sleep(for: .seconds(1.3))

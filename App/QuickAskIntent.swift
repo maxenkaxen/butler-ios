@@ -27,22 +27,8 @@ enum ButlerImageSource: String, AppEnum {
 enum ButlerImagePrep {
     /// Skalar ner stora kamerabilder och skärmbilder till snabb JPEG innan uppladdning i bakgrunden.
     static func jpeg(from data: Data, maxSide: CGFloat = 1600, quality: CGFloat = 0.78) -> Data? {
-        guard let image = UIImage(data: data) else { return nil }
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let longest = max(size.width, size.height)
-        if longest <= maxSide {
-            return image.jpegData(compressionQuality: quality)
-        }
-        let scale = maxSide / longest
-        let target = CGSize(width: floor(size.width * scale), height: floor(size.height * scale))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let rendered = UIGraphicsImageRenderer(size: target, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: target))
-        }
-        return rendered.jpegData(compressionQuality: quality)
+        guard maxSide.isFinite, (1...8192).contains(maxSide) else { return nil }
+        return Photo.decode(data, side: Int(maxSide))?.jpegData(compressionQuality: quality)
     }
 }
 
@@ -60,6 +46,7 @@ struct AskButlerIntent: LiveActivityIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .result(dialog: "Skriv något först.") }
+        guard text.utf16.count <= 8000 else { return .result(dialog: "Frågan är för lång. Skriv högst 8 000 tecken.") }
         guard let server = Keychain.load() else { return .result(dialog: "Öppna Butlern och anslut först.") }
         LocalAlerts.prepare()
         let key = UUID().uuidString
@@ -91,12 +78,15 @@ struct AskButlerImageIntent: LiveActivityIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard let server = Keychain.load() else { return .result(dialog: "Öppna Butlern och anslut först.") }
-        guard let jpeg = ButlerImagePrep.jpeg(from: image.data) else {
+        let sourceData = image.data
+        let prepared = await Task.detached(priority: .userInitiated) { ButlerImagePrep.jpeg(from: sourceData) }.value
+        guard let jpeg = prepared else {
             return .result(dialog: "Bilden gick inte att läsa.")
         }
         LocalAlerts.prepare()
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = trimmed.isEmpty ? source.defaultQuestion : trimmed
+        guard text.utf16.count <= 8000 else { return .result(dialog: "Frågan är för lång. Skriv högst 8 000 tecken.") }
         let key = UUID().uuidString
         do {
             let file = try await server.upload(jpeg)

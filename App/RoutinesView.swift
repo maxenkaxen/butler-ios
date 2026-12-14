@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Den andra fliken i menyn. Maxs egna ligger först.
+/// Rutinerna i sidomenyn. Maxs egna ligger först.
 struct RoutinesView: View {
     let chat: ChatModel
     @State private var changing: Routine?
@@ -58,6 +58,7 @@ struct RoutinesView: View {
                 RoutineRow(routine: routine, open: { changing = routine }) { on in
                     Task { await list.turn(routine, on: on, at: chat.server) }
                 }
+                .disabled(list.changes[routine.id] != nil)
             }
         }
         .paper()
@@ -133,6 +134,7 @@ struct RoutineSheet: View {
     @State private var clock: Date
     @State private var days: Set<Int>
     @State private var once: Date
+    @State private var earliest = Date.now
     @State private var busy = false
     @State private var removing = false
     @State private var problem: String?
@@ -180,6 +182,7 @@ struct RoutineSheet: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .environment(\.locale, Routine.swedish)
+        .interactiveDismissDisabled(busy)
         .presentationDetents(routine.editable ? [.large] : [.medium])
         .sheetPaper()
         .alert("Ta bort rutinen?", isPresented: $removing) {
@@ -192,7 +195,7 @@ struct RoutineSheet: View {
 
     @ViewBuilder private var timing: some View {
         if routine.editable, routine.once != nil {
-            DatePicker("När", selection: $once, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
+            DatePicker("När", selection: $once, in: earliest..., displayedComponents: [.date, .hourAndMinute])
                 .padding(14)
                 .background(.white, in: .rect(cornerRadius: 14))
         } else if routine.editable, routine.time != nil {
@@ -237,6 +240,10 @@ struct RoutineSheet: View {
     private func save() {
         let edits = routine.edits(text: words, time: Routine.clock(clock), days: days.sorted(), once: once)
         guard !edits.isEmpty else { return dismiss() }
+        if routine.once != nil, once <= .now {
+            problem = "Välj en tid som inte redan har passerat."
+            return
+        }
         act { await chat.routines.change(routine, edits, at: chat.server) }
     }
 
