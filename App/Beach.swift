@@ -48,7 +48,7 @@ enum Beach {
     struct Header: Equatable {
         let half, foot, height: CGFloat
         static let resting = Header(half: 42, foot: 98, height: 166)
-        static let typing = Header(half: 25, foot: 54, height: 84)
+        static let typing = Header(half: 25, foot: 54, height: 96)
         static func of(keyboard: Bool) -> Header { keyboard ? typing : resting }
     }
 

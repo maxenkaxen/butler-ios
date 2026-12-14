@@ -155,7 +155,7 @@ struct FigureMotion {
         let home = SIMD2<Double>(figure.shape.build.home)
         if time > nextGlance {
             nextGlance = time + .random(in: 1.3...4.9)
-            let wide = figure.shape == .lighthouse || figure.shape == .star ? 0.45 : 1.15
+            let wide = figure.shape == .lighthouse || figure.shape == .star ? 0.45 : figure.shape == .dog ? 0.7 : 0.9
             aim = Bool.random() ? home : SIMD2(.random(in: -0.5...0.5) * wide, .random(in: -0.26...0.16))
             if figure.expression == .notify, lift == 0, .random(in: 0...1) < 0.35 { rise = 1.7 }
         }

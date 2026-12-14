@@ -298,7 +298,7 @@ struct ChatView: View {
         .scrollBounceBehavior(.basedOnSize)
         .simultaneousGesture(TapGesture().onEnded { typing = false })
         .modifier(ChatEdges(newest: $newest, composerHeight: chat.rows.isEmpty ? 0 : composerHeight,
-                            fieldHeight: fieldHeight, keyboard: keyboard, top: chat.botThread ? 62 + Beach.Header.of(keyboard: keyboard).height : 118, jump: { toNewest(reader) }))
+                            fieldHeight: fieldHeight, keyboard: keyboard, top: chat.botThread ? 62 + Beach.Header.of(keyboard: keyboard).height : 118, soft: chat.botThread ? 12 : 42, jump: { toNewest(reader) }))
         .onChange(of: chat.rows.last?.id) { before, _ in
             // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
             if before != nil, chat.rows.last?.mine == true { toNewest(reader) }

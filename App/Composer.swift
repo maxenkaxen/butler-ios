@@ -46,6 +46,8 @@ struct ChatEdges: ViewModifier {
     let fieldHeight: CGFloat
     var keyboard: Bool = false
     var top: CGFloat = 118
+    /// Hur långt före överkanten orden börjar tona bort. I en bots chatt ska de vara borta innan de når namnet.
+    var soft: CGFloat = 42
     let jump: () -> Void
     @State private var showJump = false
     @State private var wantsJump = false
@@ -86,7 +88,7 @@ struct ChatEdges: ViewModifier {
             }
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(stops: [.init(color: .clear, location: max(0.64, (top - 42) / top)), .init(color: .black, location: 1)],
+                    LinearGradient(stops: [.init(color: .clear, location: (top - soft) / top), .init(color: .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom).frame(height: top)
                     Color.black
                     if fieldHeight > 0 {
