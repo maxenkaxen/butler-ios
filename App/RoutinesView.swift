@@ -1,71 +1,7 @@
 import SwiftUI
 
-/// Rutinerna i sidomenyn. Maxs egna ligger först.
-struct RoutinesView: View {
-    let chat: ChatModel
-    @State private var changing: Routine?
-
-    private var list: RoutineList { chat.routines }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !list.ready {
-                note("Rutinerna kommer när Butlern har uppdaterats.")
-            } else if let all = list.all {
-                let mine = all.filter(\.mine)
-                if let problem = list.problem { note(problem) }
-                header("Dina")
-                if mine.isEmpty { note("Du har inga egna rutiner än.") } else { group(mine) }
-                if mine.contains(where: { $0.model != nil }) {
-                    note("Be Butlern i en chatt om du vill ha en ny rutin. Den använder modellen du väljer där.")
-                } else {
-                    note("Be Butlern i chatten om du vill ha en ny rutin.")
-                }
-                header("Butlerns egna").padding(.top, 14)
-                group(all.filter { !$0.mine })
-            } else if let problem = list.problem {
-                note(problem)
-            } else {
-                ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 40)
-            }
-        }
-        .animation(.smooth(duration: 0.3), value: list.all)
-        .sheet(item: $changing) { RoutineSheet(routine: $0, chat: chat) }
-    }
-
-    private func header(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 25, design: .serif))
-            .shadow(color: .black.opacity(0.3), radius: 5)
-            .padding(.horizontal, 8)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .shadow(color: .black.opacity(0.35), radius: 4)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 8)
-    }
-
-    private func group(_ routines: [Routine]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(routines) { routine in
-                if routine.id != routines.first?.id {
-                    Rectangle().fill(Color.ink.opacity(0.1)).frame(height: 1).padding(.leading, 16)
-                }
-                RoutineRow(routine: routine, open: { changing = routine }) { on in
-                    Task { await list.turn(routine, on: on, at: chat.server) }
-                }
-                .disabled(list.changes[routine.id] != nil)
-            }
-        }
-        .paper()
-    }
-}
-
-private struct RoutineRow: View {
+/// En rad under "Sköter" i botens uppdrag.
+struct RoutineRow: View {
     let routine: Routine
     let open: () -> Void
     let turn: (Bool) -> Void

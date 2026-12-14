@@ -288,13 +288,13 @@ static float4 supernova(constant Values &v, float2 u, float time) {
     return float4(c, mix(0.55, 0.90, reveal));
 }
 
-// Bottarnas vik. En lugn yta bakom namnen, sedan uddar, glitter och vatten som drar sig tillbaka.
-static float4 strand(float2 u, float aspect, float t, float night, float dusk) {
+// Bottarnas vik: himlen overst, en smal remsa vatten och sedan mycket sand for molnen att ligga pa. level ar horisontens hojd.
+static float4 strand(float2 u, float aspect, float t, float night, float dusk, float level) {
     float x = u.x;
-    float y = u.y - 0.404;
+    float y = u.y - level;
     float sunX = 0.714;
     float dx = (x - sunX) * aspect;
-    float dy = y - (0.057 + 0.025 * night);
+    float dy = y - (0.062 + 0.025 * night);
     float radius = sqrt(dx * dx + dy * dy);
     float3 skyTop = mix(float3(0.078, 0.295, 0.489), float3(0.042, 0.065, 0.166), night);
     float3 skyBand = mix(float3(0.32, 0.604, 0.738), float3(0.135, 0.205, 0.39), night);
@@ -335,7 +335,7 @@ static float4 strand(float2 u, float aspect, float t, float night, float dusk) {
     float3 deep = mix(float3(0.063, 0.361, 0.505), float3(0.065, 0.138, 0.27), night);
     float3 shallows = mix(float3(0.196, 0.735, 0.744), float3(0.092, 0.342, 0.455), night);
     float3 surf = mix(float3(0.975, 1.0, 0.976), float3(0.65, 0.815, 0.972), night);
-    float3 water = mix(deep, shallows, ramp(0.013, 0.206, z + 0.061 * (swell - 0.5)));
+    float3 water = mix(deep, shallows, ramp(0.013, 0.19, z + 0.061 * (swell - 0.5)));
     float inlet = (1.0 - ramp(0.05, 0.38, x + 0.07 * w)) + 0.55 * ramp(0.86, 1.0, x + 0.06 * w);
     water += (w * 0.22 + 0.13 * (swell - 0.5)) * (1.0 - 0.46 * night);
     water = mix(water, blush, exp(-z * 29.0) * (0.68 + 0.45 * w));
@@ -347,29 +347,35 @@ static float4 strand(float2 u, float aspect, float t, float night, float dusk) {
     water += surf * ramp(0.32, 0.48, w) * 0.36;
 
     // En sned strandlinje med tre mjuka branningar, tunn skumkant och en vat spegel i sanden.
-    float coast = 0.201 + 0.094 * x + 0.014 * sin(x * 5.2 + 0.4) + 0.008 * noise(float2(7.5 * x, 3.8));
-    float flow = 0.019 * sin(1.12 * t + 2.1 * x) + 0.006 * sin(2.09 * t - 5.6 * x);
-    float wrinkle = layers3(float2(10.0 * x + 0.16 * t, 28.0 * z - t * 0.57));
-    float edge = coast + flow + (wrinkle - 0.5) * 0.019 - z;
-    float3 sand = mix(float3(0.941, 0.778, 0.593), float3(0.293, 0.29, 0.391), night);
+    float coast = 0.142 + 0.066 * x + 0.012 * sin(x * 5.2 + 0.4) + 0.008 * noise(float2(7.5 * x, 3.8));
+    float flow = 0.013 * sin(0.8 * t + 2.1 * x) + 0.005 * sin(1.6 * t - 5.6 * x);
+    float wrinkle = layers3(float2(10.0 * x + 0.16 * t, 28.0 * z - t * 0.4));
+    float edge = coast + flow + (wrinkle - 0.5) * 0.017 - z;
+    float3 sand = mix(float3(0.945, 0.795, 0.62), float3(0.293, 0.29, 0.391), night);
     float3 shore = mix(sand, blush, 0.25 * dusk);
-    float grit = noise(float2(x * 326.0, z * 512.0));
-    shore += (grit - 0.5) * 0.045 + 0.046 * (noise(float2(x * 8.5, z * 33.0)) - 0.5);
+    // Rafflor i sanden, storre ju narmare man star.
+    float inland = z - coast, near = 1.0 / (1.02 - z * 0.9);
+    float2 dune = float2((x - 0.5) * aspect * near * 14.0, near * 21.0);
+    float rib = noise(float2(dune.x * 0.55 + layers3(dune * 0.35) * 2.6, dune.y * 2.3 + layers3(dune * 0.5 + 4.0) * 3.0));
+    shore += (rib - 0.5) * 0.075 * ramp(0.05, 0.2, inland) * (1.0 - 0.4 * night) + (layers3(dune * 0.8 + 9.0) - 0.5) * 0.06;
+    shore += (noise(float2(x * 326.0, z * 512.0)) - 0.5) * 0.045;
+    shore *= 1.0 - 0.1 * ramp(0.1, 0.5, inland);
+    shore += lamp * 0.1 * exp(-abs(dx - z * 0.12) * 5.0) * (1.0 - 0.5 * night);
     float wet = ramp(-0.095, -0.003, coast - z + 0.2 * flow + 0.014 * (wrinkle - 0.5));
     float3 reflection = mix(skyBand, blush, 0.5 + 0.34 * glint) + lamp * 0.31 * glint;
     shore = mix(shore, reflection * 0.92, wet * 0.86);
-    water = mix(water, mix(shore, shallows, 0.36), 1.0 - ramp(0.0, 0.068, edge));
+    water = mix(water, mix(shore, shallows, 0.36), 1.0 - ramp(0.0, 0.05, edge));
 
     float breakers = 0.0;
     for (int i = 1; i <= 3; i++) {
         float k = float(i);
-        float dist = coast - z - 0.052 * k + 0.004 * k * k;
-        dist += 0.012 * sin(t * 1.13 + x * 3.3 - k * 2.45) + 0.009 * (wrinkle - 0.5) + 0.003 * w;
-        float lace = exp(-abs(dist) * (162.0 + k * 62.0));
+        float dist = coast - z - 0.037 * k + 0.003 * k * k;
+        dist += 0.009 * sin(t * 0.9 + x * 3.3 - k * 2.45) + 0.008 * (wrinkle - 0.5) + 0.003 * w;
+        float lace = exp(-abs(dist) * (190.0 + k * 66.0));
         breakers += lace * (0.42 + 0.48 * w) * (1.05 - 0.19 * k);
     }
     water = mix(water, surf, saturate(breakers));
-    float2 foamAt = float2(79.0 * x + 0.25 * t, 170.0 * edge + t * 0.65);
+    float2 foamAt = float2(79.0 * x + 0.25 * t, 170.0 * edge + t * 0.5);
     float foam = layers3(foamAt + 1.3 * wrinkle);
     float rim = edge + (foam - 0.5) * 0.006;
     float3 c = mix(shore, water, ramp(-0.0016, 0.002, rim));
@@ -424,7 +430,7 @@ fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
     float2 u = float2(in.position.x / size.x, 1.0 - in.position.y / size.y);
     float shore = saturate(v.zenith.w);
     if (shore < 0.001) return weather(v, u, v.view.z);
-    float4 beach = strand(u, v.view.x / v.view.y, v.view.z, v.mood.x, v.mood.y);
+    float4 beach = strand(u, v.view.x / v.view.y, v.view.z, v.mood.x, v.mood.y, 0.60 - 0.04 * v.middle.w);
     if (shore > 0.999) return beach;
     return mix(weather(v, u, v.view.z), beach, shore);
 }
@@ -438,6 +444,16 @@ fragment float4 town(Corner in [[stage_in]], constant Values &v [[buffer(0)]],
     float time = v.view.z, night = v.mood.x, dim = v.look.y;
     float4 base = sky.sample(soft, float2(u.x, 1.0 - u.y));
     float3 c = base.rgb;
+    float talk = v.middle.w;
+    if (talk > 0.01) {
+        // Stranden blir mjuk bakom orden i en bots chatt.
+        float3 blurred = float3(0.0);
+        for (int i = 0; i < 20; i++) {
+            float turnBy = float(i) * 2.39996, far = sqrt((float(i) + 0.5) / 20.0) * 0.026 * talk;
+            blurred += sky.sample(soft, float2(u.x + cos(turnBy) * far, 1.0 - u.y + sin(turnBy) * far * v.view.x / v.view.y)).rgb;
+        }
+        c = blurred / 20.0 * (1.0 - talk * mix(0.40, 0.18, night) * (0.8 + 0.2 * ramp(0.1, 0.7, 1.0 - u.y)));
+    }
     float3 d = ray(v, u);
     if (d.y > 0.0 && night > 0.3) {
         float2 g = float2(atan2(d.x, d.z), asin(d.y)) * 46.0, cell = floor(g);

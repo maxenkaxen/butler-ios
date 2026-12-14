@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bygger och testar Butlern på en Mac hos Codemagic.
-#   verktyg/bygg.sh snabbt   enhetstester + appen
+#   verktyg/bygg.sh snabbt   enhetstester, bilder på stranden + appen
 #   verktyg/bygg.sh fullt    även UI-tester, bilder och filmer
 # Grönt bygge: appen läggs på grenen "app" (därifrån hämtar verktyg/installera.ps1 den).
 # Alltid: loggen läggs på grenen "bygglogg".
@@ -41,7 +41,7 @@ ID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.nam
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 xcrun simctl boot "$ID" || true
 xcrun simctl bootstatus "$ID"
-BARA=-only-testing:ButlernTests
+BARA="-only-testing:ButlernTests -only-testing:ButlernUITests/KeyboardTests/testBeachLook"
 [ "$SORT" = fullt ] && BARA=
 xcodebuild test -project Butlern.xcodeproj -scheme Butlern -destination "id=$ID" $BARA -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee test.log | tail -60
 

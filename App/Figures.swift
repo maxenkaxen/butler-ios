@@ -1,0 +1,402 @@
+import MetalKit
+import SwiftUI
+
+/// Ett moln på sanden: vem det är, vad det känner och var det ligger. Måtten är i punkter.
+struct BotFigure: Identifiable, Equatable {
+    let id: String
+    var shape: BotShape
+    var expression = BotExpression.idle
+    var x: CGFloat
+    /// Var molnet möter sanden.
+    var foot: CGFloat
+    /// Halva figurens höjd.
+    var half: CGFloat
+    var shown = true
+    /// Hur stark skuggan är, 0 till 1.
+    var shade: Float = 1
+    /// Ett litet hopp varje gång värdet ändras.
+    var hops = 0
+}
+
+extension BotShape {
+    /// Kroppen, ögonen och kulorna som bygger molnet. Samma tal som i skissen.
+    struct Build {
+        let body: SIMD4<Float>
+        let stance: SIMD4<Float>
+        let eyes: SIMD4<Float>
+        let balls: [SIMD4<Float>]
+        /// Dit figuren helst tittar.
+        let home: SIMD2<Float>
+    }
+
+    var build: Build {
+        switch self {
+        case .cloud: Build(
+            body: [0.62, 0.62, 0.46, 0.03], stance: [0, 1, 1.14, 0], eyes: [-0.017, 0.16, 0.29, 0.02],
+            balls: [[-0.080, 0.578, 0.10, 0.419], [0.428, 0.348, 0.10, 0.441], [0.502, -0.219, 0.10, 0.452],
+                    [0.050, -0.517, 0.10, 0.466], [-0.408, -0.319, 0.10, 0.458], [-0.528, 0.189, 0.10, 0.438]],
+            home: [0.34, -0.16])
+        case .drop: Build(
+            body: [0.81, 0.71, 0.67, 0.30], stance: [-0.27, 0.98, 1.12, 0], eyes: [-0.03, -0.16, 0.27, 0.012],
+            balls: [[0.04, 0.30, 0, 0.44], [0.17, 0.64, 0, 0.26], [0.335, 0.87, 0, 0.145]],
+            home: [-0.30, -0.10])
+        case .lighthouse: Build(
+            body: [0.57, 0.86, 0.52, 0.07], stance: [-0.12, 0.98, 0.92, 1], eyes: [0, 0.14, 0.215, 0.008],
+            balls: [[0.02, 0.80, 0, 0.315], [-0.34, -0.70, 0.04, 0.30], [0.36, -0.72, 0.02, 0.27]],
+            home: [0.12, -0.10])
+        case .shell: Build(
+            body: [0.67, 0.68, 0.55, 0.10], stance: [-0.42, 0.98, 0.96, 0], eyes: [0, -0.20, 0.30, 0],
+            balls: [[-0.56, -0.03, 0, 0.35], [-0.345, 0.27, 0, 0.375], [0, 0.39, 0, 0.40], [0.345, 0.27, 0, 0.375], [0.56, -0.03, 0, 0.35]],
+            home: [0.12, 0.10])
+        case .star: Build(
+            body: [0.60, 0.58, 0.52, 0.13], stance: [-0.03, 0.87, 0.92, 0], eyes: [0, 0.03, 0.235, 0.01],
+            balls: [[0, 0.60, 0, 0.31], [-0.60, 0.16, 0, 0.31], [-0.40, -0.52, 0.02, 0.34], [0.40, -0.52, 0.02, 0.34], [0.60, 0.16, 0, 0.31]],
+            home: [-0.07, -0.05])
+        case .dog: Build(
+            body: [0.75, 0.73, 0.64, 0.05], stance: [-0.21, 0.94, 1.10, 2], eyes: [0, 0.10, 0.27, 0],
+            balls: [[-0.63, 0.36, -0.04, 0.23], [-0.79, 0.08, -0.01, 0.25], [-0.82, -0.17, 0.03, 0.22],
+                    [0.63, 0.36, -0.04, 0.23], [0.79, 0.08, -0.01, 0.25], [0.82, -0.17, 0.03, 0.22], [0, -0.37, 0.43, 0.33]],
+            home: [0.22, -0.12])
+        }
+    }
+}
+
+/// Figurens eget liv: den glider till sin plats, blinkar, tittar, andas och hoppar i sin egen takt.
+struct FigureMotion {
+    private(set) var x, foot, half: Double
+    private(set) var seen = 0.0
+    private(set) var shade: Double
+    /// 1 är glada bågar, -1 är slutna ögon och 0 är öppna.
+    private(set) var smile = 0.0
+    private(set) var open = 1.0
+    private(set) var gaze: SIMD2<Double>
+    private(set) var lift = 0.0
+    private(set) var squash = 0.0
+    private(set) var tilt = 0.0
+    private(set) var breath = 0.0
+    private(set) var wink = 0.0
+    private var aim: SIMD2<Double>
+    private var rise = 0.0
+    private var give = 0.0
+    private var blinkAt = -10.0
+    private var nextBlink: Double
+    private var nextGlance: Double
+    private var hops: Int
+    /// Skiljer figurerna åt så att de inte rör sig i kör.
+    let beat: Double
+
+    init(_ figure: BotFigure, at time: Double) {
+        x = figure.x
+        foot = figure.foot
+        half = figure.half
+        shade = Double(figure.shade)
+        let home = SIMD2<Double>(figure.shape.build.home)
+        gaze = home
+        aim = home
+        hops = figure.hops
+        beat = Double(figure.id.utf8.reduce(0) { ($0 * 31 + Int($1)) % 4200 }) / 1000
+        nextBlink = time + 1 + beat * 0.6
+        nextGlance = time + 0.6 + beat * 0.4
+    }
+
+    private static func near(_ from: Double, _ to: Double, _ pace: Double, _ dt: Double) -> Double { from + (to - from) * (1 - exp(-pace * dt)) }
+
+    /// Det figuren ska visa när allt har kommit till ro.
+    private static func smile(_ expression: BotExpression) -> Double {
+        switch expression {
+        case .happy, .notify: 1
+        case .sleep: -1
+        default: 0
+        }
+    }
+
+    private static func openness(_ expression: BotExpression) -> Double {
+        switch expression {
+        case .surprised: 1.15
+        case .sad: 0.72
+        default: 1
+        }
+    }
+
+    /// Minska rörelse: rakt till målet, sedan stilla.
+    mutating func settle(_ figure: BotFigure) {
+        x = figure.x
+        foot = figure.foot
+        half = figure.half
+        seen = figure.shown ? 1 : 0
+        shade = Double(figure.shade)
+        smile = Self.smile(figure.expression)
+        open = Self.openness(figure.expression)
+        wink = figure.expression == .wink ? 1 : 0
+        gaze = SIMD2(figure.shape.build.home)
+        (lift, squash, tilt, breath) = (0, 0, 0, 0)
+        hops = figure.hops
+    }
+
+    mutating func step(_ figure: BotFigure, at time: Double, _ dt: Double) {
+        x = Self.near(x, figure.x, 7, dt)
+        foot = Self.near(foot, figure.foot, 7, dt)
+        half = Self.near(half, figure.half, 7, dt)
+        seen = Self.near(seen, figure.shown ? 1 : 0, figure.shown ? 8 : 13, dt)
+        shade = Self.near(shade, Double(figure.shade), 6, dt)
+        let asleep = figure.expression == .sleep
+        if hops != figure.hops {
+            hops = figure.hops
+            if !asleep { rise = 2.5 }
+            give = 1.2
+        }
+        if time > nextBlink {
+            blinkAt = time
+            nextBlink = time + (.random(in: 0...1) < 0.18 ? 0.26 : .random(in: 2.6...6.8))
+        }
+        let blink = (time - blinkAt) / 0.17
+        open = Self.openness(figure.expression) * (blink < 1 ? pow(abs(1 - 2 * blink), 0.8) : 1)
+
+        let home = SIMD2<Double>(figure.shape.build.home)
+        if time > nextGlance {
+            nextGlance = time + .random(in: 1.3...4.9)
+            let wide = figure.shape == .lighthouse || figure.shape == .star ? 0.45 : 1.15
+            aim = Bool.random() ? home : SIMD2(.random(in: -0.5...0.5) * wide, .random(in: -0.26...0.16))
+            if figure.expression == .notify, lift == 0, .random(in: 0...1) < 0.35 { rise = 1.7 }
+        }
+        let target: SIMD2<Double> = switch figure.expression {
+        case .sleep: [0.12, 0.16]
+        case .thinking: [sin(time * 1.1 + beat) * 0.34, 0.20]
+        case .sad: [home.x, -0.24]
+        default: aim
+        }
+        gaze.x = Self.near(gaze.x, target.x, 6, dt)
+        gaze.y = Self.near(gaze.y, target.y, 6, dt)
+
+        // Den som har något nytt tittar ibland upp med öppna ögon.
+        let smiling = figure.expression == .notify && sin(time / 1.9 + beat) < -0.25 ? 0 : Self.smile(figure.expression)
+        smile = Self.near(smile, smiling, 11, dt)
+        wink = Self.near(wink, figure.expression == .wink ? 1 : 0, 11, dt)
+
+        if lift > 0 || rise > 0 {
+            rise -= 9.5 * dt
+            lift += rise * dt
+            if lift < 0 {
+                lift = 0
+                if rise < -0.6 { give = 2.2 }
+                rise = 0
+            }
+        }
+        give += (-190 * squash - 13 * give) * dt
+        squash += give * dt
+        breath = sin(time / 0.9 + beat) * 0.020
+        tilt = sin(time / (1.5 + beat * 0.12) + beat * 2) * 0.028 - gaze.x * 0.06
+    }
+
+    /// I samma ordning som Figure i skuggan.
+    func values(_ shape: BotShape) -> [SIMD4<Float>] {
+        let build = shape.build
+        var row: [SIMD4<Float>] = [
+            build.body, build.stance, build.eyes,
+            SIMD4(Float(x), Float(foot + half * 0.07), Float(half), Float(seen)),
+            SIMD4(Float(smile), Float(open), Float(gaze.x), Float(gaze.y)),
+            SIMD4(Float(lift * 0.5), Float(squash * 0.5 + breath), Float(tilt * 0.7), Float(wink)),
+            SIMD4(Float(shade), Float(beat), 0, 0),
+        ]
+        row += build.balls
+        row += Array(repeating: .zero, count: 7 - build.balls.count)
+        return row
+    }
+}
+
+/// Skuggorna för figurerna byggs en gång och delas av alla vyer. Inget här ändras efteråt, så den får byggas i bakgrunden.
+final class FigureKit: @unchecked Sendable {
+    static let shared = FigureKit()
+    static let rows = 14
+    static let most = 16
+
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    let shadowPass: MTLRenderPipelineState
+    let cloudPass: MTLRenderPipelineState
+
+    init?(source: String = figureSource) {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
+        self.device = device
+        self.queue = queue
+        do {
+            let library = try device.makeLibrary(source: source, options: nil)
+            func pass(_ corner: String, _ paint: String) throws -> MTLRenderPipelineState {
+                let pipeline = MTLRenderPipelineDescriptor()
+                pipeline.vertexFunction = library.makeFunction(name: corner)
+                pipeline.fragmentFunction = library.makeFunction(name: paint)
+                let color = pipeline.colorAttachments[0]!
+                color.pixelFormat = .bgra8Unorm
+                color.isBlendingEnabled = true
+                color.sourceRGBBlendFactor = .one
+                color.sourceAlphaBlendFactor = .one
+                color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                return try device.makeRenderPipelineState(descriptor: pipeline)
+            }
+            shadowPass = try pass("shadowCorner", "shadow")
+            cloudPass = try pass("cloudCorner", "cloud")
+        } catch {
+            print("FIGURER \(error)")
+            return nil
+        }
+    }
+}
+
+/// Genomskinlig yta som alltid ritar i vald upplösning, oberoende av skärmens.
+final class FigureCanvas: MTKView {
+    var sharpness: CGFloat = 2 { didSet { if oldValue != sharpness { fit() } } }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        fit()
+    }
+
+    private func fit() {
+        let size = CGSize(width: (bounds.width * sharpness).rounded(), height: (bounds.height * sharpness).rounded())
+        guard size.width >= 1, size.height >= 1, size != drawableSize else { return }
+        drawableSize = size
+        if enableSetNeedsDisplay { setNeedsDisplay() }
+    }
+}
+
+/// Molnen, ritade ovanpå himlen. Vyn tar aldrig emot tryck.
+struct FigureStage: UIViewRepresentable {
+    let figures: [BotFigure]
+    var sharpness: CGFloat = 2
+    /// Falskt för små bilder i väljaren, som ritas en gång.
+    var moves = true
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.scenePhase) private var phase
+
+    func makeCoordinator() -> FigureRenderer? { FigureRenderer() }
+
+    func makeUIView(context: Context) -> FigureCanvas {
+        let view = FigureCanvas(frame: .zero, device: context.coordinator?.kit.device)
+        view.autoResizeDrawable = false
+        view.delegate = context.coordinator
+        view.colorPixelFormat = .bgra8Unorm
+        (view.layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        view.isOpaque = false
+        view.layer.isOpaque = false
+        view.backgroundColor = .clear
+        view.preferredFramesPerSecond = 30
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: FigureCanvas, context: Context) {
+        guard let renderer = context.coordinator else { return }
+        let active = phase != .background, frozen = still || !moves
+        let changed = renderer.figures != figures || renderer.frozen != frozen || renderer.active != active
+        renderer.figures = figures
+        renderer.frozen = frozen
+        renderer.active = active
+        view.sharpness = sharpness
+        view.enableSetNeedsDisplay = frozen
+        view.isPaused = frozen || phase != .active
+        if frozen, changed { view.setNeedsDisplay() }
+    }
+
+    static func dismantleUIView(_ view: FigureCanvas, coordinator: FigureRenderer?) {
+        view.isPaused = true
+        view.delegate = nil
+    }
+}
+
+@MainActor
+final class FigureRenderer: NSObject, MTKViewDelegate {
+    let kit: FigureKit
+    var figures: [BotFigure] = []
+    var frozen = false
+    var active = true
+    private var motions: [String: FigureMotion] = [:]
+    private var previous = CACurrentMediaTime()
+    private let began = CACurrentMediaTime() - .random(in: 10...400)
+
+    init?(kit: FigureKit? = FigureKit.shared) {
+        guard let kit else { return nil }
+        self.kit = kit
+        super.init()
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    func draw(in view: MTKView) {
+        let size = view.bounds.size
+        guard active, size.width > 4, size.height > 4, view.drawableSize.width > 4 else { return }
+        let now = CACurrentMediaTime()
+        let dt = min(0.05, max(0, now - previous))
+        previous = now
+        let data = values(at: now, dt)
+        let light = Daylight.at(Daylight.hour())
+        let stage = [SIMD4(Float(size.width), Float(size.height), 0, 0),
+                     SIMD4(light.night, light.glow, Float(frozen ? 40 : now - began), Float(size.width / view.drawableSize.width))]
+        guard let target = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+              let commands = kit.queue.makeCommandBuffer() else { return }
+        paint(commands, to: target, stage: stage, data)
+        commands.present(drawable)
+        commands.commit()
+        let info = ProcessInfo.processInfo
+        let tired = info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        let pace = tired ? 20 : 30
+        if view.preferredFramesPerSecond != pace { view.preferredFramesPerSecond = pace }
+    }
+
+    /// De som ligger längst bort ritas först.
+    private func values(at now: Double, _ dt: Double) -> [SIMD4<Float>] {
+        let known = Set(figures.map(\.id))
+        motions = motions.filter { known.contains($0.key) }
+        for figure in figures {
+            var motion = motions[figure.id] ?? FigureMotion(figure, at: now)
+            if frozen { motion.settle(figure) } else { motion.step(figure, at: now, dt) }
+            motions[figure.id] = motion
+        }
+        return figures
+            .compactMap { figure in motions[figure.id].map { (figure, $0) } }
+            .filter { $0.1.seen > 0.01 && $0.1.half > 2 }
+            .sorted { $0.1.foot < $1.1.foot }
+            .prefix(FigureKit.most)
+            .flatMap { $0.1.values($0.0.shape) }
+    }
+
+    private func paint(_ commands: MTLCommandBuffer, to target: MTLRenderPassDescriptor, stage: [SIMD4<Float>], _ data: [SIMD4<Float>]) {
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: target) else { return }
+        let count = data.count / FigureKit.rows
+        if count > 0 {
+            let width = MemoryLayout<SIMD4<Float>>.stride
+            encoder.setVertexBytes(stage, length: width * stage.count, index: 0)
+            encoder.setVertexBytes(data, length: width * data.count, index: 1)
+            encoder.setFragmentBytes(stage, length: width * stage.count, index: 0)
+            encoder.setFragmentBytes(data, length: width * data.count, index: 1)
+            // Alla skuggor först, så att ingen figur får en annans skugga över sig.
+            for pass in [kit.shadowPass, kit.cloudPass] {
+                encoder.setRenderPipelineState(pass)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+            }
+        }
+        encoder.endEncoding()
+    }
+}
+
+/// En ensam figur, till exempel när man väljer form.
+struct BotFigureView: View {
+    let shape: BotShape
+    var expression = BotExpression.idle
+    var size: CGFloat = 44
+    var animated = false
+    var hops = 0
+
+    var body: some View {
+        // Rummet runt om behövs för skuggan och hoppet.
+        let room = size * 1.5
+        FigureStage(figures: [BotFigure(id: shape.rawValue, shape: shape, expression: expression, x: room * 0.53, foot: room * 0.82, half: size * 0.46, hops: hops)],
+                    sharpness: 3, moves: animated)
+            .frame(width: room, height: room)
+            .padding(-size * 0.25)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}

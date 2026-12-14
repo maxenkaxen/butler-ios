@@ -86,7 +86,7 @@ struct ChatEdges: ViewModifier {
             }
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(stops: [.init(color: .clear, location: 0.64), .init(color: .black, location: 1)],
+                    LinearGradient(stops: [.init(color: .clear, location: max(0.64, (top - 42) / top)), .init(color: .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom).frame(height: top)
                     Color.black
                     if fieldHeight > 0 {

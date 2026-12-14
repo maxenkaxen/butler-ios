@@ -150,13 +150,13 @@ final class ServerTests: XCTestCase {
         XCTAssertNil(chat.open)
         XCTAssertTrue(chat.rows.isEmpty)
         XCTAssertFalse(chat.menuOpen)
-        chat.brain = .claude
+        chat.choose(.storm)
         chat.go("trad_1")
         XCTAssertTrue(chat.rows.isEmpty)
         chat.go(Server.main)
         XCTAssertEqual(chat.rows.map(\.message.text), ["Huvud"])
         chat.go(nil)
-        XCTAssertEqual(chat.brain, .auto, "en ny chatt börjar alltid på Auto")
+        XCTAssertEqual(chat.level, .storm, "en ny chatt får nivån som valdes senast")
     }
 
     @MainActor func testMergeKeepsWhatArrivedDuringTheFetch() {
@@ -294,16 +294,25 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testEachCompanyHasItsModels() {
         XCTAssertEqual(Brain.allCases.map { $0.models.map(\.name) }, [[], ["Sonnet 5.5", "Opus 5.5"], ["6.1 Terra", "6.2 Sol", "6.3 Astra"], ["Hydrogen", "Neon", "Carbon"]])
+    }
+
+    @MainActor func testLevelFollowsTheOpenChat() throws {
+        XCTAssertEqual(ChatLevel.allCases.map(\.name), ["Bris", "Vind", "Storm"])
+        let json = #"[{"id":"trad_1","title":"Rom","model":"gpt-6.2-sol","level":"vind","updated":1,"unread":0,"turn":null},{"id":"trad_2","title":"Prov","model":"auto","updated":1,"unread":0,"turn":null}]"#
+        let threads = try JSONDecoder().decode([ChatThread].self, from: Data(json.utf8))
+        XCTAssertEqual(threads.map(\.level), [.vind, nil], "en äldre server saknar nivå")
         let chat = ChatModel(demo: true)
-        chat.brain = .gemini
-        XCTAssertEqual(chat.model?.id, "gemini-4-hydrogen")
-        chat.model = chat.brain.models[2]
-        chat.brain = .claude
-        XCTAssertEqual(chat.model?.id, "claude-sonnet-5-5")
-        chat.brain = .gpt
-        XCTAssertEqual(chat.model?.id, "gpt-6.3-astra", "ett företag ska aldrig ge en svagare modell än förut")
-        chat.brain = .auto
-        XCTAssertNil(chat.model)
+        XCTAssertEqual(chat.level, .vind, "första gången är det Vind")
+        chat.choose(.bris)
+        XCTAssertEqual(chat.level, .bris)
+        chat.go("trad_9")
+        XCTAssertNil(chat.level, "okänd nivå visas inte som något annat")
+    }
+
+    func testRepliesAreOptional() throws {
+        let with = try JSONDecoder().decode(Message.self, from: Data(#"{"id":1,"bot":"gry","role":"assistant","text":"Ska jag?","replies":["Ja","Nej"]}"#.utf8))
+        XCTAssertEqual(with.replies, ["Ja", "Nej"])
+        XCTAssertNil(try JSONDecoder().decode(Message.self, from: Data(#"{"id":1,"bot":"gry","role":"assistant","text":"Hej"}"#.utf8)).replies)
     }
 
     func testRoutineKeepsItsFirstChoiceWhenAnotherModelStepsIn() throws {

@@ -11,12 +11,15 @@ struct SkyScene: Equatable {
     var menu: Double = 0
     /// Tangentbordet är uppe. Då lyfts horisonten så att staden inte göms bakom det.
     var typing = false
+    /// Sant i en bots chatt. Stranden ligger då suddig bakom orden.
+    var talking = false
     /// Sant när ett kodjobb arbetar. Då tänds supernovan i Kod-läget.
     var working = false
     /// Sant när Butlern tänker i Chatt. Då andas horisonten med en varm glöd.
     var thinking = false
 
     var shore: Double { place == .beach ? 1 - menu : 0 }
+    var talk: Double { place == .beach && talking ? 1 - menu : 0 }
     var northern: Double { place == .code ? 1 : 0 }
     var energy: Double {
         if place == .code { return working ? 1 : 0 }
@@ -60,6 +63,7 @@ struct Camera {
     var dim = Axis(value: 0.35)
     var northern = Axis(value: 0)
     var shore = Axis(value: 0)
+    var talk = Axis(value: 0)
     var energy = Axis(value: 0)
 
     mutating func move(to scene: SkyScene, light: Daylight, seconds: Double) {
@@ -78,6 +82,7 @@ struct Camera {
             dim.follow(scene.dim, pace: pace, dt)
             northern.follow(scene.northern, pace: 10, dt)
             shore.follow(scene.shore, pace: 10, dt)
+            talk.follow(scene.talk, pace: 6, dt)
             energy.follow(scene.energy, pace: energyPace, dt)
             left -= dt
         }
@@ -89,6 +94,7 @@ struct Camera {
         dim = Axis(value: scene.dim)
         northern = Axis(value: scene.northern)
         shore = Axis(value: scene.shore)
+        talk = Axis(value: scene.talk)
         energy = Axis(value: scene.energy)
     }
 
@@ -97,7 +103,7 @@ struct Camera {
     func resting(at scene: SkyScene, light: Daylight) -> Bool {
         abs(pitch.value - scene.pitch(light)) < 0.001 && abs(pan.value - scene.pan) < 0.001 &&
             abs(pitch.speed) < 0.001 && abs(northern.value - scene.northern) < 0.001 &&
-            abs(shore.value - scene.shore) < 0.001 && abs(energy.value - scene.energy) < 0.001
+            abs(shore.value - scene.shore) < 0.001 && abs(talk.value - scene.talk) < 0.001 && abs(energy.value - scene.energy) < 0.001
     }
 }
 
@@ -277,7 +283,7 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         values.look = SIMD4(Float(camera.pan.value), Float(camera.dim.value), town, shown?.ground ?? 0)
         values.mood = SIMD4(light.night + (1 - light.night) * north, light.glow, north, energy)
         values.zenith = SIMD4(light.zenith, shore)
-        values.middle = SIMD4(light.middle, 0)
+        values.middle = SIMD4(light.middle, Float(camera.talk.value))
         values.horizon = SIMD4(light.horizon, 0)
         values.lit = SIMD4(light.lit, 0)
         values.shade = SIMD4(light.shade, 0)

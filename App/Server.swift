@@ -13,6 +13,8 @@ struct Message: Codable, Identifiable, Equatable {
     var key: String?
     /// Saker under svaret som väntar på att Max trycker.
     var cards: [Card]?
+    /// Två korta svar som Max kan trycka på i stället för att skriva.
+    var replies: [String]?
 }
 
 struct Mail: Codable, Equatable {
@@ -57,8 +59,6 @@ enum Brain: String, CaseIterable, Identifiable {
         return id
     }
 
-    /// Det som väljs tills Max trycker på ett annat: samma modell som Butlern annars använder hos företaget.
-    var usual: BrainModel? { self == .gpt ? models.last : models.first }
     var models: [BrainModel] {
         switch self {
         case .auto: []
@@ -86,11 +86,12 @@ struct BrainModel: Identifiable, Equatable {
     let note: String
 }
 
-/// En egen chatt, med egen historik och modell.
+/// En egen chatt, med egen historik och nivå.
 struct ChatThread: Decodable, Identifiable, Equatable {
     let id: String
     var title: String
-    let model: String
+    var model: String? = nil
+    var level: ChatLevel? = nil
     let updated: Double
     let unread: Int
     let turn: String?
@@ -240,6 +241,9 @@ struct Server: Codable, Equatable {
     func deleteBot(_ id: String) async throws { try await load("DELETE", "/api/bots/\(id)") }
     func resetBot(_ id: String) async throws { try await load("POST", "/api/bots/\(id)/reset") }
 
+    /// Det boten har gjort på eget initiativ, det senaste först.
+    func initiatives(_ bot: String) async throws -> [BotInitiative] { try await get("/api/bots/\(bot)/initiatives") }
+
     func threads() async throws -> [ChatThread] { try await get("/api/threads") }
     func opener() async throws -> String? {
         struct Reply: Decodable { let text: String? }
@@ -247,12 +251,15 @@ struct Server: Codable, Equatable {
         let trimmed = reply.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed
     }
-    func create(_ model: String, text: String, files: [String] = [], key: String, opener: String? = nil) async throws -> ChatThread {
-        var body: [String: Any] = ["model": model, "text": text, "files": files, "key": key]
+    func create(_ level: ChatLevel, text: String, files: [String] = [], key: String, opener: String? = nil) async throws -> ChatThread {
+        var body: [String: Any] = ["level": level.rawValue, "text": text, "files": files, "key": key]
         if let opener, !opener.isEmpty { body["opener"] = opener }
         return try JSONDecoder().decode(ChatThread.self, from: await load("POST", "/api/threads", body))
     }
     func rename(_ thread: String, to title: String) async throws { try await load("PATCH", "/api/threads/\(thread)", ["title": title]) }
+    func setLevel(_ thread: String, _ level: ChatLevel) async throws -> ChatThread {
+        try JSONDecoder().decode(ChatThread.self, from: await load("PATCH", "/api/threads/\(thread)", ["level": level.rawValue]))
+    }
     func setPinned(_ thread: String, pinned: Bool) async throws { try await load("PATCH", "/api/threads/\(thread)", ["pinned": pinned]) }
     func autoTitle(_ thread: String) async { _ = try? await load("POST", "/api/threads/\(thread)/autotitle") }
     func delete(_ thread: String) async throws { try await load("DELETE", "/api/threads/\(thread)") }

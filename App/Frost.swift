@@ -118,7 +118,13 @@ struct SectionSign: Shape {
             shape.addLine(to: point(17.3, 17.3))
             return shape.strokedPath(StrokeStyle(lineWidth: 2.85 * scale, lineCap: .round, lineJoin: .round))
         case .bots:
-            shape = BotSilhouette(shape: .cloud).path(in: box)
+            // Samma sex kulor som molnet på stranden är byggt av.
+            for (x, y, radius): (CGFloat, CGFloat, CGFloat) in [(-0.069, -0.498, 0.502), (0.369, -0.3, 0.528), (0.433, 0.189, 0.541),
+                                                              (0.043, 0.446, 0.558), (-0.352, 0.275, 0.549), (-0.455, -0.163, 0.525)] {
+                let ball = CGRect(x: box.midX + (x - radius) * 11.5 * scale, y: box.midY + (y - radius) * 11.5 * scale,
+                                  width: radius * 23 * scale, height: radius * 23 * scale)
+                shape = shape.union(Path(ellipseIn: ball))
+            }
             var eyes = Path()
             eyes.move(to: point(5.2, 10.95))
             eyes.addCurve(to: point(9.55, 10.65), control1: point(5.95, 9.35), control2: point(8.45, 9.15))
@@ -223,11 +229,11 @@ struct TopBar: View {
                 PlusSign().stroke(Color.ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .frame(width: 16, height: 16).roundButton()
             }
-            .accessibilityLabel("Ny karaktär")
+            .accessibilityLabel("Ny bot")
         } else if chat.screen == .bots, let bot = chat.activeBot {
             Button { chat.editingBot = bot } label: {
-                BotFigureView(shape: bot.botShape, expression: chat.activeBotExpression, size: 28, animated: true)
-                    .roundButton()
+                Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color.ink).roundButton()
             }
             .accessibilityLabel("Ändra \(bot.name)")
         } else if chat.threadsReady, (chat.open != nil || !chat.rows.isEmpty) {
@@ -251,7 +257,8 @@ struct TopBar: View {
             Spacer(minLength: 8)
             trailing
         }
-        .overlay { SectionSwitch(chat: chat) }
+        // I en bots chatt ligger figuren där flikarna annars är.
+        .overlay { if !chat.botThread { SectionSwitch(chat: chat).transition(.opacity) } }
         .buttonStyle(Press())
         .padding(.horizontal, 16)
         .animation(still ? nil : .smooth(duration: 0.25), value: chat.open == nil)

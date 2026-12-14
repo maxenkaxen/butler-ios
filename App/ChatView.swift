@@ -80,6 +80,9 @@ struct ChatView: View {
             .sheet(item: Binding<BotProfile?>(get: { chat.editingBot }, set: { chat.editingBot = $0 })) { bot in
                 BotEditorSheet(chat: chat, existing: bot)
             }
+            .sheet(item: Binding<BotProfile?>(get: { chat.dutiesOf }, set: { chat.dutiesOf = $0 })) { bot in
+                BotDutiesSheet(chat: chat, bot: bot)
+            }
             .sheet(isPresented: Binding<Bool>(get: { chat.showOngoing }, set: { chat.showOngoing = $0 }), onDismiss: { chat.markVisibleChat() }) {
                 ongoingSheet
             }
@@ -146,6 +149,16 @@ struct ChatView: View {
                 screenDrag = 0
             }
         })
+        .overlay { if chat.screen == .bots { clouds } }
+        .overlay(alignment: .top) {
+            if let bot = chat.activeBot, chat.botThread {
+                BotHeader(bot: bot, keyboard: keyboard) { chat.dutiesOf = bot }
+                    .padding(.top, Beach.Header.of(keyboard: keyboard).foot + 6)
+                    .offset(x: screenDrag)
+                    .transition(.opacity)
+                    .animation(still ? nil : .smooth(duration: 0.3), value: keyboard)
+            }
+        }
         .overlay(alignment: .top) { TopBar(chat: chat).padding(.top, 2) }
         // Fältet räknar från skärmens kant i stället för från hemstrecket, och från tangentbordet när det är uppe.
         .ignoresSafeArea(.container, edges: .bottom)
@@ -156,6 +169,21 @@ struct ChatView: View {
         .overlay {
             if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 18 + Flock.ring, y: field.minY - 58)) }
         }
+    }
+
+    /// Samma moln på stranden och överst i botens chatt, så att de kan glida emellan.
+    private var clouds: some View {
+        GeometryReader { area in
+            let top = area.safeAreaInsets.top
+            let size = CGSize(width: area.size.width, height: area.size.height + top + area.safeAreaInsets.bottom)
+            FigureStage(figures: Beach.figures(
+                chat.companions, talking: chat.botThread ? chat.open : nil, expression: { chat.expression(of: $0) }, keyboard: keyboard, size: size, top: top))
+                .frame(width: size.width, height: size.height)
+                .offset(x: screenDrag, y: -top)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .transition(still ? AnyTransition.opacity : .move(edge: .trailing).combined(with: .opacity))
     }
 
     private var ongoingSheet: some View {
@@ -220,6 +248,10 @@ struct ChatView: View {
                         .animation(still ? nil : .smooth(duration: 0.3), value: chat.landing == nil)
                         .transition(.opacity)
                 }
+                if let last = chat.rows.last, !last.mine, !chat.working, chat.landing == nil, let replies = last.message.replies, !replies.isEmpty {
+                    QuickReplies(replies: replies) { chat.send($0) }
+                        .transition(.opacity)
+                }
                 if chat.working { workRow }
                 Color.clear.frame(height: 1).id("chat-bottom")
             }
@@ -262,11 +294,11 @@ struct ChatView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         // Högst upp blir chatten suddig och tonas bort innan den når klockan och batteriet.
-        .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: 56) }
+        .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: chat.botThread ? Beach.Header.of(keyboard: keyboard).height : 56) }
         .scrollBounceBehavior(.basedOnSize)
         .simultaneousGesture(TapGesture().onEnded { typing = false })
         .modifier(ChatEdges(newest: $newest, composerHeight: chat.rows.isEmpty ? 0 : composerHeight,
-                            fieldHeight: fieldHeight, keyboard: keyboard, jump: { toNewest(reader) }))
+                            fieldHeight: fieldHeight, keyboard: keyboard, top: chat.botThread ? 62 + Beach.Header.of(keyboard: keyboard).height : 118, jump: { toNewest(reader) }))
         .onChange(of: chat.rows.last?.id) { before, _ in
             // Den som läser högre upp ska inte ryckas ner av ett svar, bara av att själv skicka något.
             if before != nil, chat.rows.last?.mine == true { toNewest(reader) }
@@ -275,14 +307,12 @@ struct ChatView: View {
         .overlay {
             ZStack {
                 if chat.open == nil, chat.rows.isEmpty {
-                    BrainPicker(chat: chat).padding(.bottom, composerHeight).padding(.top, 56).transition(.opacity)
+                    NewChatTitle().padding(.bottom, composerHeight).padding(.top, 56).transition(.opacity)
                 } else if let bot = chat.activeBot, chat.rows.isEmpty, !chat.working {
-                    BotEmptyHero(bot: bot, expression: chat.activeBotExpression) {
-                        chat.editingBot = bot
-                    }
-                    .padding(.bottom, composerHeight)
-                    .padding(.top, 56)
-                    .transition(.opacity)
+                    BotEmptyHero(bot: bot)
+                        .padding(.bottom, composerHeight)
+                        .padding(.top, Beach.Header.of(keyboard: keyboard).height)
+                        .transition(.opacity)
                 }
             }
             .animation(.smooth(duration: 0.3), value: chat.rows.isEmpty)
@@ -325,8 +355,9 @@ struct ChatView: View {
                     Text(problem).font(.footnote).foregroundStyle(.white)
                 }
                 if draft.importing { ProgressView("Förbereder bilder").font(.footnote).tint(.white).foregroundStyle(.white) }
-                if chat.open == nil, chat.rows.isEmpty, !ready, !draft.importing, chat.brain == .auto { Suggestions { chat.send($0) }.transition(.opacity) }
+                if chat.open == nil, chat.rows.isEmpty, !ready, !draft.importing { Suggestions { chat.send($0) }.transition(.opacity) }
                 if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in draft.photos.removeAll { $0.id == photo.id } } }
+                if keyboard, let level = chat.level { LevelRow(chosen: level) { chat.choose($0) }.transition(.opacity) }
             }
             .padding(.horizontal, keyboard ? 8 : 34)
             .animation(still ? nil : .spring(duration: 0.32, bounce: 0), value: keyboard)
@@ -334,6 +365,7 @@ struct ChatView: View {
                      addLabel: chat.activeBot == nil ? "Lägg till bild" : "Fler val", sendLabel: "Skicka", ready: ready || draft.importing, busy: chat.busy || draft.importing || excess > 0,
                      project: nil, destination: draft, measure: { field = $0 }, send: send) {
                 if let bot = chat.activeBot {
+                    Button("Se uppdrag", systemImage: "list.bullet") { chat.dutiesOf = bot }
                     Button("Ändra \(bot.name)", systemImage: "slider.horizontal.3") { chat.editingBot = bot }
                     Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
                 } else {
@@ -350,7 +382,7 @@ struct ChatView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
         }
         .animation(.smooth(duration: 0.25), value: photos)
-        .animation(.smooth(duration: 0.25), value: chat.brain)
+        .animation(still ? nil : .smooth(duration: 0.25), value: keyboard)
         .photosPicker(isPresented: $picking, selection: $picked, maxSelectionCount: max(1, Self.most - photos.count), matching: .images)
         .onChange(of: picked) {
             guard !picked.isEmpty else { return }

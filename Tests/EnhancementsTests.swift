@@ -233,8 +233,6 @@ final class EnhancementsTests: XCTestCase {
 
     @MainActor func testDraftStaysInItsOwnChatEvenWhenImageArrivesLate() {
         let chat = ChatModel(demo: true)
-        chat.brain = .claude
-        chat.model = Brain.claude.models.last
         chat.draft.text = "Till en ny chatt"
         let newDraft = chat.draft
         newDraft.importing = true
@@ -247,7 +245,6 @@ final class EnhancementsTests: XCTestCase {
         chat.go(nil)
         XCTAssertEqual(chat.draft.text, "Till en ny chatt")
         XCTAssertEqual(chat.draft.photos.count, 1)
-        XCTAssertEqual(chat.model, Brain.claude.models.last)
         chat.applyOpener("Öppning")
         XCTAssertTrue(chat.rows.isEmpty)
         chat.go("trad_1")
@@ -255,20 +252,21 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertTrue(chat.draft.photos.isEmpty)
     }
 
-    @MainActor func testBotEditKeepsTimeAndResetClearsOnlyThisBot() async throws {
+    @MainActor func testBotEditKeepsLevelAndResetClearsOnlyThisBot() async throws {
         let chat = ChatModel(demo: true)
         var draft = BotDraft()
         draft.name = "Vera"
         draft.persona = "Hjälper till med musiken."
-        draft.hasCheckin = true
-        draft.checkinClock = try XCTUnwrap(Routine.date("07:30"))
+        draft.level = .storm
         _ = await chat.saveBot(draft, existing: nil)
         let bot = try XCTUnwrap(chat.activeBot)
         var edit = BotDraft(bot: bot, backdrop: .sky)
         edit.name = "Vera Musik"
-        XCTAssertEqual(edit.body()["checkin"] as? String, "07:30")
-        edit.hasCheckin = false
-        XCTAssertTrue(edit.body()["checkin"] is NSNull)
+        XCTAssertEqual(edit.body()["level"] as? String, "storm")
+        XCTAssertNil(edit.body()["checkin"], "tider sköts i chatten och ska inte skrivas över")
+        XCTAssertEqual(chat.level, .storm)
+        chat.choose(.bris)
+        XCTAssertEqual(chat.activeBot?.level, .bris)
         chat.draft.text = "Privat"
         chat.go("trad_2")
         chat.draft.text = "Behåll"
@@ -308,7 +306,7 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertEqual(out.size.height, 400, accuracy: 1)
     }
 
-    @MainActor func testBotsDecodeCreateMoodsAndSilhouettes() async throws {
+    @MainActor func testBotsDecodeCreateAndMoods() async throws {
         // Avkodar både GET /api/bots (med state/unread) och POST /api/bots (utan state/unread)
         let listJson = ##"[{"id":"butlern","name":"Butlern","shape":"circle","color":"#141414","brain":"butler","persona":"","checkin":null,"featured":true,"builtin":true,"state":"idle","turn":null,"unread":0,"last":null},{"id":"nova","name":"Nova","shape":"cloud","color":"#7B61FF","brain":"gemini","persona":"Rolig och nyfiken kompis.","checkin":"07:30","featured":false,"builtin":true,"state":"notify","turn":null,"unread":2,"last":{"text":"God morgon!","ts":1,"role":"assistant"}}]"##
         let decoded = try JSONDecoder().decode([BotProfile].self, from: Data(listJson.utf8))
@@ -318,7 +316,8 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertEqual(decoded[1].botShape, .cloud)
         XCTAssertEqual(decoded[1].unreadCount, 2)
         XCTAssertEqual(decoded[1].expression, .notify)
-        XCTAssertEqual(decoded[1].checkinSummary, "Hör av sig 07:30")
+        XCTAssertEqual(decoded[1].news, "God morgon!")
+        XCTAssertNil(decoded[0].news)
 
         let createdJson = ##"{"id":"coach","name":"Coachen","shape":"pebble","color":"#141414","brain":"claude","persona":"Peppar och planerar träning.","checkin":null,"sleepsAtNight":false,"featured":false,"builtin":false,"created":123}"##
         let created = try JSONDecoder().decode(BotProfile.self, from: Data(createdJson.utf8))
@@ -326,18 +325,14 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertEqual(created.stateName, "idle")
         XCTAssertEqual(created.unreadCount, 0)
 
-        // Alla 5 siluetter bygger icke-tomma vägar
-        let box = CGRect(x: 0, y: 0, width: 100, height: 100)
-        for shape in BotShape.allCases {
-            XCTAssertFalse(BotSilhouette(shape: shape).path(in: box).isEmpty, shape.rawValue)
-        }
+        XCTAssertEqual(created.botShape, .drop, "gamla former får den närmaste nya")
+        XCTAssertEqual(created.line, "Peppar och planerar träning.")
 
         // BotDraft-validering, sparande, mood-händelser och djuplänk
         var draft = BotDraft()
         XCTAssertFalse(draft.valid)
         draft.name = "Träningscoachen"
         draft.shape = .cloud
-        draft.brain = .claude
         draft.persona = "Hjälper mig hålla träningsrutiner och peppar kort."
         draft.backdrop = .stockholm
         XCTAssertTrue(draft.valid)

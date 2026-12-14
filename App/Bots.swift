@@ -1,18 +1,29 @@
 import Foundation
 
-/// De fem minimalistiska, skulpturala formerna för karaktärerna (samma nycklar som servern).
+/// Formerna på molnen, samma nycklar som servern.
 enum BotShape: String, CaseIterable, Codable, Identifiable, Equatable {
-    case cloud, pebble, squircle, circle, pentagon
+    case cloud, drop, lighthouse, shell, star, dog
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .cloud: "Moln"
-        case .pebble: "Sten"
-        case .squircle: "Kudde"
-        case .circle: "Måne"
-        case .pentagon: "Blomma"
+        case .drop: "Droppe"
+        case .lighthouse: "Fyr"
+        case .shell: "Snäcka"
+        case .star: "Stjärna"
+        case .dog: "Hund"
+        }
+    }
+
+    /// Bottar från förra versionen får den form som ligger närmast.
+    static func of(_ key: String) -> BotShape {
+        switch key {
+        case "pebble", "circle": .drop
+        case "squircle": .shell
+        case "pentagon": .star
+        default: BotShape(rawValue: key) ?? .cloud
         }
     }
 }
@@ -45,15 +56,16 @@ struct BotLast: Codable, Equatable {
     let role: String
 }
 
-/// En egen karaktär/bot på servern med egen personlighet, samtalshistorik, modell och valfri daglig tid.
+/// En bot med eget ämne, egen chatt och egna uppdrag.
 struct BotProfile: Decodable, Identifiable, Equatable {
     let id: String
     var name: String
     var shape: String
-    var color: String
-    var brain: String
     var persona: String
-    var checkin: String?
+    var brain: String? = nil
+    var level: ChatLevel? = nil
+    /// Vad boten gör, på en rad.
+    var about: String? = nil
     var featured: Bool? = nil
     var builtin: Bool? = nil
     var state: String? = nil
@@ -63,53 +75,36 @@ struct BotProfile: Decodable, Identifiable, Equatable {
     var last: BotLast? = nil
 
     var isMainButler: Bool { id == Server.main || brain == "butler" }
-    var botShape: BotShape { BotShape(rawValue: shape) ?? .cloud }
-    var brainChoice: Brain { Brain(rawValue: brain) ?? .auto }
-    // En egen rytm per karaktär så att figurerna inte blinkar i kör.
-    var motionOffset: Double {
-        Double(id.utf8.reduce(0) { ($0 * 31 + Int($1)) % 4200 }) / 1000
-    }
+    var botShape: BotShape { BotShape.of(shape) }
 
     var stateName: String { state ?? "idle" }
     var unreadCount: Int { unread ?? 0 }
     var expression: BotExpression { BotExpression.from(state: stateName, mood: nil) }
 
-    var summary: String {
-        if let text = last?.text.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-            return text
-        }
-        return persona.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var checkinSummary: String? {
-        guard let checkin, !checkin.isEmpty else { return nil }
-        return "Hör av sig \(checkin)"
+    /// Raden under namnet: det korta ämnet, annars beskrivningen.
+    var line: String {
+        let short = about?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return short.isEmpty ? persona.trimmingCharacters(in: .whitespacesAndNewlines) : short
     }
 }
 
-/// Redigerbart utkast för att skapa eller uppdatera en karaktär i appen.
+/// Det Max fyller i när han skapar eller ändrar en bot.
 struct BotDraft: Equatable {
-    var name: String = ""
-    var shape: BotShape = .cloud
-    var brain: Brain = .auto
-    var persona: String = ""
-    var hasCheckin: Bool = false
-    var checkinClock: Date = Routine.date("08:00") ?? .now
-    var backdrop: Backdrop = .sky
-    /// Servern kräver en av sina kända färgkoder; appen ritar figurerna stilrent i vitt.
-    var color: String = "#141414"
+    var name = ""
+    var shape = BotShape.cloud
+    var level = ChatLevel.vind
+    var persona = ""
+    /// Himlen betyder stranden för en bot.
+    var backdrop = Backdrop.sky
 
     init() {}
 
     init(bot: BotProfile, backdrop: Backdrop) {
-        self.name = bot.name
-        self.shape = bot.botShape
-        self.brain = bot.brainChoice
-        self.persona = bot.persona
-        self.hasCheckin = bot.checkin != nil
-        self.checkinClock = bot.checkin.flatMap { Routine.date($0) } ?? (Routine.date("08:00") ?? .now)
+        name = bot.name
+        shape = bot.botShape
+        level = bot.level ?? .vind
+        persona = bot.persona
         self.backdrop = backdrop
-        self.color = bot.color
     }
 
     var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -119,21 +114,14 @@ struct BotDraft: Equatable {
     }
 
     var validationNote: String? {
-        if cleanName.isEmpty { return "Skriv ett namn på karaktären." }
+        if cleanName.isEmpty { return "Skriv ett namn på boten." }
         if cleanName.count > 30 { return "Namnet får vara högst 30 tecken." }
-        if cleanPersona.count < 10 { return "Beskriv rollen med minst 10 tecken." }
+        if cleanPersona.count < 10 { return "Skriv lite mer om vad den ska göra." }
         if cleanPersona.count > 1500 { return "Beskrivningen får vara högst 1500 tecken." }
         return nil
     }
 
     func body() -> [String: Any] {
-        [
-            "name": cleanName,
-            "shape": shape.rawValue,
-            "color": color,
-            "brain": brain.rawValue,
-            "persona": cleanPersona,
-            "checkin": hasCheckin ? Routine.clock(checkinClock) as Any : NSNull(),
-        ]
+        ["name": cleanName, "shape": shape.rawValue, "level": level.rawValue, "persona": cleanPersona]
     }
 }

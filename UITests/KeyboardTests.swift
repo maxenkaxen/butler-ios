@@ -165,7 +165,8 @@ import XCTest
         XCTAssertFalse(close.exists)
         XCTAssertFalse(app.buttons["Huvudchatten"].exists)
         app.buttons["Meny"].tap()
-        XCTAssert(app.buttons["Rutiner och bevakningar"].waitForExistence(timeout: 4), "menyn öppnas inte")
+        XCTAssert(app.buttons["Ny chatt"].firstMatch.waitForExistence(timeout: 4), "menyn öppnas inte")
+        XCTAssertFalse(app.buttons["Rutiner och bevakningar"].exists, "rutinerna bor hos bottarna")
         XCTAssertFalse(app.buttons["Huvudchatten"].exists)
         sleep(2)
         shot("16-meny")
@@ -207,15 +208,14 @@ import XCTest
     }
 
     func testRoutines() {
-        app.launchArguments = ["-demo", "-lang", "-klockan", "12"]
+        app.launchArguments = ["-demo", "-lang", "-bottar", "-klockan", "12"]
         app.launch()
         XCTAssert(last.waitForExistence(timeout: 8))
-        sleep(1)
-        // Som med tummen: ett svep åt höger var som helst i chatten.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
-        XCTAssert(app.buttons["Rutiner och bevakningar"].waitForExistence(timeout: 4))
-        app.buttons["Rutiner och bevakningar"].tap()
+        app.buttons["Bottar"].tap()
+        XCTAssert(app.buttons["Nova"].waitForExistence(timeout: 4))
+        app.buttons["Nova"].tap()
+        XCTAssert(app.buttons["Nova, se uppdrag"].waitForExistence(timeout: 4))
+        app.buttons["Nova, se uppdrag"].tap()
         let mine = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Påminn mig om gymväskan")).firstMatch
         XCTAssert(mine.waitForExistence(timeout: 4))
         XCTAssert(mine.label.contains("Gemini Neon"))
@@ -245,26 +245,61 @@ import XCTest
         shot("23-borttagen")
     }
 
-    func testModelsUnfold() {
+    func testLevelsShowOnlyWithTheKeyboard() {
         app.launchArguments = ["-demo", "-lang", "-klockan", "18.6"]
         app.launch()
         XCTAssert(last.waitForExistence(timeout: 8))
         app.buttons["Ny chatt"].firstMatch.tap()
-        XCTAssert(app.buttons["Gemini"].waitForExistence(timeout: 4))
-        app.buttons["Gemini"].tap()
-        let carbon = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Carbon")).firstMatch
-        XCTAssert(carbon.waitForExistence(timeout: 4))
-        carbon.tap()
-        XCTAssert(carbon.isSelected)
+        sleep(1)
+        XCTAssertFalse(app.buttons["Gemini"].exists, "bolaget går inte att välja")
+        XCTAssertFalse(app.buttons["Storm"].exists, "nivåerna hör ihop med tangentbordet")
         field.tap()
         keyboard(true, "i en ny chatt")
-        XCTAssert(carbon.isHittable, "kortet göms av tangentbordet")
-        XCTAssertLessThan(carbon.frame.maxY, field.frame.minY)
-        shot("24-modeller")
-        app.buttons["ChatGPT"].tap()
-        XCTAssert(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "6.3 Astra")).firstMatch.waitForExistence(timeout: 4))
+        let storm = app.buttons["Storm"]
+        XCTAssert(storm.waitForExistence(timeout: 4))
+        XCTAssert(app.buttons["Vind"].isSelected)
+        XCTAssert(storm.isHittable)
+        XCTAssertLessThan(storm.frame.maxY, field.frame.minY)
+        storm.tap()
         sleep(1)
-        shot("25-modeller-gpt")
+        XCTAssert(storm.isSelected)
+        shot("24-nivaer")
+    }
+
+    /// Bilderna som jämförs med skissen. Körs i varje bygge.
+    func testBeachLook() {
+        for (hour, name) in [("12", "dag"), ("18.6", "kvall"), ("23.2", "natt")] {
+            app.launchArguments = ["-demo", "-bottar", "-bot", "-klockan", hour]
+            app.launch()
+            let back = app.buttons["Alla bottar"]
+            XCTAssert(back.waitForExistence(timeout: 8))
+            XCTAssert(app.buttons["Bara Blocket"].waitForExistence(timeout: 4))
+            sleep(2)
+            shot("50-bot-\(name)")
+            if name == "dag" {
+                app.buttons["Loppan, se uppdrag"].tap()
+                XCTAssert(app.staticTexts["På eget initiativ"].waitForExistence(timeout: 4))
+                sleep(1)
+                shot("51-uppdrag")
+                app.buttons["Klar"].tap()
+                field.tap()
+                keyboard(true, "i botens chatt")
+                XCTAssert(app.buttons["Vind"].waitForExistence(timeout: 4))
+                shot("52-bot-tangentbord")
+                app.buttons["Bara Blocket"].tap()
+                XCTAssert(app.staticTexts["Bara Blocket"].waitForExistence(timeout: 4))
+            }
+            back.tap()
+            XCTAssert(app.buttons["Nova"].waitForExistence(timeout: 4))
+            sleep(3)
+            shot("53-stranden-\(name)")
+            if name == "dag" {
+                app.buttons["Ny bot"].tap()
+                sleep(2)
+                shot("54-ny-bot")
+            }
+            app.terminate()
+        }
     }
 
     func testTownRisesWithTheKeyboard() {

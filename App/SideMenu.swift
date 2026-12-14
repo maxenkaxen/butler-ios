@@ -7,11 +7,11 @@ struct RootView: View {
 
     private static let spring = Animation.smooth(duration: 0.5)
 
-    /// I en ny chatt, en tom karaktärschatt och i röstläget är kameran uppe bland molnen. När något är skickat sjunker den ner.
+    /// I en ny chatt, en tom botchatt med egen bakgrund och i röstläget är kameran uppe bland molnen. När något är skickat sjunker den ner.
     private var place: SkyScene.Place {
         if Voice.shared.inCall || Voice.shared.state == .listening { return .voice }
         if chat.screen == .code { return .code }
-        if chat.botDirectory { return .beach }
+        if chat.onBeach { return .beach }
         return (chat.open == nil || chat.activeBot != nil) && chat.rows.isEmpty ? .new : .chat
     }
 
@@ -29,6 +29,7 @@ struct RootView: View {
                     city: chat.conversation ? chat.city : nil,
                     menu: open,
                     typing: keyboard,
+                    talking: chat.botThread,
                     working: chat.screen == .code && chat.code.working,
                     thinking: chat.conversation && !chat.showOngoing && chat.busy
                 )).ignoresSafeArea()
@@ -64,6 +65,8 @@ struct RootView: View {
         .sensoryFeedback(.selection, trigger: chat.menuOpen)
         .sensoryFeedback(.impact(weight: .medium), trigger: Voice.shared.state)
         .onChange(of: chat.code.working) { if chat.code.working { Haptics.ignite() } }
+        // Molnens skuggor kompileras i förväg, så att Bottar öppnas utan hack.
+        .task { await Task.detached(priority: .utility) { _ = FigureKit.shared }.value }
         .onOpenURL { chat.follow($0) }
         .onAppear { if let url = LocalAlerts.takeLink() { chat.follow(url) } }
         .onReceive(NotificationCenter.default.publisher(for: .butlerOpenLink)) { _ in
@@ -131,7 +134,6 @@ struct SidePan: UIGestureRecognizerRepresentable {
 
 struct SideMenu: View {
     let chat: ChatModel
-    @State private var showRoutines = false
     @State private var renaming: ChatThread?
     @State private var title = ""
     @State private var deleting: ChatThread?
@@ -179,7 +181,6 @@ struct SideMenu: View {
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.hidden)
             .onChange(of: chat.menuOpen) { if !chat.menuOpen { closeSearch() } }
-            .sheet(isPresented: $showRoutines) { RoutinesSheet(chat: chat) }
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
@@ -268,21 +269,6 @@ struct SideMenu: View {
         let threads = filtered
         return LazyVStack(alignment: .leading, spacing: 4) {
             shortcuts
-            if !searching {
-                Button { showRoutines = true } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "clock.arrow.circlepath").font(.body.weight(.medium))
-                        Text("Rutiner & bevakningar").font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).opacity(0.65)
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(Press())
-                .accessibilityLabel("Rutiner och bevakningar")
-            }
             if searching && threads.isEmpty {
                 Text("Inga chattar hittades")
                     .font(.subheadline)

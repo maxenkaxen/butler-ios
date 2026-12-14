@@ -103,9 +103,14 @@ final class ChatModel {
     /// Var orden stod på skärmen om Max pratade in meddelandet.
     private(set) var spoken: CGRect?
     private(set) var creating = false
-    var brain = Brain.auto { didSet { if brain != oldValue { model = brain.usual } } }
-    /// Modellen inom företaget. Auto har ingen, då väljer Butlern.
-    var model: BrainModel?
+    /// Nivån i en ny chatt: den som Max valde senast.
+    private var fresh = ChatLevel.vind
+    /// Nivån i det som är öppet. Nil i den gamla huvudchatten, där Butlern väljer själv.
+    var level: ChatLevel? {
+        guard let open else { return fresh }
+        if botThread { return activeBot.map { $0.level ?? .vind } }
+        return threads.first { $0.id == open }?.level
+    }
 
     /// Mejl som Max har ändrat men inte skickat än.
     private(set) var edits: [Card.ID: Mail] = [:]
@@ -116,7 +121,9 @@ final class ChatModel {
     // Bakgrunder (himmel och hav + de fem städerna)
     private var backdrops: [String: Backdrop] = (UserDefaults.standard.dictionary(forKey: "städer") as? [String: String] ?? [:]).compactMapValues(Backdrop.init)
     private var nextBackdrop = Backdrop.sky
-    func backdrop(of thread: String) -> Backdrop { backdrops[thread] ?? Backdrop.of(thread) }
+    func backdrop(of thread: String) -> Backdrop { backdrops[thread] ?? (bots.contains { $0.id == thread } ? .sky : Backdrop.of(thread)) }
+    /// Bottarna bor på stranden. En bot som fått en stad som bakgrund visar den i stället.
+    var onBeach: Bool { screen == .bots && (!botThread || city == nil) }
     /// Staden i den öppna chatten, eller nil när bakgrunden är himmel och hav.
     var city: City? { (open.map(backdrop(of:)) ?? nextBackdrop).city }
 
@@ -132,6 +139,8 @@ final class ChatModel {
     private(set) var threads: [ChatThread] = []
     private(set) var bots: [BotProfile] = []
     var editingBot: BotProfile?
+    /// Boten vars uppdrag visas.
+    var dutiesOf: BotProfile?
     private(set) var botMoods: [String: String] = [:]
     /// Falskt så länge servern är för gammal för trådar.
     private(set) var threadsReady = true
@@ -141,7 +150,10 @@ final class ChatModel {
     var activeBot: BotProfile? { self.open.flatMap { id in companions.first { $0.id == id } } }
     var activeBotExpression: BotExpression {
         if working { return .thinking }
-        guard let bot = activeBot else { return .idle }
+        return activeBot.map { expression(of: $0) } ?? .idle
+    }
+    func expression(of bot: BotProfile) -> BotExpression {
+        if working, botThread, bot.id == self.open { return .thinking }
         return BotExpression.from(state: bot.stateName, mood: botMoods[bot.id])
     }
     /// Spontan öppningsrad som Butlern skrev först i en ny chatt, innan Max har svarat.
@@ -168,6 +180,7 @@ final class ChatModel {
 
     init(demo: Bool = false) {
         self.demo = demo
+        if !demo { fresh = .latest }
         if !demo {
             server = Keychain.load()
             // Nycklar från äldre versioner gick bara att läsa med upplåst telefon. Sparas om så att de får den nya regeln.
@@ -256,7 +269,7 @@ final class ChatModel {
         case .inactive:
             // Skickas meddelandet fortfarande har servern inget att svara på än. Då startar väntan i deliver.
             if visible, working || sending, let open {
-                Island.shared.start(chat: open, doing: doing, since: began, server: working ? server : nil)
+                Island.shared.start(chat: open, doing: doing, since: began, server: working ? server : nil, title: activeBot?.name)
             } else if visible, let project = code.activeProject {
                 let since = project.updated > 0 ? Date(timeIntervalSince1970: project.updated / 1000) : .now
                 Island.shared.start(chat: project.id, doing: project.status, since: since, server: server, title: project.title, kind: "code")
@@ -454,7 +467,7 @@ final class ChatModel {
             if activeBot != nil, botMoods[message.bot] == nil { botMoods[message.bot] = "happy" }
             if working, conversation, !showOngoing, !Voice.shared.inCall { landing = row.id }
             if visible { Haptics.landed() }
-            if !visible, !demo { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text), for: ReplyTarget(chat: message.bot)) }
+            if !visible, !demo { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text), for: target(message.bot)) }
             rest()
         }
         rows.append(row)
@@ -583,7 +596,7 @@ final class ChatModel {
         if chat == nil, restored != nil {
             pendingOpener = rows.first(where: { $0.isOpener })?.message.text
         } else if chat == nil {
-            brain = .auto
+            if !demo { fresh = .latest }
             // En ny chatt får bakgrunden (himmel & hav eller en stad) som det är längst sedan han fick.
             let recent = threads.map { backdrop(of: $0.id) }
             nextBackdrop = Self.pickNextBackdrop(after: recent, excluding: nextBackdrop)
@@ -615,7 +628,7 @@ final class ChatModel {
     /// Visar Butlerns öppningsrad i en ny chatt utan att skapa någon skräpchatt på servern än.
     func applyOpener(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, open == nil, rows.isEmpty, !draft.hasContent, brain == .auto else { return }
+        guard !trimmed.isEmpty, open == nil, rows.isEmpty, !draft.hasContent else { return }
         pendingOpener = trimmed
         let row = ChatRow(opener: trimmed)
         if visible {
@@ -639,9 +652,7 @@ final class ChatModel {
         if demo {
             let id = existing?.id ?? "bot-\(UUID().uuidString.prefix(6))"
             let saved = BotProfile(
-                id: id, name: draft.cleanName, shape: draft.shape.rawValue, color: draft.color,
-                brain: draft.brain.rawValue, persona: draft.cleanPersona,
-                checkin: draft.hasCheckin ? Routine.clock(draft.checkinClock) : nil
+                id: id, name: draft.cleanName, shape: draft.shape.rawValue, persona: draft.cleanPersona, level: draft.level
             )
             if let index = bots.firstIndex(where: { $0.id == id }) { bots[index] = saved }
             else { bots.append(saved) }
@@ -668,8 +679,60 @@ final class ChatModel {
         } catch ServerError.refused(let reason) {
             return reason
         } catch {
-            return "Kunde inte spara karaktären just nu."
+            return "Det gick inte att spara boten just nu."
         }
+    }
+
+    /// Det Max får veta innan han tar bort en bot.
+    func farewell(_ bot: BotProfile) -> String {
+        var words = "\(bot.name) och hela samtalet försvinner för alltid."
+        guard let all = routines.all else { return words + " Det boten sköter stängs av eller tas bort." }
+        let duties = all.filter { $0.bot == bot.id }
+        let built = duties.filter { !$0.mine && $0.on == true }.map(\.text), own = duties.filter(\.mine).map(\.text)
+        if !built.isEmpty { words += " Det här stängs av: \(built.formatted(.list(type: .and).locale(Routine.swedish)))." }
+        if !own.isEmpty { words += " Det här tas bort: \(own.formatted(.list(type: .and).locale(Routine.swedish)))." }
+        return words
+    }
+
+    /// Byter nivå i det som är öppet. Samma nivå används i nästa nya chatt.
+    func choose(_ level: ChatLevel) {
+        guard level != self.level else { return }
+        guard let open else {
+            fresh = level
+            if !demo { ChatLevel.latest = level }
+            return
+        }
+        if botThread {
+            guard let index = bots.firstIndex(where: { $0.id == open }) else { return }
+            let before = bots[index].level
+            bots[index].level = level
+            guard let server else { return }
+            Task {
+                do { _ = try await server.updateBot(open, ["level": level.rawValue]) } catch {
+                    if let index = bots.firstIndex(where: { $0.id == open }) { bots[index].level = before }
+                    show(error)
+                }
+            }
+            return
+        }
+        guard let index = threads.firstIndex(where: { $0.id == open }) else { return }
+        let before = threads[index].level
+        threads[index].level = level
+        if !demo { ChatLevel.latest = level }
+        guard let server else { return }
+        Task {
+            do { _ = try await server.setLevel(open, level) } catch {
+                if let index = threads.firstIndex(where: { $0.id == open }) { threads[index].level = before }
+                show(error)
+            }
+        }
+    }
+
+    /// Notisen får botens namn som rubrik.
+    private func target(_ chat: String) -> ReplyTarget {
+        var target = ReplyTarget(chat: chat)
+        if let bot = companions.first(where: { $0.id == chat }) { target.title = bot.name }
+        return target
     }
 
     func resetBot(_ bot: BotProfile) {
@@ -804,7 +867,7 @@ final class ChatModel {
         openerTask = nil
         let chat = open
         let original = draft
-        let choice = model?.id ?? brain.rawValue
+        let choice = fresh
         let background = nextBackdrop
         let openerText = chat == nil ? pendingOpener : nil
         if chat == nil { creating = true }
@@ -825,7 +888,7 @@ final class ChatModel {
                 }
                 if let chat {
                     try await server.send(row.message.text, files: files, key: row.id, to: chat)
-                    if !visible, self.server == server { AnswerWaiter.shared.wait(for: ReplyTarget(chat: chat), on: server) }
+                    if !visible, self.server == server { AnswerWaiter.shared.wait(for: target(chat), on: server) }
                     // Servern kan redan ha tagit emot meddelandet när liveflödet tappar kontakten.
                     if draft === original, rows.contains(where: { $0.id == row.id && $0.delivery == .sending }) {
                         try? await Task.sleep(for: .milliseconds(500))
@@ -966,8 +1029,6 @@ final class ChatModel {
         olderChats.removeAll()
         loadingEarlier = false
         clearing.removeAll()
-        brain = .auto
-        model = nil
         openerTask?.cancel()
         openerTask = nil
         initialOpenerTried = false
@@ -993,6 +1054,7 @@ final class ChatModel {
         bots = []
         botMoods = [:]
         editingBot = nil
+        dutiesOf = nil
         landing = nil
         menuOpen = false
         rest()
@@ -1016,18 +1078,30 @@ final class ChatModel {
         guard demo, rows.isEmpty else { return }
         if open == nil { open = Server.main }
         if ProcessInfo.processInfo.arguments.contains("-bottar") {
-            let names = ["Nova", "Atlas", "Mio", "Luna", "Vera", "Otis"]
-            let shapes: [BotShape] = [.cloud, .squircle, .pentagon, .circle, .cloud, .pebble]
-            bots = names.enumerated().map { index, name in
-                BotProfile(id: name.lowercased(), name: name, shape: shapes[index].rawValue, color: "#141414",
-                           brain: "claude", persona: "Hjälper dig att planera veckan.", checkin: nil,
-                           state: index == 0 ? "notify" : "idle", unread: index == 0 ? 1 : 0)
+            let names = ["Nova", "Atlas", "Mio", "Vera", "Otis", "Loppan"]
+            let shapes: [BotShape] = [.cloud, .drop, .lighthouse, .shell, .dog, .star]
+            let topics = ["Nyheter och din morgonrapport", "Jobb som passar dig", "Håller koll på servern", "Läser mejlen", "Påminner om hundens mat", "Letar fynd på Blocket och Tradera"]
+            bots = names.indices.map { index in
+                BotProfile(id: names[index].lowercased(), name: names[index], shape: shapes[index].rawValue,
+                           persona: topics[index], level: .vind, about: topics[index], state: "idle", unread: 0)
             }
-            botMoods["mio"] = "wink"
+            bots[3].state = "sleep"
+            bots[5].state = "notify"
+            bots[5].unread = 1
+            bots[5].last = BotLast(text: "Jag kollade Tradera också. Där finns en skärm för 1 150 kr.", ts: 1, role: "assistant")
             threads = [
-                ChatThread(id: "trad_1", title: "Rom i mars", model: "auto", updated: 1, unread: 0, turn: nil, doing: nil),
-                ChatThread(id: "trad_2", title: "Matteprovet", model: "gpt", updated: 2, unread: 0, turn: nil, doing: nil),
+                ChatThread(id: "trad_1", title: "Rom i mars", level: .vind, updated: 1, unread: 0, turn: nil, doing: nil),
+                ChatThread(id: "trad_2", title: "Matteprovet", level: .storm, updated: 2, unread: 0, turn: nil, doing: nil),
             ]
+        }
+        if ProcessInfo.processInfo.arguments.contains("-bot") {
+            go("loppan", asBot: true)
+            merge([
+                Message(id: 1, bot: "loppan", role: "user", text: "Kolla efter en begagnad skärm på Blocket, högst 1 500 kr"),
+                Message(id: 2, bot: "loppan", role: "assistant", text: "Det är tunt på Blocket i dag. Två skärmar, och båda är för dyra. Så jag kollade Tradera också."),
+                Message(id: 3, bot: "loppan", role: "assistant", text: "Där finns en på 27 tum för 1 150 kr. Den slutar på torsdag.", replies: ["Kolla båda framöver", "Bara Blocket"]),
+            ])
+            return
         }
         if ProcessInfo.processInfo.arguments.contains("-lang") {
             // En chatt som är längre än skärmen och kommer en stund efter starten, som från servern.
@@ -1084,12 +1158,12 @@ final class ChatModel {
         func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
         func event(_ json: String) { if let event = ServerEvent(line: "data: " + json) { handle(event) } }
         let now = Date.now.timeIntervalSince1970 * 1000
-        func thread(_ id: String, _ title: String, _ model: String, _ days: Double, unread: Int = 0) -> ChatThread {
-            ChatThread(id: id, title: title, model: model, updated: now - days * 86_400_000, unread: unread, turn: nil, doing: nil)
+        func thread(_ id: String, _ title: String, _ level: ChatLevel, _ days: Double, unread: Int = 0) -> ChatThread {
+            ChatThread(id: id, title: title, level: level, updated: now - days * 86_400_000, unread: unread, turn: nil, doing: nil)
         }
         threads = [
-            thread("a", "Plugga inför matteprovet", "gpt", 0, unread: 1), thread("b", "Rom i mars", "claude", 0),
-            thread("c", "Nytt cv till sommarjobbet", "auto", 1), thread("d", "Gitarr: byta mellan G och C", "gemini", 6),
+            thread("a", "Plugga inför matteprovet", .storm, 0, unread: 1), thread("b", "Rom i mars", .vind, 0),
+            thread("c", "Nytt cv till sommarjobbet", .vind, 1), thread("d", "Gitarr: byta mellan G och C", .bris, 6),
         ]
         merge([
             Message(id: 1, bot: Server.main, role: "user", text: "När börjar jag imorgon?"),
@@ -1111,7 +1185,7 @@ final class ChatModel {
         await wait(3)
         go(nil)
         await wait(2)
-        brain = .claude
+        choose(.storm)
         await wait(1)
         send("Hjälp mig skriva ett tal till mormors 80-årsdag")
     }

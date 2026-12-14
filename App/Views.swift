@@ -62,31 +62,49 @@ struct Pills<Choice: Hashable>: View {
     }
 }
 
-/// Modellen väljs innan första meddelandet och gäller sedan hela chatten.
-struct BrainPicker: View {
-    @Bindable var chat: ChatModel
-
+/// Himlen i en ny chatt. Nivån väljs vid skrivfältet.
+struct NewChatTitle: View {
     var body: some View {
-        VStack(spacing: 20) {
-            Text("Ny chatt")
-                .font(.system(size: 30, design: .serif))
-                .shadow(color: .black.opacity(0.25), radius: 6)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 10) {
-                Pills(choices: Brain.allCases.map { ($0, $0.name) }, choice: $chat.brain)
-                if !chat.brain.models.isEmpty {
-                    ModelOptions(models: chat.brain.models, picked: chat.model.map { [$0.id] } ?? [], disabled: []) { chat.model = $0 }
-                        .id(chat.brain)
-                        .transition(.asymmetric(insertion: .scale(scale: 0.92, anchor: .top).combined(with: .opacity), removal: .opacity))
-                }
-            }
-        }
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity)
+        Text("Ny chatt")
+            .font(.system(size: 30, design: .serif))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.25), radius: 6)
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity)
     }
 }
 
-/// Kortet som vecklas ut under företaget, både i en ny chatt och i Kod.
+/// Två korta svar på botens fråga. Trycket skickar dem som ett vanligt meddelande.
+struct QuickReplies: View {
+    let replies: [String]
+    let send: (String) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }
+            VStack(alignment: .leading, spacing: 8) { buttons }
+        }
+        .buttonStyle(Press())
+    }
+
+    private var buttons: some View {
+        ForEach(replies, id: \.self) { text in
+            Button { send(text) } label: {
+                Text(text)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.ink)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 44)
+                    .frost(RoundedRectangle(cornerRadius: 22), white: 0.72)
+                    .contentShape(.rect(cornerRadius: 22))
+            }
+        }
+    }
+}
+
+/// Kortet som vecklas ut under företaget i Kod.
 struct ModelOptions: View {
     let models: [BrainModel]
     let picked: [String]
