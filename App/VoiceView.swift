@@ -1,9 +1,10 @@
 import SwiftUI
+import UIKit
 
 /// Flocken när Max pratar. Den flyger ut ur knappen, rör sig efter rösten och skriver orden han säger.
 final class VoiceFlock {
-    static let birds = 1500
-    static let writers = 110 // så många fåglar skriver varje ord
+    static let birds = 560
+    static let writers = 44 // så många fåglar skriver varje ord
     static let margin: CGFloat = 28
     static let font = Font.system(size: 30, design: .serif)
     static let line: CGFloat = 42
@@ -28,6 +29,7 @@ final class VoiceFlock {
 
     private(set) var words: [Word] = []
     private var measured: [String: [(text: String, width: CGFloat)]] = [:]
+    private var pointCache: [String: [CGPoint]] = [:]
     private var measuredWidth: CGFloat = 0
     private var flock: [Bird] = []
     private var began = Date.now
@@ -39,6 +41,7 @@ final class VoiceFlock {
     func start(from source: CGPoint, now: Date = .now) {
         words = []
         measured.removeAll()
+        pointCache.removeAll()
         left = nil
         lift = 0
         level = 0
@@ -79,12 +82,53 @@ final class VoiceFlock {
         return result
     }
 
+    /// Snabb 1x gråskale-sampling i CoreGraphics i stället för SwiftUI ImageRenderer, så taligenkänning aldrig hackar.
+    @MainActor private func samplePoints(for text: String, width: CGFloat) -> [CGPoint] {
+        if let cached = pointCache[text] { return cached }
+        let w = max(1, Int(ceil(width + 4)))
+        let h = max(1, Int(ceil(Self.line)))
+        var pixels = [UInt8](repeating: 0, count: w * h)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let base = buffer.baseAddress,
+                  let ctx = CGContext(
+                    data: base, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+                  ) else { return false }
+            ctx.translateBy(x: 0, y: CGFloat(h))
+            ctx.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(ctx)
+            (text as NSString).draw(at: .zero, withAttributes: [.font: Self.uiFont, .foregroundColor: UIColor.white])
+            UIGraphicsPopContext()
+            return true
+        }
+        var ink: [CGPoint] = []
+        if drawn {
+            for y in stride(from: 0, to: h, by: 2) {
+                let row = y * w
+                for x in stride(from: 0, to: w, by: 2) where pixels[row + x] > 110 {
+                    ink.append(CGPoint(x: CGFloat(x), y: CGFloat(y)))
+                }
+            }
+        }
+        if ink.isEmpty { ink = [CGPoint(x: width / 2, y: Self.line / 2)] }
+        let needed = min(ink.count, Self.writers)
+        for i in 0..<needed {
+            let index = Int.random(in: i..<ink.count)
+            ink.swapAt(i, index)
+        }
+        let result = Array(ink.prefix(needed))
+        if pointCache.count > 120 { pointCache.removeAll() }
+        pointCache[text] = result
+        return result
+    }
+
     /// Byter ut det som har ändrats och skriver det som är nytt.
     @MainActor func hear(_ heard: [String], width: CGFloat, now: Date = .now) {
         let available = width - 2 * Self.margin
         guard available > 0 else { return }
         if width != measuredWidth || heard.isEmpty {
             measured.removeAll()
+            if heard.isEmpty { pointCache.removeAll() }
             measuredWidth = width
         }
         if heard.isEmpty { lift = 0 }
@@ -98,7 +142,7 @@ final class VoiceFlock {
                 if i < first, !words[i].points.isEmpty { words[i].points = [] }
                 continue
             }
-            let points = i < first ? [] : Letters(Text(text).font(Self.font), width: wide + 4, count: Self.writers).points
+            let points = i < first ? [] : samplePoints(for: text, width: wide)
             if i < words.count {
                 words[i].text = text
                 words[i].width = wide
@@ -191,6 +235,12 @@ final class VoiceFlock {
         let tall = 1 + level * 0.9
         let wave = level * 46
 
+        let dragIdle = pow(0.8, step)
+        let dragVoice = pow(0.74, step)
+        let dragWord = pow(0.62, step)
+        let activeVoice = level > 0.05
+        let voicePull = activeVoice ? level * 0.09 : 0
+
         var path = Path()
         for i in flock.indices {
             var b = flock[i]
@@ -198,13 +248,13 @@ final class VoiceFlock {
             var x: Double
             var y: Double
             var pull = b.pull
-            var keep = 0.8
+            let drag: Double
             if left == nil, let word = target(i, t) {
                 let point = word.points[i % word.points.count]
                 x = Double(origin.x + word.place.x + point.x)
                 y = Double(origin.y + word.place.y + point.y)
                 pull = 0.17
-                keep = 0.62
+                drag = dragWord
             } else {
                 let a = b.u * w * grow
                 let body = b.v * h * (1.05 - abs(b.u) * 0.3) * tall
@@ -213,31 +263,32 @@ final class VoiceFlock {
                 let d = body + slow + voice
                 x = cx + a * cosine - d * sine + sin(t * 2 + b.phase) * 2.4
                 y = cy + a * sine + d * cosine + cos(t * 2.3 + b.phase) * 2.2
-                if level > 0.05 {
-                    pull += level * 0.09
-                    keep = 0.74
+                if activeVoice {
+                    pull += voicePull
+                    drag = dragVoice
+                } else {
+                    drag = dragIdle
                 }
             }
-            let drag = pow(keep, step)
             b.vx = b.vx * drag + (x - b.x) * pull * step
             b.vy = b.vy * drag + (y - b.y) * pull * step
             b.x += b.vx * step
             b.y += b.vy * step
             flock[i] = b
-            let speed = max(0.001, hypot(b.vx, b.vy))
+            let speed = max(0.001, (b.vx * b.vx + b.vy * b.vy).squareRoot())
             let tail = min(4, 0.2 + speed * 0.8) / speed
             path.move(to: CGPoint(x: b.x, y: b.y))
             path.addLine(to: CGPoint(x: b.x - b.vx * tail - 0.01, y: b.y - b.vy * tail))
         }
         var sky = context
         sky.opacity = opacity
-        sky.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+        sky.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
     }
 
     private func drawWords(_ context: GraphicsContext, origin: CGPoint, t: Double, opacity: Double) {
         guard opacity > 0 else { return }
+        var shadow = context
         var ink = context
-        ink.addFilter(.shadow(color: .black.opacity(0.35), radius: 4, y: 1))
         for word in words.reversed() {
             let y = origin.y + word.place.y
             // Rader som har skjutits upp i flocken tonas bort.
@@ -245,8 +296,11 @@ final class VoiceFlock {
             let high = Self.smooth(Double(y - origin.y - CGFloat(lift) + 60) / 40)
             let shown = Self.smooth((t - word.at - 0.12) / 0.28) * opacity * high
             guard shown > 0 else { continue }
+            let pos = CGPoint(x: origin.x + word.place.x, y: y)
+            shadow.opacity = shown * 0.35
+            shadow.draw(Text(word.text).font(Self.font).foregroundStyle(.black), at: CGPoint(x: pos.x, y: pos.y + 1.5), anchor: .topLeading)
             ink.opacity = shown
-            ink.draw(Text(word.text).font(Self.font).foregroundStyle(.white), at: CGPoint(x: origin.x + word.place.x, y: y), anchor: .topLeading)
+            ink.draw(Text(word.text).font(Self.font).foregroundStyle(.white), at: pos, anchor: .topLeading)
         }
     }
 }
@@ -263,7 +317,7 @@ struct VoiceView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             GeometryReader { space in
-                TimelineView(.animation(minimumInterval: still ? 1.0 / 15 : 1.0 / 60)) { timeline in
+                TimelineView(.animation(minimumInterval: still ? 1.0 / 15 : nil)) { timeline in
                     Canvas { context, size in
                         flock.draw(&context, size: size, loudness: voice.level.value, birds: !still, now: timeline.date)
                     }

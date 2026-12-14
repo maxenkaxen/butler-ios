@@ -16,30 +16,113 @@ struct ButlernIsland: WidgetBundle {
 struct TurnActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ButlernActivity.self) { context in
-            TurnView(context: context)
-                .padding(18)
-                .activityBackgroundTint(Color(red: 0.13, green: 0.2, blue: 0.25).opacity(0.85))
+            LockTurnCard(context: context)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 15)
+                .activityBackgroundTint(Self.tint(for: context.attributes))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let accent = Self.accent(for: context.attributes)
+            let answered = context.state.answer != nil
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    HStack(spacing: 6) {
+                        Image(systemName: context.attributes.symbolName)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .frame(width: 22, height: 22)
+                            .background(accent.opacity(0.18), in: .circle)
+                        Text(context.attributes.badgeTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, 4)
+                    .padding(.top, 2)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Group {
+                        if answered {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("Klar")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(accent.opacity(0.18), in: .capsule)
+                        } else {
+                            Text(timerInterval: context.attributes.since...context.attributes.since.addingTimeInterval(3600), countsDown: false)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.65))
+                                .multilineTextAlignment(.trailing)
+                                .frame(width: 46, alignment: .trailing)
+                        }
+                    }
+                    .padding(.trailing, 4)
+                    .padding(.top, 2)
+                }
                 DynamicIslandExpandedRegion(.bottom) {
-                    TurnView(context: context)
-                        .padding(.horizontal, 10)
+                    ExpandedBody(context: context, accent: accent)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
                         .padding(.bottom, 8)
                 }
             } compactLeading: {
-                MiniFlock(pose: context.state.pose, size: CGSize(width: 34, height: 20), birds: 34)
+                if context.attributes.isImage {
+                    Image(systemName: context.attributes.symbolName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 24, height: 20)
+                } else {
+                    MiniFlock(pose: context.state.pose, size: CGSize(width: 34, height: 20), birds: 34)
+                }
             } compactTrailing: {
-                Text(context.state.answer == nil ? Self.short(context.state.doing) : "Svar")
-                    .font(.system(size: 14, design: .serif).italic())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: 62)
-                    .contentTransition(.opacity)
+                if answered {
+                    HStack(spacing: 4) {
+                        Circle().fill(accent).frame(width: 6, height: 6)
+                        Text("Svar")
+                            .font(.system(size: 13, design: .serif).italic())
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.trailing, 2)
+                } else {
+                    Text(Self.short(context.state.doing))
+                        .font(.system(size: 14, design: .serif).italic())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: 62)
+                        .contentTransition(.opacity)
+                }
             } minimal: {
-                MiniFlock(pose: context.state.pose, size: CGSize(width: 22, height: 18), birds: 22)
+                if context.attributes.isImage {
+                    Image(systemName: context.attributes.symbolName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accent)
+                } else {
+                    MiniFlock(pose: context.state.pose, size: CGSize(width: 22, height: 18), birds: 22)
+                }
             }
             .widgetURL(context.attributes.link)
+        }
+    }
+
+    static func accent(for attrs: ButlernActivity) -> Color {
+        switch attrs.kind {
+        case "screenshot": Color(red: 0.48, green: 0.78, blue: 1.0)
+        case "camera": Color(red: 0.96, green: 0.45, blue: 0.34)
+        case "code": Color(red: 0.98, green: 0.72, blue: 0.36)
+        default: Color.white
+        }
+    }
+
+    static func tint(for attrs: ButlernActivity) -> Color {
+        switch attrs.kind {
+        case "camera": Color(red: 0.18, green: 0.12, blue: 0.14).opacity(0.88)
+        case "screenshot": Color(red: 0.11, green: 0.17, blue: 0.25).opacity(0.88)
+        default: Color(red: 0.13, green: 0.2, blue: 0.25).opacity(0.86)
         }
     }
 
@@ -47,42 +130,76 @@ struct TurnActivity: Widget {
     static func short(_ doing: String) -> String { doing.split(separator: " ").first.map(String.init) ?? "Tänker" }
 }
 
-private struct TurnView: View {
+private struct ExpandedBody: View {
+    let context: ActivityViewContext<ButlernActivity>
+    let accent: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let answer = context.state.answer {
+                Text(answer)
+                    .font(.system(size: 17, design: .serif))
+                    .lineSpacing(3)
+                    .lineLimit(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
+                HStack(spacing: 4) {
+                    Spacer()
+                    Text(context.attributes.isCode ? "Öppna i Kod" : "Tryck för att öppna chatten")
+                        .font(.caption2.weight(.medium))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .foregroundStyle(.white.opacity(0.55))
+            } else {
+                if let prompt = context.attributes.prompt, !prompt.isEmpty {
+                    Text("”\(prompt)”")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.68))
+                        .lineLimit(1)
+                }
+                HStack(spacing: 12) {
+                    MiniFlock(pose: context.state.pose, size: CGSize(width: 56, height: 28), birds: 48)
+                    Text(context.state.doing)
+                        .font(.system(size: 19, design: .serif).italic())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .contentTransition(.opacity)
+                    Spacer(minLength: 4)
+                }
+            }
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+private struct LockTurnCard: View {
     let context: ActivityViewContext<ButlernActivity>
 
     var body: some View {
-        Group {
-            if let answer = context.state.answer {
-                Text(answer)
-                    .font(.system(size: 18, design: .serif))
-                    .lineSpacing(3)
-                    .lineLimit(5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.opacity)
-            } else {
-                HStack(spacing: 14) {
-                    MiniFlock(pose: context.state.pose, size: CGSize(width: 64, height: 34), birds: 60)
-                    VStack(alignment: .leading, spacing: 2) {
-                        if let title = context.attributes.title, !title.isEmpty {
-                            Text(title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.72))
-                                .lineLimit(1)
-                        }
-                        Text(context.state.doing)
-                            .font(.system(size: 20, design: .serif).italic())
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .contentTransition(.opacity)
-                    }
-                    Spacer(minLength: 8)
+        let accent = TurnActivity.accent(for: context.attributes)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: context.attributes.symbolName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 22, height: 22)
+                    .background(accent.opacity(0.18), in: .circle)
+                Text(context.attributes.badgeTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                if context.state.answer != nil {
+                    Text("Klar")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                } else {
                     Text(timerInterval: context.attributes.since...context.attributes.since.addingTimeInterval(3600), countsDown: false)
-                        .font(.subheadline.monospacedDigit())
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(.white.opacity(0.65))
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 50, alignment: .trailing)
                 }
             }
+            ExpandedBody(context: context, accent: accent)
         }
         .foregroundStyle(.white)
     }

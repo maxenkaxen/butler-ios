@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Butlern
 
@@ -97,5 +98,34 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertNil(chat.pendingOpener)
         XCTAssertTrue(chat.rows.isEmpty)
         XCTAssertEqual(AskButlerIntent.preferredModel, "claude-sonnet-5-5")
+    }
+
+    func testImageActivityMetadataAndCompression() throws {
+        let shot = ButlernActivity(chat: "trad_1", since: .now, kind: "screenshot", prompt: "Vad kostar den?")
+        XCTAssertTrue(shot.isImage)
+        XCTAssertTrue(shot.isScreenshot)
+        XCTAssertEqual(shot.badgeTitle, "Skärmbild")
+        XCTAssertEqual(shot.symbolName, "viewfinder")
+        XCTAssertEqual(shot.link?.absoluteString, "butlern://chat/trad_1")
+
+        let cam = ButlernActivity(chat: "trad_2", since: .now, kind: "camera")
+        XCTAssertTrue(cam.isCamera)
+        XCTAssertEqual(cam.badgeTitle, "Kamera")
+        XCTAssertEqual(cam.symbolName, "camera.aperture")
+        XCTAssertEqual(ButlerImageSource.screenshot.doingText, "Tittar på skärmbilden")
+        XCTAssertEqual(ButlerImageSource.camera.doingText, "Tittar på fotot")
+
+        // Skalning av stor bild till maxSide
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 2400, height: 1200), format: format).image { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 2400, height: 1200))
+        }
+        let png = try XCTUnwrap(big.pngData())
+        let compressed = try XCTUnwrap(ButlerImagePrep.jpeg(from: png, maxSide: 800))
+        let out = try XCTUnwrap(UIImage(data: compressed))
+        XCTAssertEqual(out.size.width, 800, accuracy: 1)
+        XCTAssertEqual(out.size.height, 400, accuracy: 1)
     }
 }

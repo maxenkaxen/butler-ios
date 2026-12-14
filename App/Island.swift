@@ -26,10 +26,13 @@ final class Island {
     }
 
     /// Måste göras innan appen har försvunnit (eller via LiveActivityIntent i bakgrunden).
-    func start(chat: String, doing: String?, since: Date, server: Server?, title: String? = nil, kind: String? = nil) {
+    func start(chat: String, doing: String?, since: Date, server: Server?, title: String? = nil, kind: String? = nil, prompt: String? = nil) {
         lastDelivered = nil
-        activeTitle = title ?? "Butlern"
-        activeLink = kind == "code" ? "butlern://code/\(chat)" : "butlern://chat/\(chat)"
+        let cleanPrompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shortPrompt = cleanPrompt.flatMap { $0.isEmpty ? nil : ($0.count > 90 ? String($0.prefix(87)) + "…" : $0) }
+        let attrs = ButlernActivity(chat: chat, since: since, kind: kind, title: title, prompt: shortPrompt)
+        activeTitle = attrs.badgeTitle
+        activeLink = attrs.link?.absoluteString
         if let server {
             let req = kind == "code" ? server.codeAnswerRequest(chat) : server.answerRequest(chat)
             AnswerWaiter.shared.wait(request: req)
@@ -40,7 +43,6 @@ final class Island {
         }
         guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = ButlernActivity.ContentState(doing: doing ?? "Tänker", pose: 0, answer: nil)
-        let attrs = ButlernActivity(chat: chat, since: since, kind: kind, title: title)
         _ = try? Activity.request(attributes: attrs, content: ActivityContent(state: state, staleDate: nil))
     }
 
