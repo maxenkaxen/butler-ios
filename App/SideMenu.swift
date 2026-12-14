@@ -134,7 +134,6 @@ struct SideMenu: View {
     @State private var renaming: ChatThread?
     @State private var title = ""
     @State private var deleting: ChatThread?
-    @State private var resettingMain = false
 
     /// Fästa chattar ligger först, sedan Idag, Igår och Tidigare.
     nonisolated static func sections(_ threads: [ChatThread], calendar: Calendar = .current) -> [(name: String, threads: [ChatThread])] {
@@ -197,12 +196,6 @@ struct SideMenu: View {
         } message: { thread in
             Text("\(thread.title) försvinner för alltid.")
         }
-        .alert("Återställ huvudchatten?", isPresented: $resettingMain) {
-            Button("Avbryt", role: .cancel) {}
-            Button("Återställ", role: .destructive) { chat.resetMain() }
-        } message: {
-            Text("Meddelandena i huvudchatten rensas. Dina sparade minnen, rutiner och andra chattar ligger kvar.")
-        }
     }
 
     private var chats: some View {
@@ -221,14 +214,6 @@ struct SideMenu: View {
             .opacity(chat.threadsReady ? 1 : 0.5)
             .padding(.bottom, 10)
 
-            MenuRow(title: "Huvudchatten", unread: chat.mainUnread > 0, selected: chat.open == Server.main) { chat.go(Server.main) }
-                .contextMenu {
-                    Button("Återställ huvudchatten", systemImage: "arrow.counterclockwise", role: .destructive) {
-                        resettingMain = true
-                    }
-                    .disabled(chat.busy && chat.open == Server.main)
-                }
-
             if !chat.threadsReady {
                 Text("Egna chattar kommer när Butlern har uppdaterats.")
                     .font(.footnote)
@@ -244,7 +229,7 @@ struct SideMenu: View {
                     .padding(.bottom, 2)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(section.threads) { thread in
-                    MenuRow(title: thread.title, place: chat.city(of: thread.id).name, unread: thread.unread > 0 && chat.open != thread.id, selected: chat.open == thread.id, pinned: thread.isPinned) { chat.go(thread.id) }
+                    MenuRow(title: thread.title, place: chat.backdrop(of: thread.id).name, unread: thread.unread > 0 && chat.open != thread.id, selected: chat.open == thread.id, pinned: thread.isPinned) { chat.go(thread.id) }
                         .contextMenu {
                             Button(thread.isPinned ? "Sluta fästa" : "Fäst", systemImage: thread.isPinned ? "pin.slash" : "pin") {
                                 chat.togglePin(thread)

@@ -49,4 +49,52 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertEqual(transfer?.files, 3)
         XCTAssertTrue(transfer?.path.contains("Butlern-projekt") == true)
     }
+
+    @MainActor func testNewChatsStartWithoutMainChatAndRotateThroughSkyAndCities() {
+        let chat = ChatModel(demo: true)
+        XCTAssertNil(chat.open, "appen ska börja direkt i en ny chatt utan huvudchatt")
+        XCTAssertNil(chat.city, "första nya chatten har Himmel & hav")
+        XCTAssertEqual(Backdrop.allCases.count, 6)
+        XCTAssertEqual(Backdrop.sky.name, "Himmel & hav")
+        XCTAssertNil(Backdrop.sky.city)
+        XCTAssertEqual(Backdrop.rome.city, .rome)
+
+        // När alla fem städer använts väljs Himmel & hav härnäst
+        let next = ChatModel.pickNextBackdrop(after: [.rome, .stockholm, .paris, .tokyo, .newYork], excluding: .rome)
+        XCTAssertEqual(next, .sky)
+
+        // En ny chatt roterar bort från nuvarande bakgrund
+        chat.go(nil)
+        XCTAssertNotNil(chat.city)
+    }
+
+    @MainActor func testSpontaneousOpenerKeepsIdentityOnMergeAndClearsWhenLeaving() {
+        let chat = ChatModel(demo: true)
+        chat.applyOpener("  God kväll Max, hur gick det idag?  ")
+        XCTAssertEqual(chat.pendingOpener, "God kväll Max, hur gick det idag?")
+        XCTAssertEqual(chat.rows.count, 1)
+        XCTAssertTrue(chat.rows[0].isOpener)
+        let openerId = chat.rows[0].id
+
+        chat.send("Det gick toppen!")
+        XCTAssertEqual(chat.rows.count, 2)
+        let userId = chat.rows[1].id
+
+        // När servern sparar tråden behåller både öppningen och Maxs svar sina SwiftUI-id:n
+        chat.merge([
+            Message(id: 101, bot: "trad_1", role: "assistant", text: "God kväll Max, hur gick det idag?"),
+            Message(id: 102, bot: "trad_1", role: "user", text: "Det gick toppen!", key: userId),
+        ])
+        XCTAssertEqual(chat.rows.map(\.id), [openerId, userId])
+        XCTAssertEqual(chat.rows[0].message.id, 101)
+        XCTAssertEqual(chat.rows[1].delivery, .sent)
+
+        // Lämnar man en oanvänd öppningsrad rensas den helt
+        chat.go(nil)
+        chat.applyOpener("Hej igen!")
+        XCTAssertEqual(chat.pendingOpener, "Hej igen!")
+        chat.go("trad_2")
+        XCTAssertNil(chat.pendingOpener)
+        XCTAssertTrue(chat.rows.isEmpty)
+    }
 }

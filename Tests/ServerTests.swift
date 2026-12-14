@@ -27,6 +27,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testTurnShowsWorkThenLandsOnce() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.handle(event(#"{"type":"state","bot":"butlern","turn":"dots"}"#))
         XCTAssertTrue(chat.working)
         XCTAssertNil(chat.doing)
@@ -45,6 +46,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testAnswerWhileInCodeNeedsNoDelayedAnimation() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.screen = .code
         chat.handle(event(#"{"type":"state","bot":"butlern","turn":"dots"}"#))
         chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"Klart"}}"#))
@@ -55,6 +57,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testAnswerWithoutATurnJustAppears() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"Hej"}}"#))
         XCTAssertNil(chat.landing)
         XCTAssertEqual(chat.rows.count, 1)
@@ -62,6 +65,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testSentBubbleKeepsItsIdentity() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.send("Hej")
         let id = chat.rows[0].id
         XCTAssertEqual(chat.flying, id)
@@ -75,6 +79,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testMergeKeepsUnsentAndAdoptsWhatTheServerGot() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.send("Kom fram")
         chat.send("Kom inte fram")
         let ids = chat.rows.map(\.id)
@@ -86,6 +91,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testTheSameWordsTwiceAreToldApartByTheirMark() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.send("Ja")
         chat.send("Ja")
         let ids = chat.rows.map(\.id)
@@ -128,6 +134,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testOtherChatsDoNotLeakIn() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.handle(event(#"{"type":"message","bot":"trad_1","message":{"id":9,"bot":"trad_1","role":"assistant","text":"Fel chatt"}}"#))
         chat.handle(event(#"{"type":"state","bot":"trad_1","turn":"work"}"#))
         XCTAssertTrue(chat.rows.isEmpty)
@@ -136,6 +143,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testSwitchingChatsKeepsEachOneApart() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.merge([message(1, "user", "Huvud")])
         chat.menuOpen = true
         chat.go(nil)
@@ -153,6 +161,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testMergeKeepsWhatArrivedDuringTheFetch() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.merge([message(1, "user", "Hej")])
         chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":2,"bot":"butlern","role":"assistant","text":"Nytt"}}"#))
         chat.merge([message(1, "user", "Hej")])
@@ -161,6 +170,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testReactionsToggleAndFollowTheServer() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.merge([message(1, "assistant", "Hej")])
         chat.react("👍", to: chat.rows[0])
         XCTAssertEqual(chat.rows[0].message.reaction, "👍")
@@ -178,7 +188,7 @@ final class ServerTests: XCTestCase {
         let chat = ChatModel(demo: true)
         chat.go(thread.id)
         chat.delete(thread)
-        XCTAssertEqual(chat.open, Server.main)
+        XCTAssertNil(chat.open)
     }
 
     func testMenuSections() {
@@ -258,6 +268,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testCardsFollowTheServer() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"Så här","cards":["# + mailCard + "]}}"))
         XCTAssertEqual(chat.rows[0].message.cards?.first?.mail?.to, "kim@example.com")
         chat.go("trad_1")
@@ -268,6 +279,7 @@ final class ServerTests: XCTestCase {
 
     @MainActor func testAMailIsSentAsMaxSawItAndOnlyOnce() {
         let chat = ChatModel(demo: true)
+        chat.go(Server.main)
         chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"","cards":["# + mailCard + "]}}"))
         let card = chat.rows[0].message.cards![0]
         chat.edit(card, to: Mail(to: "kim@example.com", subject: "Hej", body: "Söndag"))

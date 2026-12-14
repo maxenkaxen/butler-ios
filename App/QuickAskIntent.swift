@@ -19,8 +19,8 @@ struct AskButlerIntent: LiveActivityIntent {
         LocalAlerts.prepare()
         let key = UUID().uuidString
         do {
-            try await server.send(text, key: key, to: Server.main)
-            Island.shared.start(chat: Server.main, doing: "Tänker", since: .now, server: server)
+            let thread = try await server.create("auto", text: text, key: key)
+            Island.shared.start(chat: thread.id, doing: "Tänker", since: .now, server: server)
             return .result(dialog: "Skickat till Butlern.")
         } catch {
             return .result(dialog: "Kunde inte nå Butlern just nu.")

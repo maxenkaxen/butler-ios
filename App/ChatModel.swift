@@ -33,8 +33,8 @@ final class ChatModel {
     let code = CodeWorkspace()
 
     // Chatten som är öppen
-    /// Huvudchatten, en tråds id, eller nil för en ny chatt som inte har något meddelande än.
-    private(set) var open: String? = Server.main
+    /// En tråds id, eller nil för en ny chatt som inte har något meddelande än.
+    private(set) var open: String? = nil
     /// Räknas upp när Max byter chatt, så att svar till en chatt han har lämnat inte hamnar i fel chatt.
     private(set) var visit = 0
     private(set) var rows: [ChatRow] = []
@@ -58,24 +58,34 @@ final class ChatModel {
     private(set) var routineVersion = 0
     let ongoing = OngoingList()
 
-    // Städerna
-    private var cities: [String: City] = (UserDefaults.standard.dictionary(forKey: "städer") as? [String: String] ?? [:]).compactMapValues(City.init)
-    private var nextCity = City.rome
-    func city(of thread: String) -> City { cities[thread] ?? City.of(thread) }
-    /// Staden i den öppna chatten. Huvudchatten har ingen, där är det himmel och hav.
-    var city: City? { self.open == Server.main ? nil : self.open.map(city(of:)) ?? nextCity }
+    // Bakgrunder (himmel och hav + de fem städerna)
+    private var backdrops: [String: Backdrop] = (UserDefaults.standard.dictionary(forKey: "städer") as? [String: String] ?? [:]).compactMapValues(Backdrop.init)
+    private var nextBackdrop = Backdrop.sky
+    func backdrop(of thread: String) -> Backdrop { backdrops[thread] ?? Backdrop.of(thread) }
+    /// Staden i den öppna chatten, eller nil när bakgrunden är himmel och hav.
+    var city: City? { (open.map(backdrop(of:)) ?? nextBackdrop).city }
+
+    /// Väljer den bakgrund som det var längst sedan Max fick, inklusive Himmel & hav.
+    static func pickNextBackdrop(after recent: [Backdrop], excluding current: Backdrop? = nil) -> Backdrop {
+        let candidates = Backdrop.allCases.filter { $0 != current }
+        let pool = candidates.isEmpty ? Backdrop.allCases : candidates
+        return pool.max { (recent.firstIndex(of: $0) ?? .max) < (recent.firstIndex(of: $1) ?? .max) } ?? .sky
+    }
 
     // Sidomenyn
     var menuOpen = false
     private(set) var threads: [ChatThread] = []
     /// Falskt så länge servern är för gammal för trådar.
     private(set) var threadsReady = true
-    private(set) var mainUnread = 0
     private var cache: [String: [ChatRow]] = [:]
+    /// Spontan öppningsrad som Butlern skrev först i en ny chatt, innan Max har svarat.
+    private(set) var pendingOpener: String?
     /// Nya chattar som ännu inte fått en automatisk rubrik när Max lämnar dem.
     @ObservationIgnored private var freshThreads: Set<String> = []
     @ObservationIgnored private var menuReload: Task<Void, Never>?
     @ObservationIgnored private var ongoingReload: Task<Void, Never>?
+    @ObservationIgnored private var openerTask: Task<Void, Never>?
+    @ObservationIgnored private var initialOpenerTried = false
     /// Räknas upp när något händer i den öppna chatten, så att en hämtning som hann bli gammal görs om.
     @ObservationIgnored private var heard = 0
 
@@ -112,7 +122,8 @@ final class ChatModel {
             return
         }
         do {
-            merge(try await candidate.messages(Server.main))
+            threads = try await candidate.threads()
+            threadsReady = true
             problem = nil
             Keychain.save(candidate)
             server = candidate
@@ -127,6 +138,10 @@ final class ChatModel {
                 let lines = try await server.events()
                 try await refresh()
                 await reloadMenu()
+                if !initialOpenerTried {
+                    initialOpenerTried = true
+                    if open == nil, rows.isEmpty { requestOpener() }
+                }
                 if menuOpen { routineVersion += 1 }
                 if showOngoing { reloadOngoingSoon() }
                 if screen == .code { code.reloadSoon(from: server) }
@@ -265,7 +280,7 @@ final class ChatModel {
             if reading { await server.markRead(open) }
         } catch ServerError.missing {
             // Tråden raderades på ett annat ställe.
-            if here == visit, open != Server.main { go(Server.main) }
+            if here == visit { go(nil) }
         }
     }
 
@@ -290,7 +305,6 @@ final class ChatModel {
 
     private func reloadMenu() async {
         guard let server else { return }
-        if let status = try? await server.mainStatus() { mainUnread = reading && open == Server.main ? 0 : status.unread }
         do {
             threads = try await server.threads()
             threadsReady = true
@@ -359,11 +373,15 @@ final class ChatModel {
         var waiting = rows.filter { $0.delivery != .sent }
         // Det som kom medan listan hämtades är nyare än listan och ska vara kvar.
         let arrived = rows.filter { $0.delivery == .sent && $0.message.id > newest }
-        let known = Dictionary(rows.filter { $0.delivery == .sent }.map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let known = Dictionary(rows.filter { $0.delivery == .sent && $0.message.id > 0 }.map { ($0.message.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var openerRow = rows.first { $0.isOpener && $0.message.id < 0 }
         let saved = messages.map { message -> ChatRow in
             var row: ChatRow
             if let old = known[message.id] {
                 row = old
+            } else if message.role == "assistant", let opener = openerRow, opener.message.text == message.text {
+                row = opener
+                openerRow = nil
             } else if message.role == "user", let index = waiting.firstIndex(where: { $0.matches(message) }) {
                 row = waiting.remove(at: index)
                 row.delivery = .sent
@@ -378,13 +396,16 @@ final class ChatModel {
 
     // MARK: Chattar
 
-    /// Öppnar huvudchatten eller en tråd. Nil börjar en ny chatt.
+    /// Öppnar en tråd, eller börjar en ny chatt när chat är nil.
     func go(_ chat: String?) {
         menuOpen = false
         showOngoing = false
         screen = .chat
         guard chat == nil || chat != open else { return }
         leaveCurrentThreadForAutoTitle()
+        openerTask?.cancel()
+        openerTask = nil
+        pendingOpener = nil
         if let open { cache[open] = rows }
         visit += 1
         open = chat
@@ -396,9 +417,10 @@ final class ChatModel {
         rest()
         if chat == nil {
             brain = .auto
-            // En ny chatt får staden som det är längst sedan han fick.
-            let recent = threads.map { city(of: $0.id) }
-            nextCity = City.allCases.max { (recent.firstIndex(of: $0) ?? .max) < (recent.firstIndex(of: $1) ?? .max) } ?? .rome
+            // En ny chatt får bakgrunden (himmel & hav eller en stad) som det är längst sedan han fick.
+            let recent = threads.map { backdrop(of: $0.id) }
+            nextBackdrop = Self.pickNextBackdrop(after: recent, excluding: nextBackdrop)
+            requestOpener()
         }
         guard chat != nil, !demo else { return }
         Task {
@@ -409,9 +431,36 @@ final class ChatModel {
         }
     }
 
-    private func keep(_ city: City, for thread: String) {
-        cities[thread] = city
-        if !demo { UserDefaults.standard.set(cities.mapValues(\.rawValue), forKey: "städer") }
+    /// Låter Butlern ibland skriva först när en helt ny chatt öppnas.
+    func requestOpener() {
+        openerTask?.cancel()
+        openerTask = nil
+        pendingOpener = nil
+        guard open == nil, rows.isEmpty, let server, !demo else { return }
+        let here = visit
+        openerTask = Task {
+            guard let text = try? await server.opener(), !Task.isCancelled else { return }
+            guard here == visit, open == nil, rows.isEmpty else { return }
+            applyOpener(text)
+        }
+    }
+
+    /// Visar Butlerns öppningsrad i en ny chatt utan att skapa någon skräpchatt på servern än.
+    func applyOpener(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, open == nil, rows.isEmpty else { return }
+        pendingOpener = trimmed
+        let row = ChatRow(opener: trimmed)
+        if visible {
+            landing = row.id
+            Haptics.landed()
+        }
+        rows = [row]
+    }
+
+    private func keep(_ backdrop: Backdrop, for thread: String) {
+        backdrops[thread] = backdrop
+        if !demo { UserDefaults.standard.set(backdrops.mapValues(\.rawValue), forKey: "städer") }
     }
 
     func rename(_ thread: ChatThread, to title: String) {
@@ -438,29 +487,11 @@ final class ChatModel {
         }
     }
 
-    func resetMain() {
-        Haptics.warning()
-        cache[Server.main] = []
-        mainUnread = 0
-        if open == Server.main {
-            rows = []
-            landing = nil
-            flying = nil
-            problem = nil
-            rest()
-        }
-        guard let server else { return }
-        Task {
-            do { try await server.resetMain() } catch { show(error) }
-            await reloadMenu()
-        }
-    }
-
     func delete(_ thread: ChatThread) {
         threads.removeAll { $0.id == thread.id }
         if open == thread.id {
             let menu = menuOpen
-            go(Server.main)
+            go(nil)
             menuOpen = menu
         }
         cache[thread.id] = nil
@@ -489,8 +520,11 @@ final class ChatModel {
 
     private func deliver(_ row: ChatRow) {
         guard let server else { return }
+        openerTask?.cancel()
+        openerTask = nil
         let chat = open
         let here = visit
+        let openerText = chat == nil ? pendingOpener : nil
         if chat == nil { creating = true }
         began = .now
         // Max kan svepa bort appen direkt. Meddelandet ska hinna iväg ändå.
@@ -511,12 +545,13 @@ final class ChatModel {
                     try await server.send(row.message.text, files: files, key: row.id, to: chat)
                     if !visible { AnswerWaiter.shared.wait(for: chat, on: server) }
                 } else {
-                    let thread = try await server.create(model?.id ?? brain.rawValue, text: row.message.text, files: files, key: row.id)
+                    let thread = try await server.create(model?.id ?? brain.rawValue, text: row.message.text, files: files, key: row.id, opener: openerText)
                     freshThreads.insert(thread.id)
                     errand.end()
                     if here == visit {
                         creating = false
-                        keep(nextCity, for: thread.id)
+                        pendingOpener = nil
+                        keep(nextBackdrop, for: thread.id)
                         if !threads.contains(where: { $0.id == thread.id }) { threads.insert(thread, at: 0) }
                         open = thread.id
                         // Chatten finns på servern nu. Bubblan ska inte fastna för att nätet dog precis efteråt.
@@ -615,7 +650,11 @@ final class ChatModel {
     func unpair() {
         Keychain.save(nil)
         server = nil
-        open = Server.main
+        openerTask?.cancel()
+        openerTask = nil
+        initialOpenerTried = false
+        pendingOpener = nil
+        open = nil
         rows = []
         cache = [:]
         edits = [:]
@@ -648,6 +687,7 @@ final class ChatModel {
     /// Ett påhittat samtal, så att bygget kan filma rörelserna utan server.
     func playDemo() async {
         guard demo, rows.isEmpty else { return }
+        if open == nil { open = Server.main }
         if ProcessInfo.processInfo.arguments.contains("-lang") {
             // En chatt som är längre än skärmen och kommer en stund efter starten, som från servern.
             if ProcessInfo.processInfo.arguments.contains("-trad") { go("a") }
@@ -735,6 +775,7 @@ final class ChatModel {
     /// Röstläget och Dynamic Island. Bygget öppnar en annan app mitt i den andra frågan.
     func playVoiceDemo() async {
         guard demo, rows.isEmpty else { return }
+        if open == nil { open = Server.main }
         func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
         func event(_ json: String) { if let event = ServerEvent(line: "data: " + json) { handle(event) } }
         func reply(_ id: Int, _ text: String) {

@@ -75,7 +75,7 @@ private extension View {
 struct TopBar: View {
     @Bindable var chat: ChatModel
 
-    private var news: Bool { chat.mainUnread > 0 || chat.threads.contains { $0.unread > 0 && ($0.id != chat.open || chat.screen == .code) } }
+    private var news: Bool { chat.threads.contains { $0.unread > 0 && ($0.id != chat.open || chat.screen == .code) } }
 
     var body: some View {
         HStack {
@@ -102,7 +102,7 @@ struct TopBar: View {
                 }
                 .disabled(!chat.code.ready || chat.code.saving || (chat.code.loading && chat.code.selected == nil))
                 .accessibilityLabel(chat.code.selected == nil ? "Nytt projekt" : "Alla projekt")
-            } else if chat.threadsReady, chat.open != nil {
+            } else if chat.threadsReady, (chat.open != nil || !chat.rows.isEmpty) {
                 Button { chat.go(nil) } label: {
                     Image(systemName: "square.and.pencil")
                         .font(.system(size: 17, weight: .medium))

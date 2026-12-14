@@ -226,8 +226,15 @@ struct Server: Codable, Equatable {
     }
 
     func threads() async throws -> [ChatThread] { try await get("/api/threads") }
-    func create(_ model: String, text: String, files: [String] = [], key: String) async throws -> ChatThread {
-        let body: [String: Any] = ["model": model, "text": text, "files": files, "key": key]
+    func opener() async throws -> String? {
+        struct Reply: Decodable { let text: String? }
+        let reply: Reply = try await get("/api/opener")
+        let trimmed = reply.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+    func create(_ model: String, text: String, files: [String] = [], key: String, opener: String? = nil) async throws -> ChatThread {
+        var body: [String: Any] = ["model": model, "text": text, "files": files, "key": key]
+        if let opener, !opener.isEmpty { body["opener"] = opener }
         return try JSONDecoder().decode(ChatThread.self, from: await load("POST", "/api/threads", body))
     }
     func rename(_ thread: String, to title: String) async throws { try await load("PATCH", "/api/threads/\(thread)", ["title": title]) }

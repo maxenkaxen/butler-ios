@@ -91,3 +91,37 @@ enum City: String, CaseIterable, Codable {
         return allCases[Int(sum % UInt32(allCases.count))]
     }
 }
+
+/// Alla bakgrunder som en chatt kan få: himmel och hav plus de fem städerna.
+enum Backdrop: String, CaseIterable, Codable, Equatable {
+    case sky = "himmel"
+    case rome = "rom", stockholm, paris, tokyo, newYork = "newyork"
+
+    var name: String {
+        switch self {
+        case .sky: "Himmel & hav"
+        case .rome: City.rome.name
+        case .stockholm: City.stockholm.name
+        case .paris: City.paris.name
+        case .tokyo: City.tokyo.name
+        case .newYork: City.newYork.name
+        }
+    }
+
+    var city: City? {
+        switch self {
+        case .sky: nil
+        case .rome: .rome
+        case .stockholm: .stockholm
+        case .paris: .paris
+        case .tokyo: .tokyo
+        case .newYork: .newYork
+        }
+    }
+
+    /// Samma chatt får alltid samma bakgrund om ingen sparats, även om den skapades på servern.
+    static func of(_ thread: String) -> Backdrop {
+        let sum = thread.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
+        return allCases[Int(sum % UInt32(allCases.count))]
+    }
+}

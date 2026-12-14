@@ -165,7 +165,7 @@ struct ChatView: View {
                                   })
                     } }
                 }
-                if let last = chat.rows.last, !last.mine, !chat.working {
+                if let last = chat.rows.last, !last.mine, !chat.working, !last.isOpener {
                     AnswerActions(row: last, busy: chat.busy) { chat.send("Gör om svaret") }
                         .padding(.top, -12)
                         .opacity(still || chat.landing == nil ? 1 : 0)

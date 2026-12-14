@@ -11,6 +11,7 @@ struct ChatRow: Identifiable, Equatable {
     var picked: [Photo] = []
 
     var mine: Bool { message.role == "user" }
+    var isOpener: Bool { id.hasPrefix("opener-") }
     var photos: [Photo] { picked.isEmpty ? (message.files ?? []).map(Photo.init(file:)) : picked }
 
     /// Är meddelandet från servern samma som raden som väntar på att komma fram?
@@ -19,6 +20,12 @@ struct ChatRow: Identifiable, Equatable {
     init(_ message: Message) {
         id = "server-\(message.id)"
         self.message = message
+    }
+
+    init(opener text: String) {
+        id = "opener-\(UUID().uuidString)"
+        message = Message(id: -1, bot: "", role: "assistant", text: text)
+        delivery = .sent
     }
 
     init(draft text: String, picked: [Photo] = []) {
