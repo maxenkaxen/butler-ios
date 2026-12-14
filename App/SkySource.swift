@@ -81,7 +81,8 @@ static float4 galaxy(constant Values &v, float2 u, float time) {
     m = float2(m.x * cos(o.y) + m.y * sin(o.y), m.y * cos(o.y) - m.x * sin(o.y));
     float2 d = float2(m.x, m.y / cos(o.x));
     float r = length(d);
-    float angle = atan2(d.y, d.x) + time * 0.030;
+    // Mitt i karnan finns ingen vinkel.
+    float angle = (r > 0.0001 ? atan2(d.y, d.x) : 0.0) + time * 0.030;
     float reach = ramp(0.02, 1.0, g) * 1.25;
     float winding = angle + log(max(r, 0.03) / 0.08) * 2.55;
     float2 still = float2(cos(angle), sin(angle)) * r;

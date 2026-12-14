@@ -191,6 +191,12 @@ import XCTest
             run(&galaxy, .done("a"), seconds, from: start)
             try? sky.picture(of: galaxy, width: 603, height: 1311)?.pngData()?.write(to: URL(fileURLWithPath: "/tmp/felsok/galax-\(name).png"))
         }
+        // I den här storleken hamnar en bildpunkt exakt i mitten av kärnan. Den får inte bli svart.
+        let resting = try XCTUnwrap(sky.picture(of: galaxy, width: 603, height: 1311)?.cgImage)
+        let bytes = try XCTUnwrap(resting.dataProvider?.data as Data?)
+        for y in 431...433 {
+            for x in 300...302 { XCTAssertGreaterThan(bytes[(y * 603 + x) * 4 + 2], 70, "hål i kärnan vid \(x), \(y)") }
+        }
     }
 
     func testRingSpeedsUpAndNeverTurnsBack() {
