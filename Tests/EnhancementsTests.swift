@@ -228,7 +228,7 @@ final class EnhancementsTests: XCTestCase {
         chat.go("trad_2")
         XCTAssertNil(chat.pendingOpener)
         XCTAssertTrue(chat.rows.isEmpty)
-        XCTAssertEqual(AskButlerIntent.preferredModel, "claude-sonnet-5-5")
+        XCTAssertEqual(AskButlerIntent.level, .bris)
     }
 
     @MainActor func testDraftStaysInItsOwnChatEvenWhenImageArrivesLate() {
