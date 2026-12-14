@@ -44,6 +44,64 @@ struct ChatView: View {
     private var online: Bool { phase != .background || chat.holding }
 
     var body: some View {
+        stage
+            .onChange(of: listening, initial: true) {
+                guard listening else { return }
+                typing = false
+                chat.menuOpen = false
+            }
+            .onChange(of: voice.inCall) { if !voice.inCall { chat.markVisibleChat() } }
+            .onChange(of: voice.leftover) {
+                guard let note = voice.leftover else { return }
+                if let id = note.project { chat.code.dictate(note.words, to: id) }
+                else { draft = draft.isEmpty ? note.words : draft + " " + note.words }
+                voice.leftover = nil
+            }
+            .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
+            .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
+            .onChange(of: chat.screen) {
+                Haptics.tap()
+                if chat.screen == .code {
+                    chat.leaveCurrentThreadForAutoTitle()
+                    typing = false
+                    Speaker.shared.stop()
+                } else { chat.markVisibleChat() }
+            }
+            .onChange(of: chat.showOngoing) {
+                Haptics.tap()
+                if chat.showOngoing { chat.leaveCurrentThreadForAutoTitle() }
+            }
+            .sheet(item: Binding<BotProfile?>(get: { chat.editingBot }, set: { chat.editingBot = $0 })) { bot in
+                BotEditorSheet(chat: chat, existing: bot)
+            }
+            .sheet(isPresented: Binding<Bool>(get: { chat.showOngoing }, set: { chat.showOngoing = $0 }), onDismiss: { chat.markVisibleChat() }) {
+                ongoingSheet
+            }
+            .onChange(of: chat.visit) {
+                draft = ""
+                photos = []
+                Speaker.shared.stop()
+                arrived = false
+                place = ScrollPosition(edge: .bottom)
+                newest = true
+                typing = chat.open == nil && !chat.demo
+            }
+            .onChange(of: phase, initial: true) {
+                if phase == .inactive, voice.inCall, voice.state != .connecting { voice.pauseCall() }
+                if phase == .background {
+                    voice.leave()
+                    Speaker.shared.stop()
+                }
+                chat.became(phase)
+            }
+            .task(id: online) { if online { await chat.follow() } }
+            .task(id: phase) { if phase == .active { await chat.stayPresent() } }
+            .task {
+                if ProcessInfo.processInfo.arguments.contains("-rost") { await chat.playVoiceDemo() } else { await chat.playDemo() }
+            }
+    }
+
+    private var stage: some View {
         ZStack {
             if chat.screen == .chat {
                 messages
@@ -83,71 +141,21 @@ struct ChatView: View {
         .overlay {
             if voice.state != .off { VoiceView(chat: chat, voice: voice, next: CGPoint(x: 18 + Flock.ring, y: field.minY - 58)) }
         }
-        .onChange(of: listening, initial: true) {
-            guard listening else { return }
-            typing = false
-            chat.menuOpen = false
-        }
-        .onChange(of: voice.inCall) { if !voice.inCall { chat.markVisibleChat() } }
-        .onChange(of: voice.leftover) {
-            guard let note = voice.leftover else { return }
-            if let id = note.project { chat.code.dictate(note.words, to: id) }
-            else { draft = draft.isEmpty ? note.words : draft + " " + note.words }
-            voice.leftover = nil
-        }
-        .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
-        .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
-        .onChange(of: chat.screen) {
-            Haptics.tap()
-            if chat.screen == .code {
-                chat.leaveCurrentThreadForAutoTitle()
-                typing = false
-                Speaker.shared.stop()
-            } else { chat.markVisibleChat() }
-        }
-        .onChange(of: chat.showOngoing) {
-            Haptics.tap()
-            if chat.showOngoing { chat.leaveCurrentThreadForAutoTitle() }
-        }
-        .sheet(item: Binding(get: { chat.editingBot }, set: { chat.editingBot = $0 })) { bot in
-            BotEditorSheet(chat: chat, existing: bot)
-        }
-        .sheet(isPresented: Binding(get: { chat.showOngoing }, set: { chat.showOngoing = $0 }), onDismiss: { chat.markVisibleChat() }) {
-            OngoingView(chat: chat)
-                .overlay(alignment: .top) {
-                    HStack {
-                        Text("Pågår").font(.system(size: 26, design: .serif))
-                        Spacer()
-                        Button("Stäng") { chat.showOngoing = false }.buttonStyle(CardButton())
-                    }
-                    .padding(.horizontal, 22)
-                    .padding(.top, 12)
+    }
+
+    private var ongoingSheet: some View {
+        OngoingView(chat: chat)
+            .overlay(alignment: .top) {
+                HStack {
+                    Text("Pågår").font(.system(size: 26, design: .serif))
+                    Spacer()
+                    Button("Stäng") { chat.showOngoing = false }.buttonStyle(CardButton())
                 }
-                .presentationBackground(.thinMaterial)
-                .presentationDragIndicator(.visible)
-        }
-        .onChange(of: chat.visit) {
-            draft = ""
-            photos = []
-            Speaker.shared.stop()
-            arrived = false
-            place = ScrollPosition(edge: .bottom)
-            newest = true
-            typing = chat.open == nil && !chat.demo
-        }
-        .onChange(of: phase, initial: true) {
-            if phase == .inactive, voice.inCall, voice.state != .connecting { voice.pauseCall() }
-            if phase == .background {
-                voice.leave()
-                Speaker.shared.stop()
+                .padding(.horizontal, 22)
+                .padding(.top, 12)
             }
-            chat.became(phase)
-        }
-        .task(id: online) { if online { await chat.follow() } }
-        .task(id: phase) { if phase == .active { await chat.stayPresent() } }
-        .task {
-            if ProcessInfo.processInfo.arguments.contains("-rost") { await chat.playVoiceDemo() } else { await chat.playDemo() }
-        }
+            .presentationBackground(.thinMaterial)
+            .presentationDragIndicator(.visible)
     }
 
     private var messages: some View {
