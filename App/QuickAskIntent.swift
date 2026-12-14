@@ -7,6 +7,7 @@ import Foundation
 struct AskButlerIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Fråga Butlern"
     static let description = IntentDescription("Skickar en snabb fråga till Butlern utan att byta app och visar svaret i Dynamic Island.")
+    static let preferredModel = "claude-sonnet-5-5"
 
     @Parameter(title: "Fråga", requestValueDialog: "Vad vill du fråga Butlern?")
     var question: String
@@ -19,7 +20,7 @@ struct AskButlerIntent: LiveActivityIntent {
         LocalAlerts.prepare()
         let key = UUID().uuidString
         do {
-            let thread = try await server.create("auto", text: text, key: key)
+            let thread = try await server.create(Self.preferredModel, text: text, key: key)
             Island.shared.start(chat: thread.id, doing: "Tänker", since: .now, server: server)
             return .result(dialog: "Skickat till Butlern.")
         } catch {
