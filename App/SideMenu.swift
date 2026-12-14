@@ -175,9 +175,6 @@ struct SideMenu: View {
         .task(id: chat.menuOpen && tab == .routines ? chat.routineVersion : nil) {
             if chat.menuOpen && tab == .routines { await chat.routines.load(from: chat.server) }
         }
-        .task(id: chat.menuOpen && tab == .chats) {
-            if chat.menuOpen && tab == .chats { await chat.ongoing.load(from: chat.server) }
-        }
         .safeAreaInset(edge: .bottom) {
             // Appen måste förnyas varje vecka, så datumet ska gå att se.
             if let expires = Signing.expires {
@@ -210,33 +207,6 @@ struct SideMenu: View {
 
     private var chats: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button {
-                chat.menuOpen = false
-                chat.showOngoing = true
-            } label: {
-                HStack {
-                    Label("Pågår", systemImage: "clock.arrow.circlepath")
-                    Spacer()
-                    let waiting = chat.ongoing.snapshot?.cards?.filter { $0.state == .waiting }.count ?? 0
-                    if waiting > 0 {
-                        Text("\(waiting) väntar").font(.caption.weight(.medium))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(.white.opacity(0.18), in: .capsule)
-                    } else if chat.ongoing.runningCount > 0 {
-                        Text("\(chat.ongoing.runningCount)").font(.caption.bold())
-                    }
-                    Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
-                }
-                .font(.body.weight(.medium))
-                .padding(.horizontal, 16)
-                .frame(minHeight: 48)
-                .contentShape(.rect)
-            }
-            .accessibilityLabel("Pågår")
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
-            .padding(.bottom, 4)
-
             Button { chat.go(nil) } label: {
                 Label("Ny chatt", systemImage: "square.and.pencil")
                     .font(.body.weight(.semibold))

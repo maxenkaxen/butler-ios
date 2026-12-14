@@ -20,10 +20,12 @@ final class Island {
     private var lastDelivered: (text: String, at: Date)?
 
     private var activity: Activity<ButlernActivity>? {
-        Activity<ButlernActivity>.activities.first { $0.activityState == .active || $0.activityState == .stale }
+        Activity<ButlernActivity>.activities.first {
+            ($0.activityState == .active || $0.activityState == .stale) && $0.content.state.answer == nil
+        }
     }
 
-    /// Måste göras innan appen har försvunnit, annars säger iOS nej.
+    /// Måste göras innan appen har försvunnit (eller via LiveActivityIntent i bakgrunden).
     func start(chat: String, doing: String?, since: Date, server: Server?, title: String? = nil, kind: String? = nil) {
         lastDelivered = nil
         activeTitle = title ?? "Butlern"
@@ -31,6 +33,10 @@ final class Island {
         if let server {
             let req = kind == "code" ? server.codeAnswerRequest(chat) : server.answerRequest(chat)
             AnswerWaiter.shared.wait(request: req)
+        }
+        let finished = Activity<ButlernActivity>.activities.filter { $0.content.state.answer != nil }
+        if !finished.isEmpty {
+            Task { for old in finished { await old.end(nil, dismissalPolicy: .immediate) } }
         }
         guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = ButlernActivity.ContentState(doing: doing ?? "Tänker", pose: 0, answer: nil)

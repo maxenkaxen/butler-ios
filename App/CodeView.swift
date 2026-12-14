@@ -17,6 +17,8 @@ struct CodeView: View {
     @State private var zipName = ""
     @State private var exporting = false
     @State private var downloading = false
+    @State private var sendingToPc = false
+    @State private var pcNotice: String?
     @State private var composerHeight: CGFloat = 80
     @State private var fieldHeight: CGFloat = 80
     @State private var newest = true
@@ -121,13 +123,25 @@ struct CodeView: View {
             .onChange(of: keyboard) {
                 if keyboard && writing {
                     newest = true
-                    reader.scrollTo("end", anchor: .bottom)
+                    withAnimation(still ? nil : .spring(duration: 0.32, bounce: 0)) {
+                        reader.scrollTo("end", anchor: .bottom)
+                    }
+                } else if !keyboard && newest {
+                    withAnimation(still ? nil : .spring(duration: 0.32, bounce: 0)) {
+                        reader.scrollTo("end", anchor: .bottom)
+                    }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { before, height in
-                if rising, height < before - 1 {
+                if abs(height - before) > 1, rising || newest {
                     newest = true
-                    reader.scrollTo("end", anchor: .bottom)
+                    if rising {
+                        reader.scrollTo("end", anchor: .bottom)
+                    } else {
+                        withAnimation(still ? nil : .spring(duration: 0.32, bounce: 0)) {
+                            reader.scrollTo("end", anchor: .bottom)
+                        }
+                    }
                 }
             }
             .task(id: rising) {
@@ -169,6 +183,11 @@ struct CodeView: View {
             if let project = workspace.selected, let files = project.files, let entry = CodeLiveRunner.entryFile(in: files) {
                 CodeLiveSheet(title: project.title, files: files, entry: entry)
             }
+        }
+        .alert("Skickat till datorn", isPresented: Binding(get: { pcNotice != nil }, set: { if !$0 { pcNotice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(pcNotice ?? "")
         }
         .alert(confirm?.decision.rawValue ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                presenting: confirm) { choice in
@@ -267,6 +286,8 @@ struct CodeView: View {
             Button("Ändra team och namn", systemImage: "person.2") { workspace.panel = .team(p) }
                 .disabled(p.running)
             if chat.server != nil, p.count > 0 {
+                Button("Skicka till min dator", systemImage: "desktopcomputer") { sendToPc(p) }
+                    .disabled(sendingToPc || p.running)
                 Button("Exportera projekt", systemImage: "square.and.arrow.up") { export(p) }
                     .disabled(downloading)
             }
@@ -279,7 +300,7 @@ struct CodeView: View {
         } label: {
             HStack(spacing: 6) {
                 Text(p.title).font(.system(size: 21, design: .serif)).lineLimit(1)
-                if downloading { ProgressView().controlSize(.mini).tint(.white) }
+                if downloading || sendingToPc { ProgressView().controlSize(.mini).tint(.white) }
                 else { Image(systemName: "chevron.down").font(.caption2.weight(.bold)).opacity(0.85) }
             }
             .foregroundStyle(.white)
@@ -345,6 +366,24 @@ struct CodeView: View {
                 zipName = clean.isEmpty ? "Projekt" : clean
                 exporting = true
             } catch { workspace.problem = CodeWorkspace.words(error) }
+        }
+    }
+
+    private func sendToPc(_ project: CodeProject) {
+        guard let server = chat.server, !sendingToPc else { return }
+        sendingToPc = true
+        workspace.problem = nil
+        Task {
+            defer { sendingToPc = false }
+            do {
+                let transfer = try await server.sendCodeToPc(project.id)
+                Haptics.success()
+                let word = transfer.files == 1 ? "fil" : "filer"
+                pcNotice = "\(transfer.files) \(word) sparades i \(transfer.path)"
+            } catch {
+                Haptics.warning()
+                workspace.problem = CodeWorkspace.words(error)
+            }
         }
     }
 

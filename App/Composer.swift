@@ -1,19 +1,20 @@
 import SwiftUI
 
-/// Följer tangentbordets rörelse steglöst utan hack eller konkurrerande animationer.
+/// Smalt och kompakt skrivfält i vila (34), bredare och tightare med tangentbord (8), synkat med iOS tangentbordsfjäder.
 struct ComposerInsets: ViewModifier {
     let keyboard: Bool
     var lift: CGFloat? = nil
+    @Environment(\.accessibilityReduceMotion) private var still
 
     static func progress(bottomInset: CGFloat) -> CGFloat {
         min(1, max(0, (bottomInset - 44) / 140))
     }
 
     func body(content: Content) -> some View {
-        let t = lift ?? (keyboard ? 1 : 0)
         content
-            .padding(.horizontal, 16 - 6 * t)
-            .padding(.bottom, 26 - 18 * t)
+            .padding(.horizontal, keyboard ? 8 : 34)
+            .padding(.bottom, keyboard ? 8 : 34)
+            .animation(still ? nil : .spring(duration: 0.32, bounce: 0), value: keyboard)
     }
 }
 

@@ -1,12 +1,12 @@
+import ActivityKit
 import AppIntents
 import Foundation
 
 /// Låter Max skriva en snabb fråga direkt ovanpå vilken app som helst (t.ex. via Action-knappen)
-/// utan att öppna Butlern. Svaret kommer sedan som en enda notis när Butlern är klar.
-struct AskButlerIntent: AppIntent {
+/// utan att öppna Butlern. LiveActivityIntent ger iOS lov att tända Dynamic Island direkt i bakgrunden.
+struct AskButlerIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Fråga Butlern"
-    static let description = IntentDescription("Skickar en snabb fråga till Butlern utan att byta app.")
-    static let openAppWhenRun = false
+    static let description = IntentDescription("Skickar en snabb fråga till Butlern utan att byta app och visar svaret i Dynamic Island.")
 
     @Parameter(title: "Fråga", requestValueDialog: "Vad vill du fråga Butlern?")
     var question: String

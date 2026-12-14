@@ -129,6 +129,11 @@ struct ServerEvent: Decodable {
     }
 }
 
+struct PcTransfer: Decodable, Equatable {
+    let path: String
+    let files: Int
+}
+
 enum ServerError: Error { case login, missing, refused(String), unreachable }
 
 /// Adressen och nyckeln ur länken som Butlern skickar på /app.
@@ -257,6 +262,9 @@ struct Server: Codable, Equatable {
     func project(_ id: String) async throws -> CodeProject { try await get("/api/code/\(id)") }
     func archive(_ project: CodeProject) async throws -> Data {
         try await load("GET", "/api/code/\(project.id)/archive?revision=\(project.revision)")
+    }
+    func sendCodeToPc(_ id: String) async throws -> PcTransfer {
+        try JSONDecoder().decode(PcTransfer.self, from: await load("POST", "/api/code/\(id)/send-pc"))
     }
     func updateCode(_ id: String?, _ body: [String: Any]) async throws -> CodeProject? {
         let path = id.map { "/api/code/\($0)" } ?? "/api/code"

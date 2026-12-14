@@ -43,5 +43,10 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertEqual(sections.first?.threads.map(\.id), ["b"])
         XCTAssertEqual(SunWidgetState.fixed.wavePhase, 0)
         XCTAssertEqual(SunWidgetState.fixed.sunRise, 0.88, accuracy: 0.001)
+
+        let raw = Data(#"{"path":"C:\\Users\\maxli\\Documents\\Butlern-projekt\\Spel","files":3}"#.utf8)
+        let transfer = try? JSONDecoder().decode(PcTransfer.self, from: raw)
+        XCTAssertEqual(transfer?.files, 3)
+        XCTAssertTrue(transfer?.path.contains("Butlern-projekt") == true)
     }
 }

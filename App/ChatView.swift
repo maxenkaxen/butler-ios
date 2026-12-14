@@ -191,20 +191,20 @@ struct ChatView: View {
         // Bara när det öppnas: den som sedan läser högre upp ska inte ryckas ner av att fältet får en rad till.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { before, height in
             window = height
-            if rising, height < before - 1 {
-                newest = true
-                reader.scrollTo("chat-bottom", anchor: .bottom)
+            if abs(height - before) > 1, rising || newest {
+                toBottom(reader, animated: !rising)
             }
         }
         .onChange(of: typing) {
             rising = typing
-            if typing { toNewest(reader) }
+            if typing { toBottom(reader, animated: true) }
         }
-        // När tangentbordet har landat ser vi till att sista raden står helt ovanför skrivfältet.
+        // Följer med både när tangentbordet åker upp och när det åker ner igen.
         .onChange(of: keyboard) {
             if keyboard && typing {
-                newest = true
-                reader.scrollTo("chat-bottom", anchor: .bottom)
+                toBottom(reader, animated: true)
+            } else if !keyboard && newest {
+                toBottom(reader, animated: true)
             }
         }
         .task(id: rising) {
@@ -235,10 +235,21 @@ struct ChatView: View {
         }
     }
 
+    private func toBottom(_ reader: ScrollViewProxy, animated: Bool) {
+        newest = true
+        if animated && !still {
+            withAnimation(.spring(duration: 0.32, bounce: 0)) {
+                place.scrollTo(edge: .bottom)
+            }
+        } else {
+            place.scrollTo(edge: .bottom)
+        }
+    }
+
     private func toNewest(_ reader: ScrollViewProxy) {
         newest = true
         withAnimation(still ? nil : Self.glide) {
-            reader.scrollTo("chat-bottom", anchor: .bottom)
+            place.scrollTo(edge: .bottom)
         }
     }
 
@@ -255,7 +266,8 @@ struct ChatView: View {
                 if chat.open == nil, chat.rows.isEmpty, !ready, chat.brain == .auto { Suggestions { chat.send($0) }.transition(.opacity) }
                 if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in photos.removeAll { $0.id == photo.id } } }
             }
-            .padding(.horizontal, 16 - 6 * keyboardLift)
+            .padding(.horizontal, keyboard ? 8 : 34)
+            .animation(still ? nil : .spring(duration: 0.32, bounce: 0), value: keyboard)
             Composer(draft: $draft, focus: $typing, prompt: "Fråga vad som helst", identifier: "skriv",
                      addLabel: "Lägg till bild", sendLabel: "Skicka", ready: ready, busy: chat.busy,
                      project: nil, measure: { field = $0 }, send: send) {
