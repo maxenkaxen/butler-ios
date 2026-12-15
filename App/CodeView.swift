@@ -85,9 +85,7 @@ struct CodeView: View {
             .modifier(ChatEdges(newest: $newest, composerHeight: workspace.selected == nil ? 0 : composerHeight,
                                 fieldHeight: workspace.selected == nil ? 0 : fieldHeight,
                                 keyboard: keyboard,
-                                top: workspace.selected == nil ? 118 : 156) {
-                toEnd(reader)
-            })
+                                top: workspace.selected == nil ? 118 : 156))
             .safeAreaBar(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     Color.clear.frame(height: 50)

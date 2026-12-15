@@ -188,6 +188,12 @@ struct FigureMotion {
         tilt = sin(time / (1.5 + beat * 0.12) + beat * 2) * 0.028 - gaze.x * 0.06
     }
 
+    /// Sant när figuren flyttar, hoppar eller tonar in. Då ritas den i full fart.
+    func moving(_ figure: BotFigure) -> Bool {
+        abs(x - figure.x) > 0.3 || abs(foot - figure.foot) > 0.3 || abs(half - figure.half) > 0.3 ||
+            abs(seen - (figure.shown ? 1 : 0)) > 0.01 || lift > 0 || rise != 0 || abs(give) > 0.02 || abs(squash) > 0.002
+    }
+
     /// I samma ordning som Figure i skuggan.
     func values(_ shape: BotShape) -> [SIMD4<Float>] {
         let build = shape.build
@@ -341,7 +347,9 @@ final class FigureRenderer: NSObject, MTKViewDelegate {
         commands.commit()
         let info = ProcessInfo.processInfo
         let tired = info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let pace = tired ? 20 : 30
+        // Lugna figurer klarar sig med 30 bilder i sekunden. När de flyttar sig, till exempel in i och ut ur en chatt, behövs full fart.
+        let moving = figures.contains { figure in motions[figure.id]?.moving(figure) == true }
+        let pace = moving ? (tired ? 60 : 120) : tired ? 20 : 30
         if view.preferredFramesPerSecond != pace { view.preferredFramesPerSecond = pace }
     }
 

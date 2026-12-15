@@ -29,7 +29,7 @@ logg() {
     grep -E "error:|warning:|failed|passed|\*\* " $f.log | sort -u | head -80 > logg/$f.txt
     tail -60 $f.log >> logg/$f.txt
   done
-  cp himmel-*.png skarm.png on.png film.mp4 rost.mp4 /tmp/felsok/*.png logg/ 2> /dev/null
+  cp himmel-*.png skarm.png on.png film.mp4 rost.mp4 /tmp/felsok/*.png /tmp/felsok/*.txt logg/ 2> /dev/null
   [ "$SORT" = fullt ] && grep MATT test.log > logg/matt.txt
   ladda_upp logg bygglogg "Bygge $NR ($SORT)"
 }

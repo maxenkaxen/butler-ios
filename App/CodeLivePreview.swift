@@ -21,8 +21,16 @@ enum CodeLiveRunner {
 
     static func within(_ url: URL, root: URL) -> Bool {
         guard url.isFileURL, root.isFileURL else { return false }
-        let folder = root.standardizedFileURL.path
-        return url.standardizedFileURL.path.hasPrefix(folder + "/")
+        // /var och /private/var är samma mapp på telefonen, och å, ä och ö kan skrivas på två sätt.
+        func clean(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping }
+        return clean(url).hasPrefix(clean(root) + "/")
+    }
+
+    /// Det sidan själv får öppna: sina egna filer, tomma ramar och bilder den har ritat. Aldrig nätet.
+    static func allowed(_ url: URL, root: URL, mainFrame: Bool) -> Bool {
+        if url.isFileURL { return within(url, root: root) }
+        guard !mainFrame else { return false }
+        return ["about", "blob", "data"].contains(url.scheme?.lowercased() ?? "")
     }
 
     /// Hindrar förhandsvisade sidor från att använda nätet. Endast den lokala kopian ändras.
@@ -77,15 +85,15 @@ struct CodeLiveSheet: View {
     let project: LiveProject
     @Environment(\.dismiss) private var dismiss
     @State private var reloadToken = 0
-    @State private var failed = false
+    @State private var failed: String?
     @State private var rules: WKContentRuleList?
 
     var body: some View {
         NavigationStack {
             Group {
-                if failed {
+                if let failed {
                     ContentUnavailableView("Kunde inte visa projektet", systemImage: "doc.badge.ellipsis",
-                        description: Text("Kontrollera startfilen och försök igen."))
+                        description: Text("\(failed)\nStartfil: \(project.entry.path)"))
                 } else if let rules {
                     CodeWebView(project: project, rules: rules, failed: $failed)
                         .id(reloadToken)
@@ -99,7 +107,7 @@ struct CodeLiveSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        failed = false
+                        failed = nil
                         reloadToken += 1
                         Haptics.tap()
                     } label: { Image(systemName: "arrow.clockwise") }
@@ -115,35 +123,39 @@ struct CodeLiveSheet: View {
     private func prepareRules() {
         let filter = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]"#
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "ButlernLiveOffline1", encodedContentRuleList: filter) { list, _ in
-            if let list { rules = list } else { failed = true }
+            if let list { rules = list } else { failed = "Spärren mot nätet gick inte att starta." }
         }
     }
 }
 
-private struct CodeWebView: UIViewRepresentable {
+struct CodeWebView: UIViewRepresentable {
     let project: LiveProject
     let rules: WKContentRuleList
-    @Binding var failed: Bool
+    @Binding var failed: String?
 
-    func makeCoordinator() -> Coordinator { Coordinator(failed: $failed) }
+    func makeCoordinator() -> Coordinator { Coordinator { failed = $0 } }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> WKWebView { Self.open(project, rules: rules, coordinator: context.coordinator) }
+
+    /// Packar upp projektet och laddar startfilen. Testerna använder samma väg.
+    static func open(_ project: LiveProject, rules: WKContentRuleList, coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.allowsInlineMediaPlayback = true
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(rules)
         let view = WKWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
+        view.navigationDelegate = coordinator
         view.isOpaque = false
         view.backgroundColor = .white
         view.scrollView.backgroundColor = .white
         do {
             let staged = try CodeLiveRunner.stage(project.files, entry: project.entry, protect: true)
-            context.coordinator.root = staged.directory
+            coordinator.root = staged.directory
             view.loadFileURL(staged.entryURL, allowingReadAccessTo: staged.directory)
         } catch {
-            Task { @MainActor in failed = true }
+            let reason = project.files.allSatisfy(\.valid) ? "Filerna gick inte att packa upp." : "En fil är för stor eller har ett ovanligt namn."
+            Task { @MainActor in coordinator.fail(reason) }
         }
         return view
     }
@@ -156,20 +168,32 @@ private struct CodeWebView: UIViewRepresentable {
         if let root = coordinator.root { try? FileManager.default.removeItem(at: root) }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
         var root: URL?
-        var failed: Binding<Bool>
-        init(failed: Binding<Bool>) { self.failed = failed }
+        let fail: (String) -> Void
+        /// För testerna: anropas när startfilen har laddats.
+        var loaded: (() -> Void)?
+        init(fail: @escaping (String) -> Void) { self.fail = fail }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard let url = navigationAction.request.url, let root else { return .cancel }
-            return CodeLiveRunner.within(url, root: root) ? .allow : .cancel
+            let main = navigationAction.targetFrame?.isMainFrame ?? true
+            return CodeLiveRunner.allowed(url, root: root, mainFrame: main) ? .allow : .cancel
         }
+
+        private var shown = false
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { shown = true }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded?() }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            if (error as? URLError)?.code != .cancelled { failed.wrappedValue = true }
+            let error = error as NSError
+            // En länk som stoppas av spärren är inget fel så länge sidan redan visas.
+            if error.code == NSURLErrorCancelled || shown && error.domain == "WebKitErrorDomain" && error.code == 102 { return }
+            fail("Sidan gick inte att öppna (\(error.domain) \(error.code)).")
         }
 
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { failed.wrappedValue = true }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail("Sidan tog för mycket minne och stängdes.") }
     }
 }

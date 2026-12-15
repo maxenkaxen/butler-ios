@@ -97,26 +97,14 @@ import XCTest
         shot("7-skickat")
     }
 
-    func testJumpIsCenteredAndWaitsForALongerScroll() {
+    func testNoJumpArrowAfterScrolling() {
         app.launchArguments = ["-demo", "-lang", "-klockan", "18.6"]
         app.launch()
         XCTAssert(last.waitForExistence(timeout: 8))
-        let jump = app.buttons["Hoppa längst ner"]
-        XCTAssertFalse(jump.exists)
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
-        let small = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54))
-        from.press(forDuration: 0.08, thenDragTo: small, withVelocity: 180, thenHoldForDuration: 0.35)
-        XCTAssertFalse(jump.exists)
-        shot("35-kort-rullning")
         app.swipeDown()
-        XCTAssert(jump.waitForExistence(timeout: 4))
-        XCTAssertEqual(jump.frame.midX, app.frame.midX, accuracy: 3)
-        XCTAssertLessThan(jump.frame.maxY, field.frame.minY)
-        shot("36-mittpil")
-        jump.tap()
-        XCTAssert(jump.waitForNonExistence(timeout: 4))
         sleep(1)
-        newestIsJustAboveTheField("37-till-slutet")
+        XCTAssertFalse(app.buttons["Hoppa längst ner"].exists)
+        shot("36-utan-pil")
     }
 
     func testLongAnswerIsReadFromTheTop() {

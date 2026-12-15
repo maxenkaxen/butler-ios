@@ -18,23 +18,16 @@ struct ComposerInsets: ViewModifier {
     }
 }
 
-/// Även den som bara har rullat några rader ska få läsa i fred.
-/// Pilen behövs först längre upp. Två gränser hindrar den från att blinka vid små rörelser.
+/// Om den som läser är nära slutet av chatten.
 struct Reading: Equatable {
-    enum Jump: Equatable { case show, keep, hide }
     let length: CGFloat
     let height: CGFloat
     let newest: Bool
-    let jump: Jump
 
     init(length: CGFloat, distance: CGFloat, height: CGFloat) {
         self.length = length
         self.height = height
         newest = distance < 80
-        let threshold = max(300, height * 0.55)
-        if distance >= threshold { jump = .show }
-        else if distance <= threshold - 56 { jump = .hide }
-        else { jump = .keep }
     }
 }
 
@@ -48,10 +41,6 @@ struct ChatEdges: ViewModifier {
     var top: CGFloat = 118
     /// Hur långt före överkanten orden börjar tona bort. I en bots chatt ska de vara borta innan de når namnet.
     var soft: CGFloat = 42
-    let jump: () -> Void
-    @State private var showJump = false
-    @State private var wantsJump = false
-    @Environment(\.accessibilityReduceMotion) private var still
 
     func body(content: Content) -> some View {
         content
@@ -66,26 +55,7 @@ struct ChatEdges: ViewModifier {
                 if before.length == now.length && abs(before.height - now.height) < 1 {
                     newest = now.newest
                 }
-                if keyboard {
-                    wantsJump = false
-                } else if now.jump == .show {
-                    wantsJump = true
-                } else if now.jump == .hide {
-                    wantsJump = false
-                }
             })
-            .onChange(of: keyboard) {
-                if keyboard {
-                    wantsJump = false
-                    showJump = false
-                }
-            }
-            .task(id: wantsJump) {
-                guard wantsJump, !keyboard else { showJump = false; return }
-                // Undvik en blinkning när ett svar just har gjort listan längre.
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                if !Task.isCancelled, !keyboard { showJump = true }
-            }
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(stops: [.init(color: .clear, location: (top - soft) / top), .init(color: .black, location: 1)],
@@ -103,30 +73,6 @@ struct ChatEdges: ViewModifier {
                     }
                 }
                 .ignoresSafeArea(.container, edges: .vertical)
-            }
-            .overlay(alignment: .bottom) {
-                Group {
-                    if showJump && !keyboard && composerHeight > 0 {
-                        Button {
-                            wantsJump = false
-                            showJump = false
-                            jump()
-                        } label: {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color.ink)
-                                .frame(width: 40, height: 40)
-                                .frost(Circle(), white: 0.48)
-                                .frame(width: 44, height: 44)
-                                .contentShape(.circle)
-                        }
-                        .buttonStyle(Press())
-                        .accessibilityLabel("Hoppa längst ner")
-                        .padding(.bottom, composerHeight + 10)
-                        .transition(.scale(scale: 0.7).combined(with: .opacity))
-                    }
-                }
-                .animation(still ? nil : .snappy(duration: 0.22), value: showJump)
             }
     }
 }

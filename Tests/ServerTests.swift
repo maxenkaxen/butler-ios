@@ -444,18 +444,9 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(ScreenPan.target(from: .code, moved: 20, speed: 100), .code)
     }
 
-    func testJumpWaitsUntilWellAboveTheEnd() {
-        func reading(_ distance: CGFloat, height: CGFloat = 800) -> Reading {
-            Reading(length: 2_000, distance: distance, height: height)
-        }
-        XCTAssertEqual(reading(0).jump, .hide)
-        XCTAssertFalse(reading(100).newest)
-        XCTAssertEqual(reading(100).jump, .hide)
-        XCTAssertEqual(reading(380).jump, .hide)
-        XCTAssertEqual(reading(452).jump, .show)
-        XCTAssertEqual(reading(420).jump, .keep)
-        XCTAssertEqual(reading(242, height: 360).jump, .hide)
-        XCTAssertEqual(reading(301, height: 360).jump, .show)
+    func testNewestMeansCloseToTheEnd() {
+        XCTAssertTrue(Reading(length: 2_000, distance: 40, height: 800).newest)
+        XCTAssertFalse(Reading(length: 2_000, distance: 100, height: 800).newest)
     }
 
     func testPauseBetweenWordsAndNoisyRoom() {

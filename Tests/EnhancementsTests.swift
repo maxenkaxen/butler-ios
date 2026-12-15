@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 import XCTest
 @testable import Butlern
 
@@ -87,6 +88,37 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertEqual(chat.rows.count, 1)
         chat.latest([], knownThrough: 200)
         XCTAssertTrue(chat.rows.isEmpty)
+    }
+
+    /// Ett stort spel i tre filer, som Kod-modellerna brukar göra det, ska gå att köra i appens egen webbvy.
+    @MainActor func testBigGameRunsLive() async throws {
+        let rows = (0..<2_400).map { "  moves.push([\($0 % 64), \(($0 * 7) % 64)]); // drag \($0)" }.joined(separator: "\n")
+        let script = "const moves = [];\n\(rows)\nconst board = document.getElementById('bräde');\nfor (let i = 0; i < 64; i++) { const s = document.createElement('div'); s.className = 'ruta'; board.appendChild(s); }\ndocument.title = 'klar ' + moves.length;\n"
+        XCTAssertGreaterThan(script.utf16.count, 100_000)
+        let page = CodeFile(path: "Schack/index.html", text: "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"stil.css\"></head><body><div id=\"bräde\"></div><script src=\"spel.js\"></script></body></html>")
+        let files = [page, CodeFile(path: "Schack/stil.css", text: ".ruta { width: 10px; height: 10px; }"), CodeFile(path: "Schack/spel.js", text: script)]
+        XCTAssertTrue(files.allSatisfy(\.valid))
+        let project = try XCTUnwrap(LiveProject(CodeProject(id: "p", title: "Schack", lead: "", helpers: [], revision: 1, updated: 0, stage: .ready,
+                                                            count: 1, files: files, history: [])))
+        let rules = try await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "ButlernLiveTest", encodedContentRuleList: #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}}]"#)
+        var failure: String?
+        let coordinator = CodeWebView.Coordinator { failure = $0 }
+        let done = expectation(description: "laddad")
+        coordinator.loaded = { done.fulfill() }
+        let view = CodeWebView.open(project, rules: try XCTUnwrap(rules), coordinator: coordinator)
+        await fulfillment(of: [done], timeout: 20)
+        XCTAssertNil(failure)
+        let title = try await view.evaluateJavaScript("document.title") as? String
+        let squares = try await view.evaluateJavaScript("document.querySelectorAll('.ruta').length") as? Int
+        XCTAssertEqual(title, "klar 2400")
+        XCTAssertEqual(squares, 64)
+        // Moduler används ibland. Det här visar bara om de går, utan att fälla bygget.
+        let module = try? await view.callAsyncJavaScript(
+            "const s = document.createElement('script'); s.type = 'module'; s.textContent = 'window.modul = 1'; document.body.appendChild(s); await new Promise(r => setTimeout(r, 300)); return String(window.modul);",
+            contentWorld: .page) as? String
+        try? FileManager.default.createDirectory(atPath: "/tmp/felsok", withIntermediateDirectories: true)
+        try? "titel: \(title ?? "-")\nrutor: \(squares ?? -1)\nmodul inline: \(module ?? "-")\n".write(toFile: "/tmp/felsok/live.txt", atomically: true, encoding: .utf8)
     }
 
     func testLivePreviewKeepsFilesLocalAndDoesNotTouchTheOriginal() throws {
