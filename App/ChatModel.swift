@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import WidgetKit
 
 /// Ber iOS om några sekunder till, så att något som är på väg hinner fram när appen sveps bort.
 @MainActor
@@ -137,7 +138,18 @@ final class ChatModel {
     // Sidomenyn
     var menuOpen = false
     private(set) var threads: [ChatThread] = []
-    private(set) var bots: [BotProfile] = []
+    private(set) var bots: [BotProfile] = [] {
+        didSet { if bots != oldValue { shelve() } }
+    }
+
+    /// Ger widgeten bottarnas namn, form och senaste rad.
+    private func shelve() {
+        let shelf = bots.filter { !$0.isMainButler }.map {
+            ShelfBot(id: $0.id, name: $0.name, shape: $0.shape, news: $0.unreadCount > 0,
+                     line: $0.last.map { String($0.text.prefix(120)) })
+        }
+        if BotShelf.save(shelf) { WidgetCenter.shared.reloadTimelines(ofKind: BotShelf.kind) }
+    }
     var editingBot: BotProfile?
     /// Boten vars uppdrag visas.
     var dutiesOf: BotProfile?

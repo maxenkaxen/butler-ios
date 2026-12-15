@@ -75,6 +75,12 @@ xcodebuild build -project Butlern.xcodeproj -scheme Butlern -configuration Relea
 rm -rf Payload Butlern.ipa appen
 mkdir Payload appen
 cp -R build/Build/Products/Release-iphoneos/Butlern.app Payload/
+# Appen och widgeten delar en mapp. Rättigheten följer med i en enkel signatur som Sideloadly sedan byter ut.
+find Payload/Butlern.app \( -name "*.dylib" -o -name "*.framework" \) -prune -exec codesign --force --sign - {} \;
+for DEL in Payload/Butlern.app/PlugIns/ButlernIsland.appex Payload/Butlern.app; do
+  codesign --force --sign - --entitlements verktyg/rattigheter/delad-mapp.plist "$DEL"
+done
+codesign -d --entitlements - Payload/Butlern.app 2>&1 | grep -q group.se.butlern.app || { echo "rättigheten kom inte med"; exit 1; }
 zip -qry Butlern.ipa Payload
 cp Butlern.ipa appen/
 ladda_upp appen app "v$NR $SHA"

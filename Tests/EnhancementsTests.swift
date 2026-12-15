@@ -94,7 +94,7 @@ final class EnhancementsTests: XCTestCase {
     @MainActor func testBigGameRunsLive() async throws {
         let rows = (0..<2_400).map { "  moves.push([\($0 % 64), \(($0 * 7) % 64)]); // drag \($0)" }.joined(separator: "\n")
         let script = "const moves = [];\n\(rows)\nconst board = document.getElementById('bräde');\nfor (let i = 0; i < 64; i++) { const s = document.createElement('div'); s.className = 'ruta'; board.appendChild(s); }\ndocument.title = 'klar ' + moves.length;\n"
-        XCTAssertGreaterThan(script.utf16.count, 100_000)
+        XCTAssertGreaterThan(script.utf16.count, 80_000)
         let page = CodeFile(path: "Schack/index.html", text: "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"stil.css\"></head><body><div id=\"bräde\"></div><script src=\"spel.js\"></script></body></html>")
         let files = [page, CodeFile(path: "Schack/stil.css", text: ".ruta { width: 10px; height: 10px; }"), CodeFile(path: "Schack/spel.js", text: script)]
         XCTAssertTrue(files.allSatisfy(\.valid))

@@ -7,6 +7,7 @@ struct ButlernIsland: WidgetBundle {
     var body: some Widget {
         TurnActivity()
         SunWidget()
+        BotsWidget()
         SunLockWidget()
         VoiceLockWidget()
         VoiceControlWidget()
