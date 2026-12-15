@@ -55,6 +55,7 @@ struct BotsWidgetView: View {
             } else {
                 Text("Bottarna").font(.headline)
                 Text("Widgeten når inte appens mapp.").font(.footnote).foregroundStyle(.secondary)
+                Text(BotShelf.why).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }

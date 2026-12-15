@@ -11,11 +11,30 @@ struct ShelfBot: Codable, Equatable, Identifiable, Sendable {
 }
 
 enum BotShelf {
-    static let group = "group.se.butlern.app"
     static let kind = "se.butlern.widget.bots"
+
+    /// De delade mappar som installationen gav, enligt profilen i appen. Sideloadly lägger till kontots kod i namnen.
+    static let groups: [String]? = {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+              let rights = plist["Entitlements"] as? [String: Any] else { return nil }
+        return rights["com.apple.security.application-groups"] as? [String] ?? []
+    }()
+
+    static var group: String { groups?.first { $0.hasPrefix("group.se.butlern") } ?? groups?.first ?? "group.se.butlern.app" }
 
     /// Mappen som appen och widgeten delar. Saknas den har telefonen inte gett appen någon delad mapp.
     static var folder: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) }
+
+    /// Varför widgeten inte når mappen, i ord.
+    static var why: String {
+        guard let groups else { return "Appen har ingen installationsprofil." }
+        if groups.isEmpty { return "Installationen gav ingen delad mapp." }
+        return "Telefonen öppnar inte den delade mappen."
+    }
     private static var file: URL? { folder?.appendingPathComponent("bottar.json") }
 
     /// Nil betyder att det inte finns någon delad mapp, en tom lista att appen inte har skrivit något än.
