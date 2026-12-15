@@ -233,6 +233,27 @@ import XCTest
         shot("23-borttagen")
     }
 
+    func testCouncilCanBeInvitedAndDismissedBeforeSending() {
+        app.launchArguments = ["-demo", "-lang", "-bottar", "-klockan", "18.6"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        app.buttons["Lägg till bild"].tap()
+        let invite = app.buttons["Hämta kavalleriet"]
+        XCTAssert(invite.waitForExistence(timeout: 4))
+        invite.tap()
+        let cancel = app.buttons["Ta bort samarbetet"]
+        XCTAssert(cancel.waitForExistence(timeout: 4))
+        shot("55-kavalleriet")
+        app.buttons["Lägg till bild"].tap()
+        app.buttons["Ändra samarbete"].tap()
+        XCTAssert(app.buttons["Klar"].waitForExistence(timeout: 4))
+        shot("56-samarbeta")
+        app.buttons["Klar"].tap()
+        cancel.tap()
+        XCTAssert(cancel.waitForNonExistence(timeout: 4))
+        XCTAssert(last.exists)
+    }
+
     func testLevelsShowOnlyWithTheKeyboard() {
         app.launchArguments = ["-demo", "-lang", "-klockan", "18.6"]
         app.launch()

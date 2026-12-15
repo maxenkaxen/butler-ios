@@ -79,6 +79,15 @@ struct CodeView: View {
                     .padding(.bottom, 48)
                 }
             }
+            .background {
+                if let p = workspace.selected, p.running, !p.helpers.isEmpty {
+                    let lights = p.stage == .consulting ? p.helpers : (p.contributors ?? [])
+                    CouncilStars(count: 1 + lights.count, handoff: p.stage == .writing && !lights.isEmpty)
+                        .frame(maxWidth: 350, maxHeight: 230)
+                        .blendMode(.plusLighter)
+                        .allowsHitTesting(false)
+                }
+            }
             .defaultScrollAnchor(workspace.selected == nil ? .top : .bottom)
             .scrollDismissesKeyboard(.interactively)
             .simultaneousGesture(TapGesture().onEnded { writing = false })
@@ -314,7 +323,7 @@ struct CodeView: View {
         return LazyVStack(alignment: .leading, spacing: 18) {
             ForEach(Array(turns.enumerated()), id: \.offset) { index, turn in
                 let showLive = canRunLive && index == turns.count - 1 && !turn.answer.isEmpty
-                CodeExchange(index: index, turn: turn, server: chat.server, onLive: showLive ? {
+                CodeExchange(index: index, turn: turn, previous: project.previousPreview(for: index), server: chat.server, onLive: showLive ? {
                     Haptics.tap()
                     livePreview = LiveProject(project)
                 } : nil) {
@@ -422,9 +431,11 @@ private struct ProjectArchive: FileDocument {
 private struct CodeExchange: View {
     let index: Int
     let turn: CodeTurn
+    let previous: CodePreview?
     let server: Server?
     let onLive: (() -> Void)?
     let reuse: () -> Void
+    @State private var comparing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -446,7 +457,16 @@ private struct CodeExchange: View {
                     if let preview = turn.preview {
                         PhotoPile(photos: [Photo(file: preview.file)], server: server, portrait: preview.mobile == true)
                             .id(preview.file)
-                        if preview.sketch {
+                        if let previous {
+                        Button { comparing = true } label: {
+                            Label("Jämför", systemImage: "rectangle.split.2x1").font(.footnote.weight(.medium))
+                        }
+                        .accessibilityLabel("Jämför med föregående bild")
+                        .fullScreenCover(isPresented: $comparing) {
+                            DesignComparison(before: previous, after: preview, server: server)
+                        }
+                    }
+                    if preview.sketch {
                             Text("Skiss").font(.footnote.weight(.medium))
                         }
                     } else if turn.noPreview == true {

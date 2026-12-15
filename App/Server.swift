@@ -98,6 +98,7 @@ struct ChatThread: Decodable, Identifiable, Equatable {
     let unread: Int
     let turn: String?
     let doing: String?
+    var meeting: CouncilMeeting? = nil
     var pinned: Bool? = nil
     var last: String? = nil
 
@@ -111,6 +112,7 @@ struct Status: Decodable, Equatable {
     let unread: Int
     let turn: String?
     let doing: String?
+    var meeting: CouncilMeeting? = nil
 }
 
 struct ServerEvent: Decodable {
@@ -118,6 +120,7 @@ struct ServerEvent: Decodable {
     let bot: String?
     let turn: String?
     let doing: String?
+    var meeting: CouncilMeeting? = nil
     let text: String?
     let message: Message?
     let id: Int?
@@ -202,8 +205,15 @@ struct Server: Codable, Equatable {
         return try await get("/api/bots/\(chat)/messages?limit=\(limit)\(boundary)")
     }
     /// Märket gör att servern känner igen meddelandet om det skickas en gång till för att nätet dog.
-    func send(_ text: String, files: [String] = [], key: String, to chat: String) async throws {
-        try await load("POST", "/api/bots/\(chat)/messages", ["text": text, "files": files, "key": key])
+    func send(_ text: String, files: [String] = [], key: String, to chat: String, invite: CouncilInvite? = nil) async throws {
+        var body: [String: Any] = ["text": text, "files": files, "key": key]
+        if let invite { body["invite"] = invite.body }
+        let action = invite == nil ? "messages" : "council"
+        try await load("POST", "/api/bots/\(chat)/\(action)", body)
+    }
+
+    func stopCouncil(_ chat: String) async throws {
+        try await load("POST", "/api/bots/\(chat)/stop-council", [:])
     }
 
     /// Laddar upp en bild och ger namnet den fick.
@@ -255,10 +265,12 @@ struct Server: Codable, Equatable {
         let trimmed = reply.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed
     }
-    func create(_ level: ChatLevel, text: String, files: [String] = [], key: String, opener: String? = nil) async throws -> ChatThread {
+    func create(_ level: ChatLevel, text: String, files: [String] = [], key: String, opener: String? = nil, invite: CouncilInvite? = nil) async throws -> ChatThread {
         var body: [String: Any] = ["level": level.rawValue, "text": text, "files": files, "key": key]
         if let opener, !opener.isEmpty { body["opener"] = opener }
-        return try JSONDecoder().decode(ChatThread.self, from: await load("POST", "/api/threads", body))
+        if let invite { body["invite"] = invite.body }
+        let path = invite == nil ? "/api/threads" : "/api/threads/council/new"
+        return try JSONDecoder().decode(ChatThread.self, from: await load("POST", path, body))
     }
     func rename(_ thread: String, to title: String) async throws { try await load("PATCH", "/api/threads/\(thread)", ["title": title]) }
     func setLevel(_ thread: String, _ level: ChatLevel) async throws -> ChatThread {

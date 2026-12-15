@@ -71,6 +71,7 @@ struct BotProfile: Decodable, Identifiable, Equatable {
     var state: String? = nil
     var turn: String? = nil
     var doing: String? = nil
+    var meeting: CouncilMeeting? = nil
     var unread: Int? = nil
     var last: BotLast? = nil
 

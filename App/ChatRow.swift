@@ -6,6 +6,7 @@ struct ChatRow: Identifiable, Equatable {
     enum Delivery { case sent, sending, failed }
     let id: String
     var message: Message
+    var invite: CouncilInvite?
     var delivery: Delivery = .sent
     /// Bilderna som Max valde på telefonen. De visas härifrån även när servern har fått dem.
     var picked: [Photo] = []

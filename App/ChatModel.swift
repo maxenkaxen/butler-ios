@@ -28,7 +28,8 @@ final class ChatDraft {
     var photos: [Photo] = []
     var importing = false
     var dictating = false
-    var hasContent: Bool { !text.isEmpty || !photos.isEmpty || importing || dictating }
+    var invite = CouncilInvite()
+    var hasContent: Bool { !text.isEmpty || !photos.isEmpty || importing || dictating || invite.active }
 
     func append(_ words: String) {
         text += (text.isEmpty || text.last?.isWhitespace == true ? "" : " ") + words
@@ -142,14 +143,33 @@ final class ChatModel {
         didSet { if bots != oldValue { shelve() } }
     }
 
-    /// Ger widgeten bottarnas namn, form och senaste rad.
+    /// Ger widgeten bottarnas namn, form och olästmarkering.
     private func shelve() {
         let shelf = bots.filter { !$0.isMainButler }.map {
-            ShelfBot(id: $0.id, name: $0.name, shape: $0.shape, news: $0.unreadCount > 0,
-                     line: $0.last.map { String($0.text.prefix(120)) })
+            ShelfBot(id: $0.id, name: $0.name, shape: $0.botShape.rawValue, news: $0.unreadCount > 0)
         }
-        if BotShelf.save(shelf) { WidgetCenter.shared.reloadTimelines(ofKind: BotShelf.kind) }
+        if !demo && BotShelf.save(shelf) { WidgetCenter.shared.reloadTimelines(ofKind: BotShelf.kind) }
     }
+    private(set) var meetings: [String: CouncilMeeting] = [:]
+    private var meetingVersion = 0
+    var meeting: CouncilMeeting? { open.flatMap { meetings[$0] } }
+    var beachMeetings: [BeachMeeting] {
+        meetings.keys.sorted().compactMap { id in
+            guard let meeting = meetings[id] else { return nil }
+            let ids = meeting.members.compactMap(\.bot)
+            guard ids.count >= 2 else { return nil }
+            return BeachMeeting(id: id, bots: ids, meeting: meeting)
+        }
+    }
+
+    func stopCouncil(_ id: String) {
+        guard let server, meetings[id] != nil else { return }
+        Task {
+            do { try await server.stopCouncil(id) }
+            catch { show(error) }
+        }
+    }
+
     var editingBot: BotProfile?
     /// Boten vars uppdrag visas.
     var dutiesOf: BotProfile?
@@ -314,6 +334,10 @@ final class ChatModel {
             menuOpen = false
             showOngoing = false
             select(.chat)
+        case "beach":
+            menuOpen = false
+            showOngoing = false
+            backToBots()
         case "voice":
             menuOpen = false
             showOngoing = false
@@ -411,14 +435,21 @@ final class ChatModel {
 
     func reloadMenu() async {
         guard let server else { return }
+        let version = meetingVersion
         async let incoming = server.threads()
         if let fetchedBots = try? await server.bots(), !Task.isCancelled, self.server == server {
             bots = fetchedBots
+            if version == meetingVersion { for bot in bots { meetings[bot.id] = bot.meeting } }
         }
         do {
             let list = try await incoming
             guard !Task.isCancelled, self.server == server else { return }
             threads = list
+            if version == meetingVersion {
+                for thread in list { meetings[thread.id] = thread.meeting }
+                let known = Set(list.map(\.id) + bots.map(\.id))
+                meetings = meetings.filter { known.contains($0.key) }
+            }
             threadsReady = true
         } catch ServerError.missing { if self.server == server { threadsReady = false } } catch {}
     }
@@ -433,6 +464,12 @@ final class ChatModel {
     }
 
     func handle(_ event: ServerEvent) {
+        if event.type == "meeting", let id = event.bot {
+            meetingVersion += 1
+            meetings[id] = event.meeting
+            if id == open, let meeting = event.meeting, working { doing = meeting.current }
+            return
+        }
         if event.type == "routines" { routineVersion += 1; return }
         if event.type == "mood", let bot = event.bot, let mood = event.mood {
             botMoods[bot] = mood
@@ -854,14 +891,18 @@ final class ChatModel {
             target.append(words)
             return false
         }
-        send(words, spoken: spoken)
+        send(words, spoken: spoken, invite: target.invite)
         return true
     }
 
-    func send(_ text: String, photos: [Photo] = [], spoken: CGRect? = nil) {
+    func send(_ text: String, photos: [Photo] = [], spoken: CGRect? = nil, invite: CouncilInvite = CouncilInvite()) {
         guard demo || !busy else { return }
         if !demo { LocalAlerts.prepare() }
-        let row = ChatRow(draft: text, picked: photos)
+        var row = ChatRow(draft: text, picked: photos)
+        if invite.active {
+            row.invite = invite
+            draft.invite = CouncilInvite()
+        }
         flying = row.id
         self.spoken = spoken
         rows.append(row)
@@ -899,7 +940,7 @@ final class ChatModel {
                     change(row.id) { $0.picked[index].file = file }
                 }
                 if let chat {
-                    try await server.send(row.message.text, files: files, key: row.id, to: chat)
+                    try await server.send(row.message.text, files: files, key: row.id, to: chat, invite: row.invite)
                     if !visible, self.server == server { AnswerWaiter.shared.wait(for: target(chat), on: server) }
                     // Servern kan redan ha tagit emot meddelandet när liveflödet tappar kontakten.
                     if draft === original, rows.contains(where: { $0.id == row.id && $0.delivery == .sending }) {
@@ -909,7 +950,7 @@ final class ChatModel {
                         }
                     }
                 } else {
-                    let thread = try await server.create(choice, text: row.message.text, files: files, key: row.id, opener: openerText)
+                    let thread = try await server.create(choice, text: row.message.text, files: files, key: row.id, opener: openerText, invite: row.invite)
                     guard self.server == server else { return }
                     if !visible { AnswerWaiter.shared.wait(for: ReplyTarget(chat: thread.id), on: server) }
                     errand.end()
@@ -940,7 +981,10 @@ final class ChatModel {
                 guard self.server == server else { return }
                 if draft === original { creating = false }
                 change(row.id) { if $0.delivery == .sending { $0.delivery = .failed } }
-                if draft === original { show(error) }
+                if draft === original {
+                    if case ServerError.missing = error, row.invite != nil { problem = "Samarbete kräver en nyare version av Butlern." }
+                    else { show(error) }
+                }
             }
         }
     }
@@ -1064,7 +1108,10 @@ final class ChatModel {
         creatingBot = false
         threads = []
         bots = []
+        if !demo, BotShelf.save([]) { WidgetCenter.shared.reloadTimelines(ofKind: BotShelf.kind) }
         botMoods = [:]
+        meetings = [:]
+        meetingVersion += 1
         editingBot = nil
         dutiesOf = nil
         landing = nil

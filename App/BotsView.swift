@@ -4,6 +4,8 @@ import SwiftUI
 /// Håll in ett moln för att ordna det.
 struct BotsView: View {
     let chat: ChatModel
+    @State private var openedMeeting: BeachMeeting?
+    @State private var copied = false
     @State private var deleting: BotProfile?
     @State private var resetting: BotProfile?
     @Environment(\.accessibilityReduceMotion) private var still
@@ -21,6 +23,11 @@ struct BotsView: View {
                 } else {
                     let places = Array(zip(chat.companions, Beach.spots(chat.companions.count, in: size)))
                     ForEach(places, id: \.0.id) { bot, spot in cloud(bot, at: spot) }
+                    ForEach(chat.beachMeetings) { meeting in
+                        BeachPost(meeting: meeting, bots: chat.companions, size: size) {
+                            openedMeeting = meeting
+                        }
+                    }
                     if let speaker, let words = speaker.news, let spot = places.first(where: { $0.0.id == speaker.id })?.1 {
                         bubble(words, from: speaker, at: spot, in: size)
                     }
@@ -42,6 +49,14 @@ struct BotsView: View {
         .task { if chat.companions.isEmpty { await chat.reloadMenu() } }
         // Uppdragen behövs för att kunna säga vad som försvinner med en bot.
         .task(id: chat.routineVersion) { await chat.routines.load(from: chat.server) }
+        .sheet(item: $openedMeeting) { meeting in
+            MeetingSheet(chat: chat, id: meeting.id)
+        }
+        .alert("Genvägar kopierade", isPresented: $copied) {
+            Button("OK") {}
+        } message: {
+            Text("Håll in widgeten Bottarna på hemskärmen, välj Redigera widget och klistra in genvägarna. De används bara om synken saknas. Kopiera igen om du byter bottar.")
+        }
         .alert("Rensa samtalet?", isPresented: Binding { resetting != nil } set: { if !$0 { resetting = nil } }, presenting: resetting) { bot in
             Button("Avbryt", role: .cancel) {}
             Button("Rensa", role: .destructive) { chat.resetBot(bot) }
@@ -91,6 +106,13 @@ struct BotsView: View {
         .accessibilityValue(bot.unreadCount > 0 ? "Har något nytt" : bot.stateName == "sleep" ? "Sover" : bot.stateName == "dots" || bot.stateName == "work" ? "Jobbar" : "")
         .contextMenu {
             Button("Se uppdrag", systemImage: "list.bullet") { chat.dutiesOf = bot }
+            Button("Kopiera genvägar till widgeten", systemImage: "square.on.square") {
+                let order = [bot] + chat.companions.filter { $0.id != bot.id }
+                let list = order.map { ShelfBot(id: $0.id, name: "", shape: $0.botShape.rawValue, news: false) }
+                UIPasteboard.general.setItems([["public.utf8-plain-text": BotShelf.shortcuts(list)]],
+                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+                copied = true
+            }
             Button("Ändra", systemImage: "slider.horizontal.3") { chat.editingBot = bot }
             Button("Rensa chatt", systemImage: "arrow.counterclockwise") { resetting = bot }
             Button("Ta bort", systemImage: "trash", role: .destructive) { deleting = bot }
@@ -365,5 +387,36 @@ struct SandPatch: View {
             .init(color: mix((0.93, 0.79, 0.63), (0.27, 0.27, 0.37)), location: 0.42),
             .init(color: mix((0.88, 0.72, 0.55), (0.23, 0.23, 0.32)), location: 1),
         ], startPoint: .top, endPoint: .bottom)
+    }
+}
+
+private struct BeachPost: View {
+    let meeting: BeachMeeting
+    let bots: [BotProfile]
+    let size: CGSize
+    let open: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        let sites = Beach.spots(bots.count, in: size)
+        let pair = meeting.bots.compactMap { id in bots.firstIndex { $0.id == id } }
+        if pair.count >= 2 {
+            let from = sites[pair[0]], to = sites[pair[1]]
+            let returning = meeting.meeting.current == "Sammanställer"
+            TimelineView(.animation(minimumInterval: 1.0 / 20, paused: still)) { tick in
+                let t = tick.date.timeIntervalSinceReferenceDate
+                let part = still ? 0.5 : 0.5 + 0.16 * sin(t * 1.7)
+                let f = returning ? 1 - part : part
+                let x = from.x * (1-f) + to.x * f
+                let y = (from.foot - from.half) * (1-f) + (to.foot - to.half) * f
+                Button(action: open) {
+                    Image(systemName: returning ? "envelope.fill" : "ellipsis.bubble.fill")
+                        .font(.title3).foregroundStyle(.white).shadow(radius: 3)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Visa samarbetet")
+                .position(x: x, y: y - 25)
+            }
+        }
     }
 }

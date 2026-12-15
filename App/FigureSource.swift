@@ -99,6 +99,13 @@ fragment float4 shadow(Spot in [[stage_in]], constant Stage &stage [[buffer(0)]]
     float a = f.B.w * f.S.x * clamp(0.78 * contact + 0.46 * cast * (1.0 - night * 0.45), 0.0, 1.0) * rim.x * rim.y;
     float3 tone = mix(float3(0.10, 0.02, 0.0), float3(0.0, 0.01, 0.06), night);
     float thick = mix(0.66, 0.78, night);
+    if (f.S.w > 0.005) {
+        float t = fract(stage.light.z * 0.78);
+        float height = 4.0 * t * (1.0 - t);
+        float2 delta = in.q - float2(0.84 + 0.07 * sin(stage.light.z), 0.15);
+        delta /= float2(0.24, 0.075) * (1.0 + 0.65 * height);
+        a = max(a, f.S.w * f.B.w * (0.66 - height * 0.51) * exp(-dot(delta, delta)));
+    }
     return float4(tone * a * (1.0 - thick) * 2.0, a * thick);
 }
 
@@ -147,6 +154,7 @@ fragment float4 cloud(Spot in [[stage_in]], constant Stage &stage [[buffer(0)]],
     float mask = 1.0 - smoothstep(-fine, fine, eye);
     if (dog) mask = max(mask, 1.0 - smoothstep(-0.018, 0.018, oval(face.xy - float2(0, -0.30), float2(0.105, 0.07))));
     float3 ink = mix(float3(0.085, 0.085, 0.115), float3(0.045, 0.048, 0.07), 1.0 - smoothstep(-0.06, 0.0, eye));
+    mask *= smoothstep(-0.02, 0.18, face.z);
     acc = mix(acc, ink * al, mask * 0.97);
     float shown = min(1.0, al * 1.03) * f.B.w;
     float3 c = saturate(acc / max(al, 0.001)) * shown;
@@ -155,6 +163,37 @@ fragment float4 cloud(Spot in [[stage_in]], constant Stage &stage [[buffer(0)]],
         float2 g = q - float2(0.02, 0.80);
         float edge = smoothstep(0.0, 0.3, 1.55 - abs(q.x)) * smoothstep(0.0, 0.3, 2.1 - q.y);
         c += float3(1.0, 0.62, 0.28) * night * 0.26 * exp(-dot(g, g) * 3.2) * f.B.w * edge;
+    }
+    // En liten öppen molnbok med blå pärmar, solbelysta sidor och ett blad som vänder.
+    if (f.S.z > 0.005) {
+        float2 b = spun(q - float2(0, -0.65 + 0.022 * sin(time * 1.6)), 0.045 * sin(time));
+        float w = abs(b.x);
+        b.y -= w * (0.32 - 0.20 * w);
+        float cover = max(w - 0.63, abs(b.y + 0.022) - 0.255);
+        float edge = 0.025 * sin(w * 31.0);
+        float paper = max(w - 0.575, abs(b.y - 0.03) - 0.215 - edge);
+        float3 tint = mix(float3(1.0, 0.95, 0.81), float3(0.61, 0.68, 0.86), night);
+        float3 pages = tint * (0.81 + 0.19 * smoothstep(0.0, 0.25, w));
+        float flip = smoothstep(0.80, 1.0, fract(time * 0.18 + f.S.y));
+        pages *= 1.0 - 0.18 * exp(-abs(b.x - 0.58 * cos(flip * 3.14159)) * 27.0);
+        float3 book = mix(float3(0.14, 0.27, 0.46), pages, 1.0 - smoothstep(-fine, fine, paper));
+        float a = f.B.w * f.S.z * (1.0 - smoothstep(-fine, fine, min(cover, paper)));
+        c = mix(c, book, a);
+        shown += a * (1.0 - shown);
+    }
+    if (f.S.w > 0.005) {
+        float phase = fract(time * 0.78);
+        float bounce = 4.0 * phase * (1.0 - phase);
+        float2 ball = q - float2(0.84 + 0.07 * sin(time), -0.60 + bounce * 1.08);
+        float squash = 0.10 * (1.0 - smoothstep(0.0, 0.08, bounce));
+        ball *= float2(1.0 - squash, 1.0 + squash);
+        float radius = length(ball);
+        float a = f.B.w * f.S.w * (1.0 - smoothstep(0.225 - fine, 0.225 + fine, radius));
+        float stripe = abs(spun(ball, time * 1.7).x);
+        float3 color = mix(float3(0.99, 0.44, 0.24), float3(1.0, 0.96, 0.89), smoothstep(0.07, 0.09, stripe));
+        color *= (1.0 - 0.32 * night) * (1.05 - 1.7 * length(ball - float2(-0.075, 0.09)));
+        c = mix(c, color, a);
+        shown += a * (1.0 - shown);
     }
     return float4(c, shown);
 }

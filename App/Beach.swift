@@ -53,14 +53,26 @@ enum Beach {
     }
 
     /// Alla figurer för sidan Bottar: på sina platser, eller en av dem överst i sin chatt.
-    static func figures(_ bots: [BotProfile], talking: String?, expression: (BotProfile) -> BotExpression, keyboard: Bool, size: CGSize, top: CGFloat) -> [BotFigure] {
+    static func figures(_ bots: [BotProfile], talking: String?, expression: (BotProfile) -> BotExpression, keyboard: Bool, size: CGSize, top: CGFloat, meetings: [BeachMeeting] = []) -> [BotFigure] {
         if bots.isEmpty {
             return talking == nil ? [BotFigure(id: "ny", shape: .cloud, expression: .happy, x: size.width / 2, foot: size.height * 0.78, half: 72 * size.width / 402)] : []
         }
         let header = Header.of(keyboard: keyboard)
-        return zip(bots, spots(bots.count, in: size)).map { bot, spot in
+        let sites = spots(bots.count, in: size)
+        return zip(bots, sites).enumerated().map { index, pair in
+            let (bot, spot) = pair
             var figure = BotFigure(id: bot.id, shape: bot.botShape, expression: expression(bot), x: spot.x, foot: spot.foot, half: spot.half)
-            guard let talking else { return figure }
+            guard let talking else {
+                if let meeting = meetings.first(where: { $0.bots.contains(bot.id) }),
+                   let peer = bots.firstIndex(where: { $0.id != bot.id && meeting.bots.contains($0.id) }) {
+                    let dx = sites[peer].x - spot.x
+                    figure.x += max(-8, min(8, dx * 0.06))
+                    figure.partner = dx < 0 ? -1 : 1
+                } else if bot.unreadCount == 0 && bot.stateName == "idle" {
+                    figure.seat = index
+                }
+                return figure
+            }
             figure.shade = 0.35
             if bot.id == talking {
                 figure.x = size.width / 2

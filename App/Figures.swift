@@ -16,6 +16,8 @@ struct BotFigure: Identifiable, Equatable {
     var shade: Float = 1
     /// Ett litet hopp varje gång värdet ändras.
     var hops = 0
+    var seat: Int?
+    var partner: Double?
 }
 
 extension BotShape {
@@ -75,6 +77,8 @@ struct FigureMotion {
     private(set) var tilt = 0.0
     private(set) var breath = 0.0
     private(set) var wink = 0.0
+    private(set) var book = 0.0
+    private(set) var ball = 0.0
     private var aim: SIMD2<Double>
     private var rise = 0.0
     private var give = 0.0
@@ -128,7 +132,9 @@ struct FigureMotion {
         smile = Self.smile(figure.expression)
         open = Self.openness(figure.expression)
         wink = figure.expression == .wink ? 1 : 0
-        gaze = SIMD2(figure.shape.build.home)
+        book = figure.seat == 0 && figure.partner == nil ? 1 : 0
+        ball = 0
+        gaze = book > 0 ? SIMD2(0, -0.19) : SIMD2(figure.shape.build.home)
         (lift, squash, tilt, breath) = (0, 0, 0, 0)
         hops = figure.hops
     }
@@ -159,18 +165,45 @@ struct FigureMotion {
             aim = Bool.random() ? home : SIMD2(.random(in: -0.5...0.5) * wide, .random(in: -0.26...0.16))
             if figure.expression == .notify, lift == 0, .random(in: 0...1) < 0.35 { rise = 1.7 }
         }
-        let target: SIMD2<Double> = switch figure.expression {
+        var target: SIMD2<Double> = switch figure.expression {
         case .sleep: [0.12, 0.16]
         case .thinking: [sin(time * 1.1 + beat) * 0.34, 0.20]
         case .sad: [home.x, -0.24]
         default: aim
         }
-        gaze.x = Self.near(gaze.x, target.x, 6, dt)
+        // Var sitt tempo. En riktig händelse avbryter alltid leken.
+        var reading = false, playing = false, napping = false
+        if let direction = figure.partner {
+            target = [direction * 0.64, 0.04]
+        } else if let seat = figure.seat, figure.expression == .idle || figure.expression == .happy {
+            let t = time + beat * 3
+            let cycle = t.truncatingRemainder(dividingBy: 36 + beat)
+            if cycle < 26 {
+                switch seat % 6 {
+                case 0:
+                    reading = true
+                    target = [sin(t * 1.8) * 0.14, -0.19]
+                case 1:
+                    target = [2.78 + sin(t * 0.3) * 0.15, 0.08]
+                case 2:
+                    playing = true
+                    let phase = (time * 0.78).truncatingRemainder(dividingBy: 1)
+                    let bounce = 4 * phase * (1 - phase)
+                    target = [0.42, -0.14 + bounce * 0.29]
+                case 3: napping = cycle < 18
+                case 4: target = [-0.48, 0.12 + sin(t * 0.4) * 0.08]
+                default: target = [0.14 * sin(t), 0.29]
+                }
+            }
+        }
+        book = Self.near(book, reading ? 1 : 0, 7, dt)
+        ball = Self.near(ball, playing ? 1 : 0, 7, dt)
+        gaze.x = Self.near(gaze.x, target.x, abs(target.x - gaze.x) > 1 ? 2 : 6, dt)
         gaze.y = Self.near(gaze.y, target.y, 6, dt)
 
         // Den som har något nytt tittar ibland upp med öppna ögon.
         let smiling = figure.expression == .notify && sin(time / 1.9 + beat) < -0.25 ? 0 : Self.smile(figure.expression)
-        smile = Self.near(smile, smiling, 11, dt)
+        smile = Self.near(smile, napping ? -1 : (reading || playing ? 0 : smiling), 11, dt)
         wink = Self.near(wink, figure.expression == .wink ? 1 : 0, 11, dt)
 
         if lift > 0 || rise > 0 {
@@ -185,7 +218,7 @@ struct FigureMotion {
         give += (-190 * squash - 13 * give) * dt
         squash += give * dt
         breath = sin(time / 0.9 + beat) * 0.020
-        tilt = sin(time / (1.5 + beat * 0.12) + beat * 2) * 0.028 - gaze.x * 0.06
+        tilt = sin(time / (1.5 + beat * 0.12) + beat * 2) * 0.028 - sin(gaze.x) * 0.06
     }
 
     /// Sant när figuren flyttar, hoppar eller tonar in. Då ritas den i full fart.
@@ -202,7 +235,7 @@ struct FigureMotion {
             SIMD4(Float(x), Float(foot + half * 0.07), Float(half), Float(seen)),
             SIMD4(Float(smile), Float(open), Float(gaze.x), Float(gaze.y)),
             SIMD4(Float(lift * 0.5), Float(squash * 0.5 + breath), Float(tilt * 0.7), Float(wink)),
-            SIMD4(Float(shade), Float(beat), 0, 0),
+            SIMD4(Float(shade), Float(beat), Float(book), Float(ball)),
         ]
         row += build.balls
         row += Array(repeating: .zero, count: 7 - build.balls.count)
@@ -336,7 +369,7 @@ final class FigureRenderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let dt = min(0.05, max(0, now - previous))
         previous = now
-        let data = values(at: now, dt)
+        let data = values(at: now - began, dt)
         let light = Daylight.at(Daylight.hour())
         let stage = [SIMD4(Float(size.width), Float(size.height), 0, 0),
                      SIMD4(light.night, light.glow, Float(frozen ? 40 : now - began), Float(size.width / view.drawableSize.width))]

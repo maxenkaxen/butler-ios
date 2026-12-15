@@ -81,8 +81,20 @@ struct CodeProject: Decodable, Identifiable, Equatable {
     // Översikten saknar filinnehåll och historik.
     var files: [CodeFile]?
     var history: [CodeTurn]?
+    var contributors: [String]?
     var canUndo: Bool?
     var issue: String?
+
+    /// Senaste tidigare bild i samma format. Skisser och körbara vyer jämförs var för sig.
+    func previousPreview(for index: Int) -> CodePreview? {
+        guard let history, history.indices.contains(index), let current = history[index].preview,
+              history[index].outcome != "undone" else { return nil }
+        for earlier in history.prefix(index).reversed() where earlier.outcome != "undone" {
+            if let other = earlier.preview, other.file != current.file, other.sketch == current.sketch,
+               (other.mobile == true) == (current.mobile == true) { return other }
+        }
+        return nil
+    }
 
     var team: CodeTeam { CodeTeam(title: title, lead: lead, helpers: helpers) }
     var running: Bool { stage == .consulting || stage == .writing }

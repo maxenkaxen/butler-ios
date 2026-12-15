@@ -8,6 +8,8 @@ struct ChatView: View {
     let keyboard: Bool
     var keyboardLift: CGFloat = 0
     private let voice = Voice.shared
+    @State private var inviteSheet = false
+    @State private var showingMeeting = false
     @State private var importTarget: ChatDraft?
     @State private var picking = false
     @State private var picked: [PhotosPickerItem] = []
@@ -74,6 +76,12 @@ struct ChatView: View {
 
     var body: some View {
         conversationStage
+            .sheet(isPresented: $inviteSheet) {
+                InviteSheet(chat: chat, draft: chat.draft, choice: chat.draft.invite)
+            }
+            .sheet(isPresented: $showingMeeting) {
+                if let id = chat.open { MeetingSheet(chat: chat, id: id) }
+            }
             .sheet(isPresented: Binding<Bool>(get: { chat.creatingBot }, set: { chat.creatingBot = $0 })) {
                 BotEditorSheet(chat: chat, existing: nil)
             }
@@ -177,7 +185,7 @@ struct ChatView: View {
             let top = area.safeAreaInsets.top
             let size = CGSize(width: area.size.width, height: area.size.height + top + area.safeAreaInsets.bottom)
             FigureStage(figures: Beach.figures(
-                chat.companions, talking: chat.botThread ? chat.open : nil, expression: { chat.expression(of: $0) }, keyboard: keyboard, size: size, top: top))
+                chat.companions, talking: chat.botThread ? chat.open : nil, expression: { chat.expression(of: $0) }, keyboard: keyboard, size: size, top: top, meetings: chat.beachMeetings))
                 .frame(width: size.width, height: size.height)
                 .offset(x: screenDrag, y: -top)
         }
@@ -339,9 +347,45 @@ struct ChatView: View {
     }
 
     private var workRow: some View {
-        WorkLine(flock: flock, width: width, text: chat.doing)
+        Group {
+            if let meeting = chat.meeting {
+                Button { showingMeeting = true } label: {
+                    HStack(spacing: 10) {
+                        CouncilStars(count: meeting.members.count, handoff: meeting.current == "Sammanställer")
+                            .frame(width: 76, height: 40)
+                        Text(meeting.current).font(.system(.subheadline, design: .serif))
+                    }.foregroundStyle(.white).contentShape(Rectangle())
+                }.buttonStyle(Press()).accessibilityHint("Visa deltagarna eller stoppa samarbetet")
+            } else {
+                WorkLine(flock: flock, width: width, text: chat.doing)
+            }
+        }
             // Bubblan ovanför hinner glida undan innan flocken syns.
             .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.3).delay(0.3)), removal: .identity))
+    }
+
+    @ViewBuilder private func moreActions(_ draft: ChatDraft) -> some View {
+        Button(draft.invite.active ? "Ändra samarbete" : "Hämta kavalleriet", systemImage: "sparkles") {
+            if !draft.invite.active { draft.invite.cavalry = true }
+            else { inviteSheet = true }
+        }.disabled(!photos.isEmpty || draft.importing)
+        if chat.companions.contains(where: { $0.id != chat.open }) {
+            Button("Bjud in bottar", systemImage: "person.2") { inviteSheet = true }
+                .disabled(!photos.isEmpty || draft.importing)
+        }
+        if let bot = chat.activeBot {
+            Button("Se uppdrag", systemImage: "list.bullet") { chat.dutiesOf = bot }
+            Button("Ändra \(bot.name)", systemImage: "slider.horizontal.3") { chat.editingBot = bot }
+            Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
+        } else {
+            Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
+            Group {
+                if CameraPicker.exists { Button("Kamera", systemImage: "camera") { importTarget = draft; filming = true } }
+                Button("Bilder", systemImage: "photo.on.rectangle") { importTarget = draft; picking = true }
+                Button("Filer", systemImage: "folder") { importTarget = draft; importing = true }
+            }
+            .disabled(photos.count >= Self.most || draft.importing || draft.invite.active)
+        }
     }
 
     private var composer: some View {
@@ -354,8 +398,9 @@ struct ChatView: View {
                 } else if let problem = voice.problem ?? chat.problem {
                     Text(problem).font(.footnote).foregroundStyle(.white)
                 }
+                CollaborationChoice(chat: chat, draft: draft) { inviteSheet = true }
                 if draft.importing { ProgressView("Förbereder bilder").font(.footnote).tint(.white).foregroundStyle(.white) }
-                if chat.open == nil, chat.rows.isEmpty, !ready, !draft.importing { Suggestions { chat.send($0) }.transition(.opacity) }
+                if chat.open == nil, chat.rows.isEmpty, !ready, !draft.importing, !draft.invite.active { Suggestions { chat.send($0) }.transition(.opacity) }
                 if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in draft.photos.removeAll { $0.id == photo.id } } }
                 if keyboard, let level = chat.level { LevelRow(chosen: level) { chat.choose($0) }.transition(.opacity) }
             }
@@ -364,18 +409,14 @@ struct ChatView: View {
             Composer(draft: $draft.text, focus: $typing, prompt: chat.activeBot.map { "Skriv till \($0.name)" } ?? "Fråga vad som helst", identifier: "skriv",
                      addLabel: chat.activeBot == nil ? "Lägg till bild" : "Fler val", sendLabel: "Skicka", ready: ready || draft.importing, busy: chat.busy || draft.importing || excess > 0,
                      project: nil, destination: draft, measure: { field = $0 }, send: send) {
-                if let bot = chat.activeBot {
-                    Button("Se uppdrag", systemImage: "list.bullet") { chat.dutiesOf = bot }
-                    Button("Ändra \(bot.name)", systemImage: "slider.horizontal.3") { chat.editingBot = bot }
-                    Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
-                } else {
-                    Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
-                    Group {
-                        if CameraPicker.exists { Button("Kamera", systemImage: "camera") { importTarget = draft; filming = true } }
-                        Button("Bilder", systemImage: "photo.on.rectangle") { importTarget = draft; picking = true }
-                        Button("Filer", systemImage: "folder") { importTarget = draft; importing = true }
-                    }
-                    .disabled(photos.count >= Self.most || draft.importing)
+                moreActions(draft)
+            }
+            .overlay {
+                if draft.invite.active {
+                    Capsule().stroke(LinearGradient(colors: [.orange.opacity(0.65), .white, .cyan.opacity(0.65)],
+                                                   startPoint: .leading, endPoint: .trailing), lineWidth: 1.4)
+                        .shadow(color: .cyan.opacity(0.6), radius: 5)
+                        .allowsHitTesting(false)
                 }
             }
             .modifier(ComposerInsets(keyboard: keyboard, lift: keyboardLift))
@@ -423,7 +464,7 @@ struct ChatView: View {
 
     private func send() {
         guard !chat.busy, !chat.draft.importing, ready, text.utf16.count <= 8000 else { return }
-        chat.send(text, photos: photos)
+        chat.send(text, photos: photos, invite: chat.draft.invite)
         chat.draft.text = ""
         chat.draft.photos = []
     }
