@@ -60,6 +60,17 @@ final class ChatModel {
     private(set) var botThread = false
     private var returnChat: String?
     var creatingBot = false
+    var splash: Beach.Splash?
+
+    /// Första boten håller i samtalet. Bjud aldrig in andra till ett redan skrivet utkast.
+    func gather(_ party: Beach.Party) -> Bool {
+        guard party.ready, let host = party.ids.first,
+              party.ids.allSatisfy({ id in companions.contains { $0.id == id } }),
+              drafts[host]?.hasContent != true, !(open == host && draft.hasContent) else { return false }
+        go(host, asBot: true)
+        draft.invite = CouncilInvite(bots: Array(party.ids.dropFirst()))
+        return true
+    }
     var botDirectory: Bool { screen == .bots && !botThread }
     var conversation: Bool { screen == .chat || (screen == .bots && botThread) }
 
@@ -78,6 +89,18 @@ final class ChatModel {
         if botThread { go(returnChat) }
         screen = .bots
     }
+    var passage: Passage?
+
+    func insertPassage(_ text: String, into target: String?) -> Bool {
+        let before = target == open ? draft.text : drafts[target ?? ""]?.text ?? ""
+        let next = Passage.append(text, to: before)
+        guard next.utf16.count <= 8000 else { return false }
+        let isBot = companions.contains { $0.id == target }
+        go(target, asBot: isBot)
+        draft.text = next
+        return true
+    }
+
     var showOngoing = false
     let code = CodeWorkspace()
 
@@ -123,11 +146,18 @@ final class ChatModel {
     // Bakgrunder (himmel och hav + de fem städerna)
     private var backdrops: [String: Backdrop] = (UserDefaults.standard.dictionary(forKey: "städer") as? [String: String] ?? [:]).compactMapValues(Backdrop.init)
     private var nextBackdrop = Backdrop.sky
+    var outlook: Backdrop { self.open.map { backdrop(of: $0) } ?? nextBackdrop }
+    private(set) var chosenOutlook = false
+
+    func useOutlook(_ value: Backdrop) {
+        if let open { keep(value, for: open) }
+        else { nextBackdrop = value; chosenOutlook = true }
+    }
     func backdrop(of thread: String) -> Backdrop { backdrops[thread] ?? (bots.contains { $0.id == thread } ? .sky : Backdrop.of(thread)) }
     /// Bottarna bor på stranden. En bot som fått en stad som bakgrund visar den i stället.
     var onBeach: Bool { screen == .bots && (!botThread || city == nil) }
     /// Staden i den öppna chatten, eller nil när bakgrunden är himmel och hav.
-    var city: City? { (open.map(backdrop(of:)) ?? nextBackdrop).city }
+    var city: City? { outlook.city }
 
     /// Väljer den bakgrund som det var längst sedan Max fick, inklusive Himmel & hav.
     static func pickNextBackdrop(after recent: [Backdrop], excluding current: Backdrop? = nil) -> Backdrop {
@@ -152,7 +182,7 @@ final class ChatModel {
     }
     private(set) var meetings: [String: CouncilMeeting] = [:]
     private var meetingVersion = 0
-    var meeting: CouncilMeeting? { open.flatMap { meetings[$0] } }
+    var meeting: CouncilMeeting? { self.open.flatMap { meetings[$0] } }
     var beachMeetings: [BeachMeeting] {
         meetings.keys.sorted().compactMap { id in
             guard let meeting = meetings[id] else { return nil }
@@ -648,6 +678,7 @@ final class ChatModel {
             if !demo { fresh = .latest }
             // En ny chatt får bakgrunden (himmel & hav eller en stad) som det är längst sedan han fick.
             let recent = threads.map { backdrop(of: $0.id) }
+            chosenOutlook = false
             nextBackdrop = Self.pickNextBackdrop(after: recent, excluding: nextBackdrop)
             requestOpener()
         }
@@ -1098,6 +1129,10 @@ final class ChatModel {
         ongoing.clear()
         showOngoing = false
         code.clear()
+        chosenOutlook = false
+        nextBackdrop = .sky
+        splash = nil
+        passage = nil
         Pictures.shared.clear()
         Island.shared.clear()
         Voice.shared.cancel()

@@ -118,6 +118,15 @@ import XCTest
         print("MATT langt svar: \(answer.frame)")
         shot("11-langt-svar-klart")
         XCTAssert((60...140).contains(answer.frame.minY), "svaret börjar på \(answer.frame.minY)")
+        let fold = app.buttons["Fäll ihop"]
+        XCTAssert(fold.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !fold.isHittable { app.swipeUp() }
+        fold.tap()
+        let expand = app.buttons["Visa hela svaret"]
+        XCTAssert(expand.waitForExistence(timeout: 4))
+        shot("60-ihopfallt")
+        expand.tap()
+        XCTAssert(fold.waitForExistence(timeout: 4))
     }
 
     func testPicturesAndButtons() {
@@ -302,6 +311,24 @@ import XCTest
             XCTAssert(app.buttons["Nova"].waitForExistence(timeout: 4))
             sleep(3)
             shot("53-stranden-\(name)")
+            if name == "kvall" {
+                app.buttons["Samla bottar"].tap()
+                app.buttons["Nova"].tap()
+                app.buttons["Atlas"].tap()
+                XCTAssert(app.buttons["Prata tillsammans"].waitForExistence(timeout: 4))
+                shot("55-samla-bottar")
+                app.buttons["Avbryt val"].tap()
+                app.buttons["Kod"].tap()
+                XCTAssert(app.buttons["Min väderapp"].waitForExistence(timeout: 4))
+                shot("56-senaste-projekt")
+                app.buttons["Chatt"].tap()
+                let newChat = app.buttons["Ny chatt"].firstMatch
+                XCTAssert(newChat.waitForExistence(timeout: 4))
+                newChat.tap()
+                XCTAssert(app.buttons["Starta röstsamtal"].waitForExistence(timeout: 4))
+                XCTAssert(app.buttons["Fortsätt i Matteprovet"].exists)
+                shot("57-ny-chatt")
+            }
             if name == "dag" {
                 app.buttons["Ny bot"].tap()
                 sleep(2)
@@ -458,6 +485,40 @@ import XCTest
         XCTAssertFalse(app.buttons["Kopiera kod"].exists)
         XCTAssert(app.buttons["Kopiera"].exists)
         shot("29-enkel-text-och-lank")
+    }
+
+    func testBringAnswerToBotAndReturn() {
+        app.launchArguments = ["-demo", "-lang", "-bottar"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        app.buttons["Ta vidare"].tap()
+        let bot = app.buttons["Nova"]
+        XCTAssert(bot.waitForExistence(timeout: 4))
+        shot("58-ta-vidare")
+        bot.tap()
+        let back = app.buttons["Alla bottar"]
+        XCTAssert(back.waitForExistence(timeout: 4))
+        XCTAssertTrue((field.value as? String)?.contains("Sista svaret i chatten.") == true)
+        back.tap()
+        app.buttons["Chatt"].tap()
+        XCTAssert(last.waitForExistence(timeout: 4))
+    }
+
+    func testTeamFromBeach() {
+        app.launchArguments = ["-demo", "-lang", "-bottar"]
+        app.launch()
+        XCTAssert(last.waitForExistence(timeout: 8))
+        app.buttons["Bottar"].tap()
+        app.buttons["Samla bottar"].tap()
+        app.buttons["Nova"].tap()
+        XCTAssertFalse(app.buttons["Prata tillsammans"].exists)
+        app.buttons["Atlas"].tap()
+        app.buttons["Prata tillsammans"].tap()
+        XCTAssert(app.buttons["Ta bort samarbetet"].waitForExistence(timeout: 4))
+        XCTAssert(app.buttons["Nova, se uppdrag"].exists)
+        shot("59-grupp")
+        app.buttons["Ta bort samarbetet"].tap()
+        XCTAssertFalse(app.buttons["Ta bort samarbetet"].exists)
     }
 
     func testBotsAndSearch() {

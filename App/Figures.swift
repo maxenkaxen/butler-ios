@@ -18,6 +18,8 @@ struct BotFigure: Identifiable, Equatable {
     var hops = 0
     var seat: Int?
     var partner: Double?
+    var splash: Beach.Splash?
+    var whereToLook = 0.0
 }
 
 extension BotShape {
@@ -85,6 +87,8 @@ struct FigureMotion {
     private var blinkAt = -10.0
     private var nextBlink: Double
     private var nextGlance: Double
+    private var splashAt = -1.0
+    private var watchingUntil = -1.0
     private var hops: Int
     /// Skiljer figurerna åt så att de inte rör sig i kör.
     let beat: Double
@@ -173,8 +177,15 @@ struct FigureMotion {
         }
         // Var sitt tempo. En riktig händelse avbryter alltid leken.
         var reading = false, playing = false, napping = false
+        if let splash = figure.splash, splash.at != splashAt {
+            splashAt = splash.at
+            watchingUntil = time + 1.4 + beat * 0.18
+            if !asleep && abs(figure.whereToLook) < 0.29 { rise = 1.65 }
+        }
         if let direction = figure.partner {
             target = [direction * 0.64, 0.04]
+        } else if figure.splash != nil && time < watchingUntil {
+            target = [max(-0.74, min(0.74, figure.whereToLook)), 0.31]
         } else if let seat = figure.seat, figure.expression == .idle || figure.expression == .happy {
             let t = time + beat * 3
             let cycle = t.truncatingRemainder(dividingBy: 36 + beat)

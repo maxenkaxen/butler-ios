@@ -17,6 +17,7 @@ struct SkyScene: Equatable {
     var work = Galaxy.Work.none
     /// Sant när Butlern tänker i Chatt. Då andas horisonten med en varm glöd.
     var thinking = false
+    var splash: Beach.Splash?
 
     var shore: Double { place == .beach ? 1 - menu : 0 }
     var talk: Double { place == .beach && talking ? 1 - menu : 0 }
@@ -299,6 +300,11 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         values.horizon = SIMD4(light.horizon, 0)
         values.lit = SIMD4(light.lit, 0)
         values.shade = SIMD4(light.shade, 0)
+        if let splash = scene.splash, !still, now - splash.at < 2.4 {
+            values.horizon.w = Float(splash.x)
+            values.lit.w = Float(1 - splash.y)
+            values.shade.w = Float(max(0, now - splash.at))
+        }
         values.town = SIMD4(light.town, 0)
         values.life = Self.life(galaxy, shown: north * (1 - shore))
         return values

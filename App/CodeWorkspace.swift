@@ -96,6 +96,8 @@ struct CodeProject: Decodable, Identifiable, Equatable {
         return nil
     }
 
+    var recentTurn: CodeTurn? { history?.last { $0.outcome != "undone" } }
+
     var team: CodeTeam { CodeTeam(title: title, lead: lead, helpers: helpers) }
     var running: Bool { stage == .consulting || stage == .writing }
     var summary: CodeProject {
@@ -155,7 +157,7 @@ enum CodePanel: Identifiable {
     }
 }
 
-/// Kod har egna utkast och egen historik. Bara projektet som är öppet behöver hämtas i sin helhet.
+/// Kod har egna utkast och egen historik. Vi hämtar bara detaljer för öppna projekt och det senaste i översikten.
 @MainActor @Observable
 final class CodeWorkspace {
     private(set) var projects: [CodeProject]?
@@ -189,8 +191,12 @@ final class CodeWorkspace {
     }
     var problem: String?
     var search = ""
+    private var initialText = ""
     var panel: CodePanel? {
-        didSet { if panel != nil { problem = nil } }
+        didSet {
+            if panel != nil { problem = nil }
+            else { initialText = "" }
+        }
     }
 
     private var drafts: [String: String] = [:]
@@ -233,9 +239,10 @@ final class CodeWorkspace {
         needsReload = false
     }
 
-    func newProject() {
+    func newProject(with text: String = "") {
         guard !opening, !saving else { return }
         problem = nil
+        initialText = text
         panel = .team(nil)
     }
 
@@ -390,6 +397,10 @@ final class CodeWorkspace {
                 list.insert(server == nil ? result : result.summary, at: 0)
                 projects = list
                 selected = result
+                if project == nil, !initialText.isEmpty {
+                    drafts[result.id] = initialText
+                    initialText = ""
+                }
             } else if let project, action == "delete" {
                 projects?.removeAll { $0.id == project.id }
                 drafts[project.id] = nil

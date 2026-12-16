@@ -294,7 +294,24 @@ fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
     float2 u = float2(in.position.x / size.x, 1.0 - in.position.y / size.y);
     float shore = saturate(v.zenith.w);
     if (shore < 0.001) return weather(v, u, v.view.z);
-    float4 beach = strand(u, v.view.x / v.view.y, v.view.z, v.mood.x, v.mood.y, 0.60 - 0.04 * v.middle.w);
+    float aspect = v.view.x / v.view.y;
+    float level = 0.60 - 0.04 * v.middle.w;
+    float age = v.shade.w;
+    float2 sampleAt = u;
+    float glimmer = 0.0;
+    if (age > 0.0 && u.y < level && u.y > level - 0.20) {
+        float2 delta = (u - float2(v.horizon.w, v.lit.w)) * float2(aspect, 2.65);
+        float distanceFromTap = length(delta);
+        float behind = 0.146 * age - distanceFromTap;
+        float wave = ramp(-0.012, 0.005, behind) * (1.0 - ramp(0.0, 0.095, behind));
+        wave *= ramp(0.0, 0.022, level - u.y) * (1.0 - ramp(0.12 + u.x * 0.056, 0.15 + u.x * 0.05, level - u.y));
+        wave *= (1.0 - ramp(0.6, 2.4, age)) * ramp(0.0, 0.10, age);
+        float phase = behind * 225.0;
+        sampleAt += (delta / max(distanceFromTap, 0.008)) * float2(0.009, 0.003) * sin(phase) * wave;
+        glimmer = (0.28 * pow(max(0.0, cos(phase)), 4.0) - 0.072) * wave;
+    }
+    float4 beach = strand(sampleAt, aspect, v.view.z, v.mood.x, v.mood.y, level);
+    beach.rgb += float3(0.88, 0.97, 1.0) * glimmer;
     if (shore > 0.999) return beach;
     return mix(weather(v, u, v.view.z), beach, shore);
 }

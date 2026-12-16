@@ -2,6 +2,30 @@ import SwiftUI
 
 /// Var molnen ligger på sanden. Måtten är tagna från skissen, 402 gånger 874 punkter, och följer sedan skärmen.
 enum Beach {
+    struct Splash: Equatable {
+        let x, y: Double
+        let at: Double
+    }
+
+    struct Party: Equatable {
+        private(set) var choosing = false
+        private(set) var ids: [String] = []
+
+        mutating func begin() { choosing = true; ids = [] }
+        mutating func toggle(_ id: String) {
+            guard choosing else { return }
+            if ids.contains(id) { ids.removeAll { $0 == id } }
+            else if ids.count < 3 { ids.append(id) }
+        }
+
+        mutating func keep(_ available: [String]) {
+            ids.removeAll { !available.contains($0) }
+            if available.count < 2 { choosing = false; ids = [] }
+        }
+
+        var ready: Bool { choosing && (2...3).contains(ids.count) }
+    }
+
     enum Side { case above, left, right }
     struct Spot: Equatable {
         let x, foot, half: CGFloat
@@ -53,7 +77,7 @@ enum Beach {
     }
 
     /// Alla figurer för sidan Bottar: på sina platser, eller en av dem överst i sin chatt.
-    static func figures(_ bots: [BotProfile], talking: String?, expression: (BotProfile) -> BotExpression, keyboard: Bool, size: CGSize, top: CGFloat, meetings: [BeachMeeting] = []) -> [BotFigure] {
+    static func figures(_ bots: [BotProfile], talking: String?, expression: (BotProfile) -> BotExpression, keyboard: Bool, size: CGSize, top: CGFloat, meetings: [BeachMeeting] = [], party: Party = Party(), splash: Splash? = nil) -> [BotFigure] {
         if bots.isEmpty {
             return talking == nil ? [BotFigure(id: "ny", shape: .cloud, expression: .happy, x: size.width / 2, foot: size.height * 0.78, half: 72 * size.width / 402)] : []
         }
@@ -63,13 +87,24 @@ enum Beach {
             let (bot, spot) = pair
             var figure = BotFigure(id: bot.id, shape: bot.botShape, expression: expression(bot), x: spot.x, foot: spot.foot, half: spot.half)
             guard let talking else {
-                if let meeting = meetings.first(where: { $0.bots.contains(bot.id) }),
+                if party.choosing {
+                    if party.ids.contains(bot.id) {
+                        figure.half *= 1.07
+                        figure.foot -= 7
+                        figure.hops = 2
+                        figure.expression = .happy
+                    } else { figure.shade = 0.6 }
+                } else if let meeting = meetings.first(where: { $0.bots.contains(bot.id) }),
                    let peer = bots.firstIndex(where: { $0.id != bot.id && meeting.bots.contains($0.id) }) {
                     let dx = sites[peer].x - spot.x
                     figure.x += max(-8, min(8, dx * 0.06))
                     figure.partner = dx < 0 ? -1 : 1
                 } else if bot.unreadCount == 0 && bot.stateName == "idle" {
                     figure.seat = index
+                    if let splash, size.width > 0 {
+                        figure.splash = splash
+                        figure.whereToLook = (splash.x - Double(spot.x / size.width)) * 1.3
+                    }
                 }
                 return figure
             }

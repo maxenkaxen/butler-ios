@@ -1,9 +1,12 @@
 import SwiftUI
+import QuartzCore
 
 /// Bottarna ligger som moln på sanden. Själva molnen ritas av FigureStage, här finns namnen, bubblan och trycken.
 /// Håll in ett moln för att ordna det.
 struct BotsView: View {
     let chat: ChatModel
+    @Binding var party: Beach.Party
+    @State private var hasDraft = false
     @State private var openedMeeting: BeachMeeting?
     @State private var copied = false
     @State private var deleting: BotProfile?
@@ -22,13 +25,20 @@ struct BotsView: View {
                     empty.position(x: size.width / 2, y: size.height * 0.87)
                 } else {
                     let places = Array(zip(chat.companions, Beach.spots(chat.companions.count, in: size)))
+                    water(size)
+                    if chat.companions.count > 1 {
+                        BeachGathering(party: $party, bots: chat.companions) {
+                            if !chat.gather(party) { hasDraft = true }
+                        }
+                        .position(x: size.width / 2, y: max(top + 90, size.height * 0.204))
+                    }
                     ForEach(places, id: \.0.id) { bot, spot in cloud(bot, at: spot) }
                     ForEach(chat.beachMeetings) { meeting in
                         BeachPost(meeting: meeting, bots: chat.companions, size: size) {
                             openedMeeting = meeting
                         }
                     }
-                    if let speaker, let words = speaker.news, let spot = places.first(where: { $0.0.id == speaker.id })?.1 {
+                    if !party.choosing, let speaker, let words = speaker.news, let spot = places.first(where: { $0.0.id == speaker.id })?.1 {
                         bubble(words, from: speaker, at: spot, in: size)
                     }
                 }
@@ -49,6 +59,20 @@ struct BotsView: View {
         .task { if chat.companions.isEmpty { await chat.reloadMenu() } }
         // Uppdragen behövs för att kunna säga vad som försvinner med en bot.
         .task(id: chat.routineVersion) { await chat.routines.load(from: chat.server) }
+        .onChange(of: chat.companions.map(\.id)) { _, ids in party.keep(ids) }
+        .task(id: chat.splash?.at) {
+            guard let splash = chat.splash else { return }
+            do { try await Task.sleep(for: .milliseconds(2400)) } catch { return }
+            if chat.splash == splash { chat.splash = nil }
+        }
+        .alert("Du har ett utkast", isPresented: $hasDraft) {
+            Button("Öppna utkastet") {
+                if let id = party.ids.first { chat.go(id, asBot: true) }
+            }
+            Button("Avbryt", role: .cancel) {}
+        } message: {
+            Text("Första boten har ett eget utkast. Du kan öppna det utan att bjuda in de andra.")
+        }
         .sheet(item: $openedMeeting) { meeting in
             MeetingSheet(chat: chat, id: meeting.id)
         }
@@ -83,7 +107,26 @@ struct BotsView: View {
         }
     }
 
+    private func water(_ size: CGSize) -> some View {
+        Color.clear
+            .frame(width: size.width, height: size.height * 0.135)
+            .contentShape(.rect)
+            .onTapGesture(coordinateSpace: .local) { point in
+                guard !still, !party.choosing, size.width > 0, size.height > 0 else { return }
+                Haptics.landed()
+                chat.splash = Beach.Splash(x: Double(point.x / size.width), y: 0.40 + Double(point.y / size.height), at: CACurrentMediaTime())
+            }
+            .position(x: size.width / 2, y: size.height * 0.4675)
+            .accessibilityHidden(true)
+    }
+
     private func go(_ bot: BotProfile) {
+        if party.choosing {
+            guard party.ids.count < 3 || party.ids.contains(bot.id) else { Haptics.warning(); return }
+            Haptics.tap()
+            withAnimation(still ? nil : .snappy(duration: 0.25)) { party.toggle(bot.id) }
+            return
+        }
         withAnimation(still ? nil : .snappy(duration: 0.32)) { chat.go(bot.id, asBot: true) }
     }
 
@@ -102,7 +145,25 @@ struct BotsView: View {
                 .contentShape(.rect)
         }
         .buttonStyle(Press())
+        .background {
+            if let index = party.ids.firstIndex(of: bot.id) {
+                Ellipse()
+                    .stroke(.white.opacity(0.86), lineWidth: 1.6)
+                    .background(Ellipse().fill(.white.opacity(0.27)).blur(radius: 5))
+                    .shadow(color: .white, radius: 5)
+                    .frame(width: spot.half * 2.03, height: spot.half * 0.56)
+                    .overlay(alignment: .trailing) {
+                        Image(systemName: index == 0 ? "star.fill" : "checkmark")
+                            .font(.system(size: 10, weight: .bold)).foregroundStyle(Color.ink)
+                            .frame(width: 22, height: 22).background(.white, in: Circle())
+                            .offset(x: 4)
+                    }
+                    .offset(y: height * 0.5 - 36)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
         .accessibilityLabel(bot.name)
+        .accessibilityAddTraits(party.ids.contains(bot.id) ? .isSelected : [])
         .accessibilityValue(bot.unreadCount > 0 ? "Har något nytt" : bot.stateName == "sleep" ? "Sover" : bot.stateName == "dots" || bot.stateName == "work" ? "Jobbar" : "")
         .contextMenu {
             Button("Se uppdrag", systemImage: "list.bullet") { chat.dutiesOf = bot }
@@ -418,5 +479,62 @@ private struct BeachPost: View {
                 .position(x: x, y: y - 25)
             }
         }
+    }
+}
+
+private struct BeachGathering: View {
+    @Binding var party: Beach.Party
+    let bots: [BotProfile]
+    let start: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private var hint: String {
+        guard let id = party.ids.first, let host = bots.first(where: { $0.id == id }) else {
+            return "Välj två eller tre bottar"
+        }
+        if party.ids.count == 1 { return "\(host.name) leder. Välj en till." }
+        return "\(host.name) leder samtalet"
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if !party.choosing {
+                    Button {
+                        Haptics.tap()
+                        party.begin()
+                    } label: {
+                        Label("Samla bottar", systemImage: "person.2")
+                            .font(.subheadline.weight(.medium))
+                            .frame(height: 44).padding(.horizontal, 16)
+                            .frost(Capsule(), white: 0.32)
+                    }
+                } else {
+                    Button { party = Beach.Party() } label: {
+                        Image(systemName: "xmark").font(.subheadline.weight(.medium))
+                            .frame(width: 42, height: 42).frost(Circle(), white: 0.38)
+                    }.accessibilityLabel("Avbryt val")
+                    if party.ready {
+                        Button(action: start) {
+                            Label("Prata tillsammans", systemImage: "bubble.left.and.bubble.right")
+                                .font(.subheadline.weight(.medium))
+                                .frame(height: 44).padding(.horizontal, 16)
+                                .frost(Capsule(), white: 0.74)
+                        }
+                    } else {
+                        Text(hint).font(.subheadline.weight(.medium))
+                            .frame(height: 44).padding(.horizontal, 14)
+                            .frost(Capsule(), white: 0.5)
+                    }
+                }
+            }
+            .foregroundStyle(Color.ink)
+            .buttonStyle(Press())
+            if party.ready {
+                Text(hint).font(.footnote.weight(.medium)).foregroundStyle(.white).shadow(radius: 4)
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.75)
+        .animation(still ? nil : .snappy(duration: 0.26), value: party)
     }
 }

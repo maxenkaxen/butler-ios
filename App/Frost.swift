@@ -139,6 +139,7 @@ struct SectionSign: Shape {
 private struct SectionSwitch: View {
     let chat: ChatModel
     @Namespace private var glass
+    @State private var hovered: ChatModel.Screen?
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var unread: Bool {
@@ -172,6 +173,18 @@ private struct SectionSwitch: View {
                         .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
+                .scaleEffect(hovered == tab && !still ? 1.13 : 1)
+                .background {
+                    if hovered == tab { Capsule().fill(.white.opacity(0.54)).shadow(color: .white, radius: 8) }
+                }
+                .dropDestination(for: AnswerTicket.self) { tickets, _ in
+                    guard let ticket = tickets.first else { return false }
+                    return chat.takeAlong(ticket, to: tab)
+                } isTargeted: { target in
+                    if target { hovered = tab; Haptics.tap() }
+                    else if hovered == tab { hovered = nil }
+                }
+                .animation(still ? nil : .snappy(duration: 0.18), value: hovered)
                 .accessibilityLabel(tab.title)
                 .accessibilityValue(notify ? "Olästa svar" : "")
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -247,7 +260,13 @@ struct TopBar: View {
             .accessibilityLabel("Ny chatt")
             .transition(.opacity)
         } else {
-            Color.clear.frame(width: 44, height: 44)
+            Menu { SceneryOptions(chat: chat) } label: {
+                Image(systemName: "mountain.2")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Color.ink).roundButton()
+            }
+            .accessibilityLabel("Byt utsikt")
+            .accessibilityValue(chat.outlook.name)
         }
     }
 
@@ -266,36 +285,56 @@ struct TopBar: View {
     }
 }
 
-/// Förslag i en ny chatt. De skickas direkt.
-struct Suggestions: View {
-    let send: (String) -> Void
-    private static let rows = [["Vad händer idag?", "Hur mår datorn?"], ["Hitta jobb nära mig"]]
-
+struct SceneryOptions: View {
+    let chat: ChatModel
     var body: some View {
-        VStack(spacing: 8) {
-            ForEach(Self.rows, id: \.self) { row in
-                HStack(spacing: 8) {
-                    ForEach(row, id: \.self) { text in
-                        Button { send(text) } label: {
-                            Text(text)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Color.ink)
-                                .padding(.horizontal, 16)
-                                .frame(minHeight: 44)
-                                .frost(Capsule(), white: 0.3)
-                                .contentShape(.capsule)
-                        }
-                    }
-                }
+        ForEach(Backdrop.allCases, id: \.self) { look in
+            Button {
+                Haptics.tap()
+                chat.useOutlook(look)
+            } label: {
+                if look == chat.outlook { Label(look.name, systemImage: "checkmark") }
+                else { Text(look.name) }
             }
         }
+    }
+}
+
+/// Snabbfrågorna delar en rad och lämnar mer plats åt himlen.
+struct Suggestions: View {
+    let send: (String) -> Void
+    var body: some View {
+        HStack(spacing: 0) {
+            item("Idag", "sun.max", "Vad händer idag?")
+            item("Datorn", "desktopcomputer", "Hur mår datorn?")
+            item("Jobb", "briefcase", "Hitta jobb nära mig")
+        }
+        .padding(.horizontal, 4)
+        .frost(Capsule(), white: 0.26)
+        .frame(maxWidth: 350)
+    }
+
+    private func item(_ label: String, _ symbol: String, _ question: String) -> some View {
+        Button {
+            Haptics.tap()
+            send(question)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 14))
+                Text(label).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(Color.ink)
+            .contentShape(.rect)
+        }
         .buttonStyle(Press())
-        .padding(.bottom, 6)
+        .accessibilityLabel(question)
     }
 }
 
 /// Kopiera, läs upp och gör om, under det senaste svaret.
 struct AnswerActions: View {
+    let chat: ChatModel
     let row: ChatRow
     let busy: Bool
     let redo: () -> Void
@@ -317,6 +356,7 @@ struct AnswerActions: View {
             Button("Gör om svaret", systemImage: "arrow.clockwise", action: redo)
                 .accessibilityLabel("Gör om svaret")
                 .disabled(busy)
+            if !row.message.text.isEmpty { TakeAlongButton(chat: chat, row: row) }
         }
         .labelStyle(Sign())
         .buttonStyle(Press())

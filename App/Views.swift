@@ -62,18 +62,6 @@ struct Pills<Choice: Hashable>: View {
     }
 }
 
-/// Himlen i en ny chatt. Nivån väljs vid skrivfältet.
-struct NewChatTitle: View {
-    var body: some View {
-        Text("Ny chatt")
-            .font(.system(size: 30, design: .serif))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.25), radius: 6)
-            .accessibilityAddTraits(.isHeader)
-            .frame(maxWidth: .infinity)
-    }
-}
-
 /// Två korta svar på botens fråga. Trycket skickar dem som ett vanligt meddelande.
 struct QuickReplies: View {
     let replies: [String]
@@ -150,6 +138,7 @@ struct Reactable: ViewModifier {
     static let emojis = ["👍", "👎", "❤️", "😂", "😮", "🙏"]
     let row: ChatRow
     let react: (String) -> Void
+    var takeAlong: (() -> Void)? = nil
     @State private var showing = false
 
     func body(content: Content) -> some View {
@@ -158,26 +147,40 @@ struct Reactable: ViewModifier {
             .onLongPressGesture(minimumDuration: 0.3) { if row.delivery == .sent { showing = true } }
             .sensoryFeedback(.impact(weight: .medium), trigger: showing) { _, now in now }
             .popover(isPresented: $showing, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                HStack(spacing: 2) {
-                    ForEach(Self.emojis, id: \.self) { emoji in
-                        Button {
-                            react(emoji)
-                            showing = false
-                        } label: {
-                            Text(emoji)
-                                .font(.system(size: 26))
-                                .frame(width: 42, height: 44)
-                                .background(Color.primary.opacity(row.message.reaction == emoji ? 0.18 : 0), in: .circle)
+                VStack(spacing: 4) {
+                    HStack(spacing: 2) {
+                        ForEach(Self.emojis, id: \.self) { emoji in
+                            Button {
+                                react(emoji)
+                                showing = false
+                            } label: {
+                                Text(emoji)
+                                    .font(.system(size: 26))
+                                    .frame(width: 42, height: 44)
+                                    .background(Color.primary.opacity(row.message.reaction == emoji ? 0.18 : 0), in: .circle)
+                            }
+                            .accessibilityAddTraits(row.message.reaction == emoji ? .isSelected : [])
                         }
-                        .accessibilityAddTraits(row.message.reaction == emoji ? .isSelected : [])
+                        Button("Kopiera", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = RichText.plain(row.message.text)
+                            showing = false
+                        }
+                        .labelStyle(.iconOnly)
+                        .frame(width: 42, height: 44)
                     }
-                    Button("Kopiera", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.string = RichText.plain(row.message.text)
-                        showing = false
+                    if let takeAlong {
+                        Divider()
+                        Button {
+                            showing = false
+                            takeAlong()
+                        } label: {
+                            Label("Ta vidare", systemImage: "arrow.up.forward")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity, minHeight: 40).contentShape(.rect)
+                        }
                     }
-                    .labelStyle(.iconOnly)
-                    .frame(width: 42, height: 44)
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .buttonStyle(.plain)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)

@@ -8,6 +8,8 @@ struct ChatView: View {
     let keyboard: Bool
     var keyboardLift: CGFloat = 0
     private let voice = Voice.shared
+    @State private var party = Beach.Party()
+    @State private var projectText: String?
     @State private var inviteSheet = false
     @State private var showingMeeting = false
     @State private var importTarget: ChatDraft?
@@ -60,6 +62,9 @@ struct ChatView: View {
             }
             .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
             .onChange(of: chat.menuOpen) { if chat.menuOpen { typing = false } }
+            .onChange(of: chat.botDirectory) {
+                if !chat.botDirectory { party = Beach.Party(); chat.splash = nil }
+            }
             .onChange(of: chat.screen) {
                 Haptics.tap()
                 if !chat.conversation {
@@ -76,6 +81,14 @@ struct ChatView: View {
 
     var body: some View {
         conversationStage
+            .sheet(item: Binding<Passage?>(get: { chat.passage }, set: { chat.passage = $0 }), onDismiss: {
+                // Vänta tills väljaren är stängd innan nästa ark får öppnas.
+                guard let text = projectText else { return }
+                projectText = nil
+                if chat.demo || chat.server != nil { chat.code.newProject(with: text) }
+            }) { passage in
+                PassageSheet(chat: chat, passage: passage) { projectText = $0 }
+            }
             .sheet(isPresented: $inviteSheet) {
                 InviteSheet(chat: chat, draft: chat.draft, choice: chat.draft.invite)
             }
@@ -99,7 +112,7 @@ struct ChatView: View {
                 arrived = false
                 place = ScrollPosition(edge: .bottom)
                 newest = true
-                typing = chat.conversation && chat.open == nil && !chat.demo
+                typing = chat.botThread && !chat.draft.invite.bots.isEmpty && !chat.demo
             }
             .onChange(of: phase, initial: true) {
                 if phase == .inactive, voice.inCall, voice.state != .connecting { voice.pauseCall() }
@@ -129,7 +142,7 @@ struct ChatView: View {
                     .offset(x: screenDrag)
                     .transition(still ? AnyTransition.opacity : .move(edge: chat.botThread ? .trailing : .leading).combined(with: .opacity))
             } else if chat.botDirectory {
-                BotsView(chat: chat)
+                BotsView(chat: chat, party: $party)
                     .offset(x: screenDrag)
                     .transition(still ? AnyTransition.opacity : .move(edge: .trailing).combined(with: .opacity))
             } else {
@@ -185,7 +198,8 @@ struct ChatView: View {
             let top = area.safeAreaInsets.top
             let size = CGSize(width: area.size.width, height: area.size.height + top + area.safeAreaInsets.bottom)
             FigureStage(figures: Beach.figures(
-                chat.companions, talking: chat.botThread ? chat.open : nil, expression: { chat.expression(of: $0) }, keyboard: keyboard, size: size, top: top, meetings: chat.beachMeetings))
+                chat.companions, talking: chat.botThread ? chat.open : nil, expression: { chat.expression(of: $0) }, keyboard: keyboard, size: size, top: top, meetings: chat.beachMeetings,
+                party: party, splash: chat.splash))
                 .frame(width: size.width, height: size.height)
                 .offset(x: screenDrag, y: -top)
         }
@@ -234,6 +248,11 @@ struct ChatView: View {
         ScrollViewReader { reader in ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if chat.hasEarlier { earlierMessages(reader) }
+                if chat.open == nil, chat.rows.count == 1, chat.rows.first?.isOpener == true, !keyboard {
+                    StartVoiceButton(chat: chat)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 28)
+                }
                 ForEach(chat.rows) { row in
                     Group { if row.mine {
                         MineRow(row: row, server: chat.server, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
@@ -250,7 +269,7 @@ struct ChatView: View {
                     } }
                 }
                 if let last = chat.rows.last, !last.mine, !chat.working, !last.isOpener {
-                    AnswerActions(row: last, busy: chat.busy) { chat.send("Gör om svaret") }
+                    AnswerActions(chat: chat, row: last, busy: chat.busy) { chat.send("Gör om svaret") }
                         .padding(.top, -12)
                         .opacity(still || chat.landing == nil ? 1 : 0)
                         .animation(still ? nil : .smooth(duration: 0.3), value: chat.landing == nil)
@@ -315,7 +334,10 @@ struct ChatView: View {
         .overlay {
             ZStack {
                 if chat.open == nil, chat.rows.isEmpty {
-                    NewChatTitle().padding(.bottom, composerHeight).padding(.top, 56).transition(.opacity)
+                    WelcomeView(chat: chat, keyboard: keyboard)
+                        .padding(.bottom, composerHeight)
+                        .padding(.top, 56)
+                        .transition(.opacity)
                 } else if let bot = chat.activeBot, chat.rows.isEmpty, !chat.working {
                     BotEmptyHero(bot: bot)
                         .padding(.bottom, composerHeight)
@@ -379,6 +401,7 @@ struct ChatView: View {
             Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
         } else {
             Button("Starta röstsamtal", systemImage: "phone.fill") { voice.startCall() }
+            Menu("Byt utsikt", systemImage: "mountain.2") { SceneryOptions(chat: chat) }
             Group {
                 if CameraPicker.exists { Button("Kamera", systemImage: "camera") { importTarget = draft; filming = true } }
                 Button("Bilder", systemImage: "photo.on.rectangle") { importTarget = draft; picking = true }
@@ -545,6 +568,8 @@ struct AnswerRow: View {
     let landed: () -> Void
     let react: (String) -> Void
     let measured: (CGFloat) -> Void
+    @State private var folded = false
+    @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.22))) private var pinch: CGFloat = 1
     @State private var pen = 0.0
     @State private var height: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
@@ -553,6 +578,18 @@ struct AnswerRow: View {
     private var lines: Double { max(1, (Double((height + AnswerText.spacing) / AnswerText.lineHeight)).rounded()) }
     private var speed: Double { lines / Flock.writing(lines: lines) }
     private var parts: RichText.Parts { RichText.parts(row.message.text) }
+    private var canFold: Bool { folded || (!landing && lines > 12) }
+    private var pinchScale: CGFloat {
+        guard !still, canFold else { return 1 }
+        return folded ? min(1.05, max(1, 1 + (pinch - 1) * 0.2)) : max(0.90, min(1, 1 + (pinch - 1) * 0.4))
+    }
+
+    private func fold(_ value: Bool) {
+        guard canFold, value != folded else { return }
+        Haptics.tap()
+        withAnimation(still ? nil : .smooth(duration: 0.32)) { folded = value }
+    }
+
     private var animating: Bool { landing && !still && !parts.hasCode && !row.message.text.isEmpty }
 
     var body: some View {
@@ -561,15 +598,39 @@ struct AnswerRow: View {
                 if animating {
                     AnswerText(text: row.message.text).textRenderer(Written(pen: pen, width: width, speed: speed))
                 } else {
-                    AnswerText(text: parts.chatText)
+                    AnswerText(text: parts.chatText).lineLimit(folded ? 3 : nil)
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
-            .modifier(Reactable(row: row, react: react))
+            .modifier(Reactable(row: row, react: react, takeAlong: row.isOpener ? nil : {
+                let ticket = AnswerTicket(row: row.id, visit: chat.visit)
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(260))
+                    chat.takeAlong(ticket, to: .bots)
+                }
+            }))
+            .scaleEffect(pinchScale, anchor: .top)
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .updating($pinch) { value, state, _ in
+                        if canFold && !still { state = value.magnification }
+                    }
+                    .onEnded { value in
+                        if value.magnification < 0.84 { fold(true) }
+                        if value.magnification > 1.16 { fold(false) }
+                    }
+            )
+            if canFold {
+                Button { fold(!folded) } label: {
+                    Label(folded ? "Visa hela svaret" : "Fäll ihop", systemImage: folded ? "chevron.down" : "chevron.up")
+                        .font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.9))
+                        .frame(minHeight: 36).contentShape(.rect)
+                }.buttonStyle(Press())
+            }
             ReactionBadge(reaction: row.message.reaction)
-            if !parts.links.isEmpty {
+            if !folded, !parts.links.isEmpty {
                 LinkChips(items: parts.links)
                     .padding(.top, 4)
                     .opacity(animating ? 0 : 1)

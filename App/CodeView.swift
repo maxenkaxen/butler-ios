@@ -248,8 +248,20 @@ struct CodeView: View {
             }
             let matches = projects.filter { workspace.search.isEmpty || $0.title.localizedCaseInsensitiveContains(workspace.search) }
             if matches.isEmpty { Text("Inga projekt matchar sökningen.").font(.subheadline) }
+            let first = workspace.search.isEmpty ? matches.max(by: { $0.updated < $1.updated }) : nil
+            if let first {
+                ProjectSpotlight(project: first, server: chat.server, play: { livePreview = $0 }) {
+                    Haptics.tap()
+                    Task { await workspace.open(first, at: chat.server) }
+                }
+                .id(first.id)
+                .disabled(workspace.saving || workspace.loading)
+                if matches.count > 1 {
+                    Divider().overlay(.white.opacity(0.18))
+                }
+            }
             LazyVStack(spacing: 4) {
-                ForEach(matches) { project in
+                ForEach(matches.filter { $0.id != first?.id }) { project in
                     Button { Task { await workspace.open(project, at: chat.server) } } label: {
                         HStack(spacing: 14) {
                             Image(systemName: "folder").font(.body)

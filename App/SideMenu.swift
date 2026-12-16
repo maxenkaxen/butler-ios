@@ -12,6 +12,7 @@ struct RootView: View {
         if Voice.shared.inCall || Voice.shared.state == .listening { return .voice }
         if chat.screen == .code { return .code }
         if chat.onBeach { return .beach }
+        if chat.open == nil && chat.chosenOutlook { return .chat }
         return (chat.open == nil || chat.activeBot != nil) && chat.rows.isEmpty ? .new : .chat
     }
 
@@ -31,7 +32,8 @@ struct RootView: View {
                     typing: keyboard,
                     talking: chat.botThread,
                     work: chat.code.work,
-                    thinking: chat.conversation && !chat.showOngoing && chat.busy
+                    thinking: chat.conversation && !chat.showOngoing && chat.busy,
+                    splash: chat.botDirectory ? chat.splash : nil
                 )).ignoresSafeArea()
                 // Menyn och chatten sitter ihop och glider förbi som när kameran vrids åt sidan.
                 SideMenu(chat: chat)
