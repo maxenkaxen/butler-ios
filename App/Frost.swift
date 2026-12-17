@@ -259,14 +259,6 @@ struct TopBar: View {
             }
             .accessibilityLabel("Ny chatt")
             .transition(.opacity)
-        } else {
-            Menu { SceneryOptions(chat: chat) } label: {
-                Image(systemName: "mountain.2")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Color.ink).roundButton()
-            }
-            .accessibilityLabel("Byt utsikt")
-            .accessibilityValue(chat.outlook.name)
         }
     }
 
@@ -297,38 +289,6 @@ struct SceneryOptions: View {
                 else { Text(look.name) }
             }
         }
-    }
-}
-
-/// Snabbfrågorna delar en rad och lämnar mer plats åt himlen.
-struct Suggestions: View {
-    let send: (String) -> Void
-    var body: some View {
-        HStack(spacing: 0) {
-            item("Idag", "sun.max", "Vad händer idag?")
-            item("Datorn", "desktopcomputer", "Hur mår datorn?")
-            item("Jobb", "briefcase", "Hitta jobb nära mig")
-        }
-        .padding(.horizontal, 4)
-        .frost(Capsule(), white: 0.26)
-        .frame(maxWidth: 350)
-    }
-
-    private func item(_ label: String, _ symbol: String, _ question: String) -> some View {
-        Button {
-            Haptics.tap()
-            send(question)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: symbol).font(.system(size: 14))
-                Text(label).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(Color.ink)
-            .contentShape(.rect)
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel(question)
     }
 }
 

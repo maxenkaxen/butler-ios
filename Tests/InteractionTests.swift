@@ -2,13 +2,7 @@ import XCTest
 @testable import Butlern
 
 @MainActor final class InteractionTests: XCTestCase {
-    func testWelcomeChoosesLatestEvenIfAnotherThreadIsPinned() {
-        let pinned = ChatThread(id: "a", title: "Rom", updated: 1, unread: 2, turn: nil, doing: nil, pinned: true)
-        let latest = ChatThread(id: "b", title: "Paris", updated: 2, unread: 0, turn: nil, doing: nil)
-        XCTAssertEqual(Welcome.latest([pinned, latest])?.id, "b")
-        XCTAssertNil(Welcome.latest([]))
-        XCTAssertEqual(Welcome.greeting(7), "God morgon, Max")
-        XCTAssertEqual(Welcome.greeting(19), "God kväll, Max")
+    func testEachChatKeepsItsOutlook() {
         let chat = ChatModel(demo: true)
         chat.useOutlook(.paris)
         XCTAssertTrue(chat.chosenOutlook)

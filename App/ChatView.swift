@@ -152,6 +152,8 @@ struct ChatView: View {
             }
         }
         .clipped()
+        // Himlen och sanden på stranden är tomma ytor. Utan det här börjar svepet bara på ett moln eller på vattnet.
+        .contentShape(.rect)
         .animation(still ? nil : .snappy(duration: 0.32), value: chat.screen)
         .gesture(ScreenPan(screen: chat.screen, enabled: !chat.menuOpen && Voice.shared.state == .off) { moved in
             guard !still else { return }
@@ -248,11 +250,6 @@ struct ChatView: View {
         ScrollViewReader { reader in ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if chat.hasEarlier { earlierMessages(reader) }
-                if chat.open == nil, chat.rows.count == 1, chat.rows.first?.isOpener == true, !keyboard {
-                    StartVoiceButton(chat: chat)
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, 28)
-                }
                 ForEach(chat.rows) { row in
                     Group { if row.mine {
                         MineRow(row: row, server: chat.server, from: row.id == chat.flying && !still ? Takeoff(rect: chat.spoken ?? field, spoken: chat.spoken != nil) : nil,
@@ -333,12 +330,7 @@ struct ChatView: View {
         }
         .overlay {
             ZStack {
-                if chat.open == nil, chat.rows.isEmpty {
-                    WelcomeView(chat: chat, keyboard: keyboard)
-                        .padding(.bottom, composerHeight)
-                        .padding(.top, 56)
-                        .transition(.opacity)
-                } else if let bot = chat.activeBot, chat.rows.isEmpty, !chat.working {
+                if let bot = chat.activeBot, chat.rows.isEmpty, !chat.working {
                     BotEmptyHero(bot: bot)
                         .padding(.bottom, composerHeight)
                         .padding(.top, Beach.Header.of(keyboard: keyboard).height)
@@ -423,7 +415,6 @@ struct ChatView: View {
                 }
                 CollaborationChoice(chat: chat, draft: draft) { inviteSheet = true }
                 if draft.importing { ProgressView("Förbereder bilder").font(.footnote).tint(.white).foregroundStyle(.white) }
-                if chat.open == nil, chat.rows.isEmpty, !ready, !draft.importing, !draft.invite.active { Suggestions { chat.send($0) }.transition(.opacity) }
                 if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in draft.photos.removeAll { $0.id == photo.id } } }
                 if keyboard, let level = chat.level { LevelRow(chosen: level) { chat.choose($0) }.transition(.opacity) }
             }

@@ -170,10 +170,11 @@ import XCTest
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         sleep(1)
         app.buttons["Ny chatt"].firstMatch.tap()
-        XCTAssert(app.buttons["Hur mår datorn?"].waitForExistence(timeout: 4))
         sleep(3)
         shot("17-ny-chatt")
-        app.buttons["Hur mår datorn?"].tap()
+        field.tap()
+        app.typeText("Hur mår datorn?")
+        app.buttons["Skicka"].tap()
         XCTAssert(app.staticTexts["Hur mår datorn?"].waitForExistence(timeout: 4))
     }
 
@@ -325,9 +326,20 @@ import XCTest
                 let newChat = app.buttons["Ny chatt"].firstMatch
                 XCTAssert(newChat.waitForExistence(timeout: 4))
                 newChat.tap()
-                XCTAssert(app.buttons["Starta röstsamtal"].waitForExistence(timeout: 4))
-                XCTAssert(app.buttons["Fortsätt i Matteprovet"].exists)
+                sleep(2)
+                XCTAssertFalse(app.buttons["Starta röstsamtal"].exists)
+                XCTAssertFalse(app.buttons["Byt utsikt"].exists)
+                XCTAssertFalse(app.buttons["Hur mår datorn?"].exists)
                 shot("57-ny-chatt")
+                // Svepet ska gå från himlen och sanden också, inte bara från ett moln eller vattnet.
+                for (y, place) in [(0.3, "himlen"), (0.9, "sanden")] {
+                    app.buttons["Bottar"].tap()
+                    XCTAssert(app.buttons["Nova"].waitForExistence(timeout: 4))
+                    sleep(1)
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: y))
+                        .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: y)))
+                    XCTAssert(app.buttons["Min väderapp"].waitForExistence(timeout: 4), "Svepet från \(place) ska gå tillbaka")
+                }
             }
             if name == "dag" {
                 app.buttons["Ny bot"].tap()
