@@ -329,6 +329,13 @@ struct ChatView: View {
             arrived = !chat.rows.isEmpty
         }
         .overlay {
+            // En ny chatt visar himlen tills något skickas. Har Max själv valt en stad skulle linjen gå rakt över husen.
+            if !chat.botThread {
+                StartSun(chat: chat, shown: chat.open == nil && chat.rows.isEmpty && !(chat.chosenOutlook && chat.city != nil),
+                         covered: composerHeight)
+            }
+        }
+        .overlay {
             ZStack {
                 if let bot = chat.activeBot, chat.rows.isEmpty, !chat.working {
                     BotEmptyHero(bot: bot)

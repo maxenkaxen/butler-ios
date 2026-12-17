@@ -2,6 +2,19 @@ import XCTest
 @testable import Butlern
 
 @MainActor final class InteractionTests: XCTestCase {
+    func testSunFollowsTheDayAndSinksWhenSomethingIsSent() {
+        let radius = SunPath.radius
+        XCTAssertEqual(SunPath.height(13), 1, accuracy: 0.001)
+        XCTAssertLessThan(SunPath.center(13, sink: 0) + radius, 0, "Mitt på dagen svävar solen fritt över linjen")
+        XCTAssertLessThan(abs(SunPath.center(17.9, sink: 0)), 6, "På kvällen är den halv, som i ikonen")
+        for hour in [0, 5.9, 20.1, 23.5] {
+            XCTAssertGreaterThan(SunPath.center(hour, sink: 0), radius, "På natten är den under linjen")
+        }
+        for hour in stride(from: 0.0, to: 24, by: 0.5) {
+            XCTAssertGreaterThan(SunPath.center(hour, sink: 1), radius, "Efter en skickad fråga är den alltid nere")
+        }
+    }
+
     func testEachChatKeepsItsOutlook() {
         let chat = ChatModel(demo: true)
         chat.useOutlook(.paris)
