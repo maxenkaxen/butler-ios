@@ -338,6 +338,25 @@ final class EnhancementsTests: XCTestCase {
         XCTAssertEqual(out.size.height, 400, accuracy: 1)
     }
 
+    @MainActor func testNoticeChoicePerBot() async throws {
+        let json = ##"[{"id":"gry","name":"Gry","shape":"cloud","persona":"Letar jobb.","notices":"kvall"},{"id":"nova","name":"Nova","shape":"cloud","persona":"Pratar spel."}]"##
+        let decoded = try JSONDecoder().decode([BotProfile].self, from: Data(json.utf8))
+        XCTAssertEqual(decoded[0].notices, .evening)
+        XCTAssertNil(decoded[1].notices, "en äldre server har inget val, då göms raden")
+
+        let chat = ChatModel(demo: true)
+        var draft = BotDraft()
+        draft.name = "Nova"
+        draft.persona = "Pratar gärna om spel och teknik."
+        let refused = await chat.saveBot(draft, existing: nil)
+        XCTAssertNil(refused)
+        let bot = try XCTUnwrap(chat.bots.first { !$0.isMainButler })
+        let problem = await chat.setNotices(.silent, for: bot.id)
+        XCTAssertNil(problem)
+        XCTAssertEqual(chat.bots.first { $0.id == bot.id }?.notices, .silent)
+        XCTAssertFalse(chat.noticesLost)
+    }
+
     @MainActor func testBotsDecodeCreateAndMoods() async throws {
         // Avkodar både GET /api/bots (med state/unread) och POST /api/bots (utan state/unread)
         let listJson = ##"[{"id":"butlern","name":"Butlern","shape":"circle","color":"#141414","brain":"butler","persona":"","checkin":null,"featured":true,"builtin":true,"state":"idle","turn":null,"unread":0,"last":null},{"id":"nova","name":"Nova","shape":"cloud","color":"#7B61FF","brain":"gemini","persona":"Rolig och nyfiken kompis.","checkin":"07:30","featured":false,"builtin":true,"state":"notify","turn":null,"unread":2,"last":{"text":"God morgon!","ts":1,"role":"assistant"}}]"##

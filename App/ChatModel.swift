@@ -206,6 +206,8 @@ final class ChatModel {
     private(set) var botMoods: [String: String] = [:]
     /// Falskt så länge servern är för gammal för trådar.
     private(set) var threadsReady = true
+    /// Servern skickar notiser men telefonen visar dem inte.
+    private(set) var noticesLost = false
     private var cache: [String: [ChatRow]] = [:]
 
     var companions: [BotProfile] { bots.filter { !$0.isMainButler } }
@@ -482,6 +484,24 @@ final class ChatModel {
             }
             threadsReady = true
         } catch ServerError.missing { if self.server == server { threadsReady = false } } catch {}
+        if let lost = try? await server.noticesLost(), !Task.isCancelled, self.server == server { noticesLost = lost }
+    }
+
+    /// Byter direkt i appen och tillbaka om servern säger nej.
+    func setNotices(_ mode: NoticeMode, for id: String) async -> String? {
+        guard let index = bots.firstIndex(where: { $0.id == id }) else { return nil }
+        let before = bots[index].notices
+        guard mode != before else { return nil }
+        bots[index].notices = mode
+        guard !demo else { return nil }
+        guard let server else { return "Inte ansluten till servern." }
+        do {
+            try await server.setNotices(id, mode)
+            return nil
+        } catch {
+            if let index = bots.firstIndex(where: { $0.id == id }), bots[index].notices == mode { bots[index].notices = before }
+            return "Det gick inte att ändra just nu."
+        }
     }
 
     private func reloadOngoingSoon() {
@@ -1177,7 +1197,7 @@ final class ChatModel {
             let topics = ["Nyheter och din morgonrapport", "Jobb som passar dig", "Håller koll på servern", "Läser mejlen", "Påminner om hundens mat", "Letar fynd på Blocket och Tradera"]
             bots = names.indices.map { index in
                 BotProfile(id: names[index].lowercased(), name: names[index], shape: shapes[index].rawValue,
-                           persona: topics[index], level: .vind, about: topics[index], state: "idle", unread: 0)
+                           persona: topics[index], level: .vind, about: topics[index], state: "idle", unread: 0, notices: .direct)
             }
             bots[3].state = "sleep"
             bots[5].state = "notify"

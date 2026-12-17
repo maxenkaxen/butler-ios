@@ -24,6 +24,7 @@ struct BotDutiesSheet: View {
     let bot: BotProfile
     @State private var changing: Routine?
     @State private var initiatives: [BotInitiative]?
+    @State private var noticeProblem: String?
     @Environment(\.dismiss) private var dismiss
 
     private var list: RoutineList { chat.routines }
@@ -40,6 +41,7 @@ struct BotDutiesSheet: View {
 
                 header("Sköter")
                 duties
+                noticeChoice
                 header("På eget initiativ")
                 own
             }
@@ -76,6 +78,21 @@ struct BotDutiesSheet: View {
             }
         } else if list.problem == nil {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+        }
+    }
+
+    /// Boten i listan är den färska. Den som arket öppnades med ändras inte.
+    @ViewBuilder private var noticeChoice: some View {
+        if let mode = (chat.bots.first { $0.id == bot.id } ?? bot).notices {
+            header("Notiser")
+            Picker("Notiser från \(bot.name)", selection: Binding(get: { mode }, set: { new in
+                Task { noticeProblem = await chat.setNotices(new, for: bot.id) }
+            })) {
+                ForEach(NoticeMode.allCases) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("notisval")
+            note(noticeProblem ?? mode.note(bot.name))
         }
     }
 

@@ -57,6 +57,28 @@ struct BotLast: Codable, Equatable {
 }
 
 /// En bot med eget ämne, egen chatt och egna uppdrag.
+/// När en bot får säga till om sådant den skriver själv. Svar på Max frågor plingar alltid direkt.
+enum NoticeMode: String, Codable, CaseIterable, Identifiable {
+    case direct = "direkt", evening = "kvall", silent = "tyst"
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .direct: "Direkt"
+        case .evening: "På kvällen"
+        case .silent: "Tyst"
+        }
+    }
+
+    func note(_ bot: String) -> String {
+        switch self {
+        case .direct: "\(bot) plingar så fort det finns något nytt."
+        case .evening: "Allt nytt kommer i en enda notis klockan 19."
+        case .silent: "Inga notiser. Det nya ligger kvar som oläst i appen. Påminnelser du har bett om kommer ändå."
+        }
+    }
+}
+
 struct BotProfile: Decodable, Identifiable, Equatable {
     let id: String
     var name: String
@@ -74,6 +96,8 @@ struct BotProfile: Decodable, Identifiable, Equatable {
     var meeting: CouncilMeeting? = nil
     var unread: Int? = nil
     var last: BotLast? = nil
+    /// När bottens egna nyheter blir en notis. Saknas tills servern är uppdaterad.
+    var notices: NoticeMode? = nil
 
     var isMainButler: Bool { id == Server.main || brain == "butler" }
     var botShape: BotShape { BotShape.of(shape) }

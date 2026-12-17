@@ -255,6 +255,14 @@ struct Server: Codable, Equatable {
     func deleteBot(_ id: String) async throws { try await load("DELETE", "/api/bots/\(id)") }
     func resetBot(_ id: String) async throws { try await load("POST", "/api/bots/\(id)/reset") }
 
+    func setNotices(_ bot: String, _ mode: NoticeMode) async throws { try await load("PUT", "/api/bots/\(bot)/notices", ["mode": mode.rawValue]) }
+    /// Sant när notiserna har slutat nå telefonen.
+    func noticesLost() async throws -> Bool {
+        struct Health: Decodable { let state: String }
+        let health: Health = try await get("/api/push/health")
+        return health.state == "tyst" || health.state == "av"
+    }
+
     /// Det boten har gjort på eget initiativ, det senaste först.
     func initiatives(_ bot: String) async throws -> [BotInitiative] { try await get("/api/bots/\(bot)/initiatives") }
 

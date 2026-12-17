@@ -192,14 +192,21 @@ struct SideMenu: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            // Appen måste förnyas varje vecka, så datumet ska gå att se.
-            if let expires = Signing.expires {
-                Text("Förnyas senast \(expires.formatted(.dateTime.weekday(.wide).day().month().hour().minute().locale(Locale(identifier: "sv_SE"))))")
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 28)
+            VStack(alignment: .leading, spacing: 10) {
+                if chat.noticesLost {
+                    Label("Notiserna når inte fram. Öppna webbversionen av Butlern på hemskärmen, så slås de på igen.", systemImage: "bell.slash")
+                        .foregroundStyle(.white)
+                        .accessibilityIdentifier("notiser-borta")
+                }
+                // Appen måste förnyas varje vecka, så datumet ska gå att se.
+                if let expires = Signing.expires {
+                    Text("Förnyas senast \(expires.formatted(.dateTime.weekday(.wide).day().month().hour().minute().locale(Locale(identifier: "sv_SE"))))")
+                        .foregroundStyle(.white.opacity(0.7))
+                }
             }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 28)
         }
         .foregroundStyle(.white)
         .alert("Byt namn", isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }, presenting: renaming) { thread in
