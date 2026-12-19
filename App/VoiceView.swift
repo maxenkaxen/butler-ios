@@ -1,10 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// Flocken när Max pratar. Den flyger ut ur knappen, rör sig efter rösten och skriver orden han säger.
+/// Flocken när Max pratar. Under diktering ritar den orden på skärmen; i samtal flyger den fritt över den skrollbara texten.
 final class VoiceFlock {
+    enum Mode: Equatable { case dictation, listening, thinking, answering, paused }
+
     static let birds = 560
-    static let writers = 44 // så många fåglar skriver varje ord
+    static let writers = 44 // så många fåglar skriver varje ord under diktering
     static let margin: CGFloat = 28
     static let font = Font.system(size: 30, design: .serif)
     static let line: CGFloat = 42
@@ -12,6 +14,15 @@ final class VoiceFlock {
         let plain = UIFont.systemFont(ofSize: 30)
         return plain.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 30) } ?? plain
     }()
+
+    static func mode(inCall: Bool, state: Voice.State, hasLiveAnswer: Bool) -> Mode {
+        guard inCall else { return .dictation }
+        switch state {
+        case .thinking: return hasLiveAnswer ? .answering : .thinking
+        case .paused: return .paused
+        default: return .listening
+        }
+    }
 
     struct Word {
         var text: String
@@ -30,23 +41,30 @@ final class VoiceFlock {
     private(set) var words: [Word] = []
     private var measured: [String: [(text: String, width: CGFloat)]] = [:]
     private var pointCache: [String: [CGPoint]] = [:]
-    /// Varje ord ritas en gång till en bild med skugga. Att lägga ut text i varje bildruta kostar för mycket när svaret är långt.
+    /// Varje ord ritas en gång till en bild med skugga under diktering.
     private var wordImages: [String: Image] = [:]
     private var measuredWidth: CGFloat = 0
     private var flock: [Bird] = []
     private var began = Date.now
     private var previous = Date.now
     private var level = 0.0
-    private var lift = 0.0 // långa meningar skjuts uppåt så att den sista raden alltid syns
+    private var lift = 0.0 // långa dikterade meningar skjuts uppåt så att den sista raden alltid syns
     private var left: (at: Double, to: CGPoint)?
+    private var thinkMix = 0.0
+    private var answerMix = 0.0
+    private var pauseMix = 0.0
 
     func start(from source: CGPoint, now: Date = .now) {
         words = []
         measured.removeAll()
         pointCache.removeAll()
+        wordImages.removeAll()
         left = nil
         lift = 0
         level = 0
+        thinkMix = 0
+        answerMix = 0
+        pauseMix = 0
         began = now
         previous = now
         flock = (0..<Self.birds).map { i in
@@ -136,7 +154,7 @@ final class VoiceFlock {
         wordImages[word.text] = Image(uiImage: picture)
     }
 
-    /// Byter ut det som har ändrats och skriver det som är nytt.
+    /// Byter ut det som har ändrats och skriver det som är nytt (används vid diktering).
     @MainActor func hear(_ heard: [String], width: CGFloat, now: Date = .now) {
         let available = width - 2 * Self.margin
         guard available > 0 else { return }
@@ -205,7 +223,6 @@ final class VoiceFlock {
     private func target(_ bird: Int, _ t: Double) -> Word? {
         let teams = Self.birds / Self.writers
         var index = min(bird / Self.writers, teams - 1)
-        // Bara de senaste orden kan vara på gång.
         let first = max(0, words.count - 2 * teams)
         if index < first { index += (first - index + teams - 1) / teams * teams }
         while index < words.count {
@@ -216,22 +233,111 @@ final class VoiceFlock {
         return nil
     }
 
-    func draw(_ context: inout GraphicsContext, size: CGSize, loudness: Double, birds showBirds: Bool, now: Date) {
+    func draw(_ context: inout GraphicsContext, size: CGSize, loudness: Double, birds showBirds: Bool, mode: Mode = .dictation, now: Date) {
         let t = now.timeIntervalSince(began)
         let step = min(2.4, max(0, now.timeIntervalSince(previous)) * 60)
         previous = now
         level = Self.mix(level, loudness, 1 - pow(loudness > level ? 0.6 : 0.86, step))
 
-        let room = max(1, floor((size.height * 0.85 - top(size)) / Self.line))
-        let lines = (words.last?.place.y ?? 0) / Self.line + 1
-        lift = CGFloat(Self.mix(Double(lift), Double(max(0, lines - room) * Self.line), 1 - pow(0.9, step)))
-        let origin = CGPoint(x: Self.margin, y: top(size) - CGFloat(lift))
+        let modeRate = 1 - pow(0.91, step)
+        thinkMix = Self.mix(thinkMix, mode == .thinking ? 1 : 0, modeRate)
+        answerMix = Self.mix(answerMix, mode == .answering ? 1 : 0, modeRate)
+        pauseMix = Self.mix(pauseMix, mode == .paused ? 1 : 0, modeRate)
+
         let gone = left.map { t - $0.at } ?? 0
+        if mode == .dictation {
+            let room = max(1, floor((size.height * 0.85 - top(size)) / Self.line))
+            let lines = (words.last?.place.y ?? 0) / Self.line + 1
+            lift = CGFloat(Self.mix(Double(lift), Double(max(0, lines - room) * Self.line), 1 - pow(0.9, step)))
+            let origin = CGPoint(x: Self.margin, y: top(size) - CGFloat(lift))
+            drawWords(context, origin: origin, t: t, opacity: left == nil ? 1 : 1 - Self.smooth(gone / 0.18))
+            guard showBirds else { return }
+            drawDictationBirds(&context, size: size, origin: origin, t: t, step: step, gone: gone)
+        } else {
+            guard showBirds else { return }
+            drawCallBirds(&context, size: size, t: t, step: step)
+        }
+    }
 
-        drawWords(context, origin: origin, t: t, opacity: left == nil ? 1 : 1 - Self.smooth(gone / 0.18))
-        guard showBirds else { return }
+    private func drawCallBirds(_ context: inout GraphicsContext, size: CGSize, t: Double, step: Double) {
+        let spread = Self.smooth((t - 0.35) / 0.9)
+        let midX = Double(size.width) / 2
+        let cy = Double(size.height) * 0.245
+        let listenW = Self.mix(60, Double(size.width) * 0.38, spread)
+        let ribbonW = Self.mix(60, Double(size.width) * 0.42, spread)
+        let pauseW = 68.0
+        let listenWeight = max(0, 1 - thinkMix - answerMix - pauseMix)
+        let totalWeight = max(0.0001, listenWeight + thinkMix + answerMix + pauseMix)
 
-        // Flocken: bred och vågig när Max pratar, samlad när han är tyst.
+        let listenCx = midX + sin(t * 1.2) * 20 * (1 - level)
+        let turn = cos(t * 0.8) * 0.12 * (1 - level)
+        let (cosine, sine) = (cos(turn), sin(turn))
+        let grow = 1 + level * 0.1
+        let tall = 1 + level * 0.85
+        let wave = level * 44
+
+        let pulse = 1 + sin(t * 4.2) * 0.08
+        let swirlRx = 62.0 * pulse
+        let swirlRy = 42.0 * pulse
+
+        let dragIdle = pow(0.8, step)
+        let dragVoice = pow(0.74, step)
+        let dragThink = pow(0.76, step)
+        let activeVoice = level > 0.05
+        let voicePull = activeVoice ? level * 0.09 : 0
+
+        var path = Path()
+        for i in flock.indices {
+            var b = flock[i]
+            if t < b.delay { continue }
+
+            // Lyssnar: följer rösten i mjuka vågor.
+            let a = b.u * listenW * grow
+            let body = b.v * 25 * (1.05 - abs(b.u) * 0.3) * tall
+            let slow = sin(b.u * 3 + t * 2.1) * 14
+            let voice = sin(b.u * 10 - t * 12 + b.v) * wave * (1 - b.u * b.u)
+            let d = body + slow + voice
+            let lx = listenCx + a * cosine - d * sine + sin(t * 2 + b.phase) * 2.2
+            let ly = cy + a * sine + d * cosine + cos(t * 2.3 + b.phase) * 2.0
+
+            // Tänker: tät, livlig virvel medan Butlern arbetar.
+            let r = hypot(b.u, b.v)
+            let spin = atan2(b.v, b.u) + t * 3.1 + (1 - r) * 2.2
+            let tx = midX + cos(spin) * r * swirlRx + sin(t * 3.6 + b.phase) * 2.8
+            let ty = cy + sin(spin) * r * swirlRy + cos(t * 3.2 + b.phase) * 2.4
+
+            // Svarar: lugnt, brett band över texten.
+            let ax = midX + b.u * ribbonW + sin(t * 1.4 + b.phase) * 2.0
+            let ay = cy + b.v * 15 * (1 - abs(b.u) * 0.35) + sin(b.u * 2.8 - t * 2.4) * 12
+
+            // Pausat: samlad, stillsam molnform.
+            let px = midX + b.u * pauseW + sin(t * 0.9 + b.phase) * 1.5
+            let py = cy + b.v * 18 + cos(t * 0.8 + b.phase) * 1.5
+
+            let x = (lx * listenWeight + tx * thinkMix + ax * answerMix + px * pauseMix) / totalWeight
+            let y = (ly * listenWeight + ty * thinkMix + ay * answerMix + py * pauseMix) / totalWeight
+
+            let pull = b.pull + voicePull * listenWeight + thinkMix * 0.06
+            let baseDrag = (activeVoice && listenWeight > 0.4) ? dragVoice : dragIdle
+            let drag = Self.mix(baseDrag, dragThink, thinkMix)
+
+            b.vx = b.vx * drag + (x - b.x) * pull * step
+            b.vy = b.vy * drag + (y - b.y) * pull * step
+            b.x += b.vx * step
+            b.y += b.vy * step
+            flock[i] = b
+
+            let speed = max(0.001, (b.vx * b.vx + b.vy * b.vy).squareRoot())
+            let tail = min(4.2, 0.2 + speed * 0.82) / speed
+            path.move(to: CGPoint(x: b.x, y: b.y))
+            path.addLine(to: CGPoint(x: b.x - b.vx * tail - 0.01, y: b.y - b.vy * tail))
+        }
+        var sky = context
+        sky.opacity = Self.mix(1.0, 0.58, pauseMix)
+        sky.stroke(path, with: .color(.white), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+    }
+
+    private func drawDictationBirds(_ context: inout GraphicsContext, size: CGSize, origin: CGPoint, t: Double, step: Double, gone: Double) {
         let spread = Self.smooth((t - 0.5) / 1.1)
         var cx = Double(size.width) / 2 + sin(t * 1.3) * 22 * (1 - level)
         var cy = Double(size.height) * 0.325
@@ -308,7 +414,6 @@ final class VoiceFlock {
         var ink = context
         for word in words.reversed() {
             let y = origin.y + word.place.y
-            // Rader som har skjutits upp i flocken tonas bort.
             if word.place.y < CGFloat(lift) - 60 { break }
             let high = Self.smooth(Double(y - origin.y - CGFloat(lift) + 60) / 40)
             let shown = Self.smooth((t - word.at - 0.12) / 0.28) * opacity * high
@@ -324,116 +429,336 @@ final class VoiceFlock {
     }
 }
 
-/// Röstläget: hela skärmen är flocken och orden.
+/// Röstläget: i samtal svävar flocken fritt ovanför en mjuk, skrollbar dialog; vid diktering skriver den orden.
 struct VoiceView: View {
     let chat: ChatModel
     let voice: Voice
     /// Raden ovanför skrivfältet där chattens flock tar över.
     let next: CGPoint
     @State private var flock = VoiceFlock()
+    @State private var callScroll = ScrollPosition(edge: .bottom)
+    @State private var callNewest = true
+    @State private var copiedToast = false
+    @State private var toastTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.scenePhase) private var phase
 
+    static func statusText(state: Voice.State, doing: String?, hasLiveAnswer: Bool, note: String?) -> String {
+        switch state {
+        case .connecting: return "Gör dig redo"
+        case .listening: return "Lyssnar"
+        case .thinking:
+            if hasLiveAnswer { return "Svarar" }
+            if let doing, !doing.isEmpty { return "\(doing)…" }
+            return "Tänker"
+        case .paused: return note ?? "Pausat"
+        default: return "Butlern"
+        }
+    }
+
+    private var callStatus: String {
+        Self.statusText(state: voice.state, doing: voice.callDoing, hasLiveAnswer: !voice.liveAnswer.isEmpty, note: voice.callNote)
+    }
+
+    private var hasCallContent: Bool {
+        !voice.callHistory.isEmpty || voice.liveQuestion != nil || !voice.liveAnswer.isEmpty || !voice.words.isEmpty
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            GeometryReader { space in
-                TimelineView(.animation(minimumInterval: still ? 1.0 / 15 : nil, paused: phase != .active)) { timeline in
-                    Canvas { context, size in
-                        flock.draw(&context, size: size, loudness: voice.level.value, birds: !still, now: timeline.date)
-                    }
-                }
-                .onAppear {
-                    // Action button sitter på vänster sida, knappt en femtedel ner.
-                    flock.start(from: voice.source ?? CGPoint(x: -8, y: space.size.height * 0.185))
-                    flock.hear(voice.shown, width: space.size.width)
-                }
-                .onChange(of: voice.shown) { flock.hear(voice.shown, width: space.size.width) }
-                .onChange(of: space.size.width) { flock.hear(voice.shown, width: space.size.width) }
-                .onChange(of: voice.state) {
-                    guard voice.state == .sent else { return }
-                    if let id = voice.project {
-                        chat.code.dictate(voice.text, to: id)
-                        voice.close()
-                        return
-                    }
-                    guard chat.sendDictation(voice.text, into: voice.destination, spoken: flock.block(in: space.size)) else {
-                        voice.close()
-                        return
-                    }
-                    flock.leave(to: next)
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.3))
-                        voice.close()
-                    }
-                }
-            }
-            .ignoresSafeArea()
-            .accessibilityElement()
-            .accessibilityLabel(voice.shown.isEmpty ? (voice.inCall ? callStatus : "Lyssnar") : voice.shown.joined(separator: " "))
+            backgroundFlock
 
             if voice.inCall {
-                callControls
+                callInterface
                     .onAppear { voice.callVisible(true) }
-                    .onDisappear { voice.callVisible(false) }
-            } else if voice.state == .listening { controls.transition(.opacity) }
+                    .onDisappear {
+                        toastTask?.cancel()
+                        voice.callVisible(false)
+                    }
+            } else if voice.state == .listening {
+                controls.transition(.opacity)
+            }
         }
         .animation(.smooth(duration: 0.25), value: voice.state)
     }
 
-    private var callStatus: String {
-        switch voice.state {
-        case .connecting: "Gör dig redo"
-        case .listening: "Lyssnar"
-        case .thinking: voice.answer.isEmpty ? "Tänker" : "Svarar"
-        case .paused: voice.callNote ?? "Pausat"
-        default: "Butlern"
+    private var backgroundFlock: some View {
+        GeometryReader { space in
+            TimelineView(.animation(minimumInterval: still ? 1.0 / 15 : nil, paused: phase != .active)) { timeline in
+                Canvas { context, size in
+                    let mode = VoiceFlock.mode(inCall: voice.inCall, state: voice.state, hasLiveAnswer: !voice.liveAnswer.isEmpty)
+                    flock.draw(&context, size: size, loudness: voice.level.value, birds: !still, mode: mode, now: timeline.date)
+                }
+            }
+            .onAppear {
+                // Action button sitter på vänster sida, knappt en femtedel ner.
+                flock.start(from: voice.source ?? CGPoint(x: -8, y: space.size.height * 0.185))
+                if !voice.inCall { flock.hear(voice.shown, width: space.size.width) }
+            }
+            .onChange(of: voice.shown) {
+                guard !voice.inCall else { return }
+                flock.hear(voice.shown, width: space.size.width)
+            }
+            .onChange(of: space.size.width) {
+                guard !voice.inCall else { return }
+                flock.hear(voice.shown, width: space.size.width)
+            }
+            .onChange(of: voice.state) {
+                guard voice.state == .sent else { return }
+                if let id = voice.project {
+                    chat.code.dictate(voice.text, to: id)
+                    voice.close()
+                    return
+                }
+                guard chat.sendDictation(voice.text, into: voice.destination, spoken: flock.block(in: space.size)) else {
+                    voice.close()
+                    return
+                }
+                flock.leave(to: next)
+                Task {
+                    try? await Task.sleep(for: .seconds(1.3))
+                    voice.close()
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(voice.inCall)
+        .accessibilityLabel(voice.inCall ? "" : (voice.shown.isEmpty ? "Lyssnar" : voice.shown.joined(separator: " ")))
+    }
+
+    private var callInterface: some View {
+        GeometryReader { space in
+            let skyGap = max(96, min(155, space.size.height * 0.165))
+            VStack(spacing: 0) {
+                callHeader
+                Color.clear.frame(height: skyGap)
+                callTranscript
+                callBottomControls
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private var callControls: some View {
-        VStack(spacing: 8) {
-            Text("Butlern")
-                .font(.system(size: 26, design: .serif))
+    private var callHeader: some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Text("Butlern")
+                    .font(.system(size: 26, design: .serif))
+                    .frame(maxWidth: .infinity)
+
+                if voice.savedChatId != nil {
+                    HStack {
+                        Spacer()
+                        Button {
+                            Haptics.tap()
+                            voice.hangUp(openChat: true)
+                        } label: {
+                            Label("Chatt", systemImage: "bubble.left")
+                                .font(.footnote.weight(.medium))
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .accessibilityLabel("Öppna chatt")
+                    }
+                }
+            }
+
             Text(callStatus)
                 .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white.opacity(0.86))
                 .multilineTextAlignment(.center)
                 .contentTransition(.opacity)
+                .animation(.smooth(duration: 0.2), value: callStatus)
                 .accessibilityIdentifier("samtalsstatus")
-            if voice.state == .paused, voice.retryQuestion != nil {
-                Button("Försök igen") { voice.retryCall() }
-                    .buttonStyle(CardButton())
-            }
-            Spacer()
-            HStack(spacing: 22) {
-                // Lika bred som mikrofonknappen, så att lägg på står mitt på skärmen.
-                Color.clear.frame(width: 50, height: 50)
 
-                Button { voice.hangUp() } label: {
-                    Image(systemName: "phone.down.fill")
-                        .font(.title2)
-                        .frame(width: 66, height: 66)
-                        .background(Color(red: 0.84, green: 0.2, blue: 0.22), in: .circle)
+            if voice.state == .paused {
+                Button(voice.retryQuestion != nil ? "Försök igen" : "Fortsätt") {
+                    if voice.retryQuestion != nil { voice.retryCall() }
+                    else { voice.resumeCall() }
                 }
-                .accessibilityLabel("Lägg på")
-
-                Button {
-                    if voice.state == .paused { voice.resumeCall() } else { voice.pauseCall() }
-                } label: {
-                    Image(systemName: voice.state == .paused ? "mic.fill" : "pause.fill")
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 50, height: 50)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(voice.state == .paused ? "Fortsätt samtalet" : "Pausa samtalet")
+                .buttonStyle(CardButton())
+                .padding(.top, 2)
+                .transition(.opacity)
             }
-            .font(.title3)
-            .buttonStyle(.plain)
         }
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.25), radius: 5)
         .padding(.horizontal, 22)
         .padding(.top, 14)
-        .padding(.bottom, 40)
+    }
+
+    private var callTranscript: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                ForEach(voice.callHistory) { turn in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(turn.question)
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.56))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(turn.answer)
+                            .font(.system(size: 26, design: .serif))
+                            .foregroundStyle(.white)
+                            .lineSpacing(5)
+                            .shadow(color: .black.opacity(0.32), radius: 3, y: 1.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .contextMenu {
+                                Button("Kopiera", systemImage: "doc.on.doc") { copyText(turn.answer) }
+                            }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if let question = voice.liveQuestion {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(question)
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.56))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !voice.liveAnswer.isEmpty {
+                            Text(voice.liveAnswer)
+                                .font(.system(size: 26, design: .serif))
+                                .foregroundStyle(.white)
+                                .lineSpacing(5)
+                                .shadow(color: .black.opacity(0.32), radius: 3, y: 1.5)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .contextMenu {
+                                    Button("Kopiera", systemImage: "doc.on.doc") { copyText(voice.liveAnswer) }
+                                }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if !voice.words.isEmpty {
+                    Text(voice.text)
+                        .font(.system(size: 23, design: .serif))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .lineSpacing(4)
+                        .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                Color.clear.frame(height: 8)
+            }
+            .padding(.horizontal, 26)
+            .padding(.top, 26)
+            .padding(.bottom, 18)
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollPosition($callScroll)
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: Reading.self, of: { geometry in
+            let bottom = geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom
+            let length = geometry.contentSize.height
+            return Reading(length: length, distance: length - bottom, height: geometry.containerSize.height)
+        }, action: { before, now in
+            if before.length == now.length && abs(before.height - now.height) < 1 {
+                callNewest = now.newest
+            }
+        })
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.08),
+                    .init(color: .black, location: 0.92),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .overlay(alignment: .top) {
+            if copiedToast {
+                Label("Kopierat", systemImage: "checkmark")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.top, 6)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !callNewest && hasCallContent {
+                Button {
+                    callNewest = true
+                    scrollCallToBottom(animated: true)
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(.trailing, 20)
+                .padding(.bottom, 12)
+                .accessibilityLabel("Hoppa till senaste")
+                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            }
+        }
+        .onChange(of: voice.liveAnswer) {
+            if callNewest { scrollCallToBottom(animated: false) }
+        }
+        .onChange(of: voice.callHistory.count) {
+            if callNewest { scrollCallToBottom(animated: true) }
+        }
+        .onChange(of: voice.liveQuestion) {
+            if voice.liveQuestion != nil {
+                callNewest = true
+                scrollCallToBottom(animated: true)
+            }
+        }
+        .onChange(of: voice.words) {
+            if !voice.words.isEmpty, callNewest {
+                scrollCallToBottom(animated: false)
+            }
+        }
+    }
+
+    private var callBottomControls: some View {
+        Button { voice.hangUp() } label: {
+            Image(systemName: "phone.down.fill")
+                .font(.title2)
+                .foregroundStyle(.white)
+                .frame(width: 66, height: 66)
+                .background(Color(red: 0.84, green: 0.2, blue: 0.22), in: .circle)
+        }
+        .buttonStyle(.plain)
+        .shadow(color: .black.opacity(0.28), radius: 8, y: 2)
+        .accessibilityLabel("Lägg på")
+        .padding(.top, 10)
+        .padding(.bottom, 36)
+    }
+
+    private func scrollCallToBottom(animated: Bool) {
+        if animated && !still {
+            withAnimation(.smooth(duration: 0.24)) {
+                callScroll.scrollTo(edge: .bottom)
+            }
+        } else {
+            callScroll.scrollTo(edge: .bottom)
+        }
+    }
+
+    private func copyText(_ value: String) {
+        UIPasteboard.general.string = value
+        Haptics.tap()
+        toastTask?.cancel()
+        withAnimation(.smooth(duration: 0.2)) { copiedToast = true }
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.smooth(duration: 0.25)) { copiedToast = false }
+        }
     }
 
     private var controls: some View {

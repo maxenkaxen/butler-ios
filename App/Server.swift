@@ -313,11 +313,41 @@ struct Server: Codable, Equatable {
         return try JSONDecoder().decode(CallReply.self, from: result)
     }
 
+    /// En rad ur NDJSON-strömmen för ett textsamtal.
+    enum CallStreamEvent: Equatable {
+        case doing(String)
+        case partial(String)
+        case reply(CallReply)
+        case error(String)
+        case ignore
+    }
+
+    static func parseCallLine(_ line: String) throws -> CallStreamEvent {
+        guard let data = line.data(using: .utf8),
+              let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .ignore }
+        if let doing = row["doing"] as? String { return .doing(doing) }
+        if let words = row["partial"] as? String { return .partial(words) }
+        if let reason = row["error"] as? String { return .error(reason) }
+        if row["text"] != nil { return .reply(try JSONDecoder().decode(CallReply.self, from: data)) }
+        return .ignore
+    }
+
     /// Samtal där svaret bara visas som text. Orden kommer i hela ord medan Butlern skriver,
-    /// och en äldre server som skickar allt på en gång fungerar också.
-    func callWriting(_ text: String, history: [CallPair], partial: @escaping @MainActor (String) -> Void) async throws -> CallReply {
+    /// live-status visar verktygen som används, och en äldre server som skickar allt på en gång fungerar också.
+    func callWriting(
+        _ text: String,
+        history: [CallPair],
+        doing: @escaping @MainActor (String) -> Void = { _ in },
+        partial: @escaping @MainActor (String) -> Void
+    ) async throws -> CallReply {
         let earlier = history.suffix(6).map { ["question": $0.question, "answer": $0.answer] }
-        var asking = request("POST", "/api/call", ["text": text, "history": earlier, "localVoice": true, "display": "text"])
+        var asking = request("POST", "/api/call", [
+            "text": text,
+            "history": earlier,
+            "localVoice": true,
+            "display": "text",
+            "status": true,
+        ])
         asking.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
@@ -331,14 +361,13 @@ struct Server: Codable, Equatable {
                 return try JSONDecoder().decode(CallReply.self, from: data)
             }
             for try await line in bytes.lines {
-                guard let data = line.data(using: .utf8),
-                      let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-                if let words = row["partial"] as? String {
-                    await partial(words)
-                    continue
+                switch try Self.parseCallLine(line) {
+                case .doing(let text): await doing(text)
+                case .partial(let words): await partial(words)
+                case .error(let reason): throw ServerError.refused(reason)
+                case .reply(let reply): return reply
+                case .ignore: continue
                 }
-                if let reason = row["error"] as? String { throw ServerError.refused(reason) }
-                return try JSONDecoder().decode(CallReply.self, from: data)
             }
         } catch let error as ServerError { throw error } catch let error as DecodingError { throw error } catch {
             throw ServerError.unreachable
@@ -346,11 +375,16 @@ struct Server: Codable, Equatable {
         throw ServerError.unreachable
     }
 
-    /// Sparar samtalet i chatten. Samma id och samma ordning gör att inget sparas två gånger.
-    func saveCall(_ id: String, chat: String?, pairs: [CallPair]) async throws {
+    /// Sparar samtalet i chatten och returnerar id:t för chatten det sparades i.
+    @discardableResult
+    func saveCall(_ id: String, chat: String?, pairs: [CallPair], final: Bool = false) async throws -> String? {
         var body: [String: Any] = ["id": id, "pairs": pairs.map { ["question": $0.question, "answer": $0.answer] }]
         if let chat { body["chat"] = chat }
-        _ = try await load("POST", "/api/call/save", body)
+        if final { body["final"] = true }
+        let data = try await load("POST", "/api/call/save", body)
+        guard !data.isEmpty else { return chat }
+        struct Saved: Decodable { let chat: String? }
+        return (try? JSONDecoder().decode(Saved.self, from: data))?.chat ?? chat
     }
 
     func projects() async throws -> [CodeProject] { try await get("/api/code") }

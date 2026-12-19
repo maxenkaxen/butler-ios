@@ -251,10 +251,17 @@ final class ChatModel {
             server = Keychain.load()
             // Nycklar från äldre versioner gick bara att läsa med upplåst telefon. Sparas om så att de får den nya regeln.
             if let server { Keychain.save(server) }
-            // Ett samtal sparas i den egna chatt som är öppen, annars i huvudchatten.
+            // Ett samtal sparas i den egna chatt som är öppen, annars skapar servern en ny chatt.
             Voice.shared.chatForCall = { [weak self] in
                 guard let self, let open = self.open, self.threads.contains(where: { $0.id == open }) else { return nil }
                 return open
+            }
+            Voice.shared.onCallSavedChat = { [weak self] id, openChat in
+                guard let self else { return }
+                Task {
+                    await self.reloadMenu()
+                    if openChat { self.go(id) }
+                }
             }
         }
     }

@@ -427,18 +427,12 @@ import XCTest
         let hangUp = app.buttons["Lägg på"]
         XCTAssert(hangUp.waitForExistence(timeout: 5))
         XCTAssertFalse(field.isHittable)
-        let pause = app.buttons["Pausa samtalet"]
-        XCTAssert(pause.waitForExistence(timeout: 4))
-        pause.tap()
-        let resume = app.buttons["Fortsätt samtalet"]
-        XCTAssert(resume.waitForExistence(timeout: 3))
-        shot("33-samtal-pausat")
-        resume.tap()
-        // Butlern svarar med text som står kvar medan mikrofonen lyssnar. Det finns inget svar att avbryta.
-        let reply = app.descendants(matching: .any)["Ja, men jag svarar med text här på skärmen."]
-        XCTAssert(reply.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Pausa samtalet"].exists)
+        // Butlern visar både frågan och svaret i samtalets skrollbara historik medan mikrofonen lyssnar vidare.
+        let reply = app.staticTexts["Ja, men jag svarar med text här på skärmen."]
+        XCTAssert(reply.waitForExistence(timeout: 12))
         shot("34-samtal-svar")
-        XCTAssert(pause.exists)
+        XCTAssertFalse(app.buttons["Pausa samtalet"].exists)
         XCTAssertFalse(app.buttons["Avbryt svaret och prata"].exists)
         XCTAssertFalse(app.buttons["Välj röst"].exists)
         hangUp.tap()

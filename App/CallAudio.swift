@@ -6,7 +6,7 @@ struct CallPair: Equatable {
     let answer: String
 }
 
-struct CallReply: Decodable {
+struct CallReply: Decodable, Equatable {
     let text: String
     let audio: Data?
 }

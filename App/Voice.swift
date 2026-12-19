@@ -106,6 +106,13 @@ enum CallVoice: String, CaseIterable, Identifiable {
     var serverName: String? { self == .phone ? nil : rawValue }
 }
 
+/// En färdig fråga och ett färdigt svar som visas i samtalets skrollbara historik.
+struct CallTurn: Identifiable, Equatable {
+    let id: Int
+    let question: String
+    let answer: String
+}
+
 @MainActor @Observable
 final class Voice {
     static let shared = Voice()
@@ -115,10 +122,24 @@ final class Voice {
     private(set) var inCall = false
     private(set) var callNote: String?
     private(set) var retryQuestion: String?
-    /// Butlerns senaste svar. Syns tills Max börjar prata igen.
+    /// Vad Butlern gör just nu under ett samtal, t.ex. "Öppnar kalendern".
+    private(set) var callDoing: String?
+    /// Avslutade turer i pågående samtal, äldst först.
+    private(set) var callHistory: [CallTurn] = []
+    /// Frågan Butlern just nu svarar på.
+    private(set) var liveQuestion: String?
+    /// Butlerns pågående svar medan orden strömmar in.
+    private(set) var liveAnswer = ""
+    /// Id:t på chatten där det pågående samtalet sparas (antingen öppen chatt eller nyskapad).
+    private(set) var savedChatId: String?
+    /// Sant om samtalet startades utan en öppen tråd (från Start / Ny chatt eller en bot).
+    private(set) var startedWithoutChat = false
+    /// Butlerns senaste svar som ordlista (för bakåtkompatibilitet och tillgänglighet).
     private(set) var answer: [String] = []
-    /// Ger chatten som samtalet ska sparas i, eller nil för huvudchatten.
+    /// Ger chatten som samtalet ska sparas i, eller nil för att skapa en ny chatt.
     @ObservationIgnored var chatForCall: (() -> String?)?
+    /// Kallas när samtalet sparats i en tråd. Andra värdet anger om appen ska öppna chatten direkt.
+    @ObservationIgnored var onCallSavedChat: ((String, Bool) -> Void)?
     @ObservationIgnored private var earlier: [CallPair] = []
     /// Hela samtalet, för chatten. earlier är bara det senaste som Butlern behöver höra.
     @ObservationIgnored private var log: [CallPair] = []
@@ -232,8 +253,15 @@ final class Voice {
         log = []
         saved = 0
         answer = []
+        callHistory = []
+        liveQuestion = nil
+        liveAnswer = ""
+        callDoing = nil
         callId = UUID().uuidString
-        callChat = chatForCall?()
+        let existing = chatForCall?()
+        callChat = existing
+        savedChatId = nil
+        startedWithoutChat = existing == nil
         retryQuestion = nil
         problem = nil
         inCall = true
@@ -246,12 +274,13 @@ final class Voice {
         let current = session
         state = .connecting
         callNote = nil
+        callDoing = nil
         retryQuestion = nil
         turn = Task {
             if simulated { return await sampleCall(current) }
             let shown = await waitForScreen()
             guard !Task.isCancelled, current == session, inCall else { return }
-            guard shown else { return pauseCall("Tryck på mikrofonen när du vill börja.") }
+            guard shown else { return pauseCall("Tryck på Fortsätt när du vill börja.") }
             let allowed = await Self.allowed()
             guard !Task.isCancelled, current == session, inCall else { return }
             guard allowed else { return pauseCall("Tillåt mikrofon och taligenkänning i Inställningar.") }
@@ -266,8 +295,8 @@ final class Voice {
                 return pauseCall("Mikrofonen gick inte att starta.")
             }
             guard active == session, inCall else { return }
-            // Ett svar på skärmen behöver tid att läsas innan tystnaden pausar samtalet.
-            let patience: TimeInterval = answer.isEmpty ? 25 : 60
+            // Långa svar behöver lugn och ro att läsas innan tystnaden pausar samtalet.
+            let patience: TimeInterval = callHistory.isEmpty ? 45 : 120
             let start = ProcessInfo.processInfo.systemUptime
             var silence = TurnSilence()
             while active == session, state == .listening, !finishing {
@@ -287,29 +316,38 @@ final class Voice {
     /// För UI-testet på en simulator. Tar aldrig mikrofonen eller kontaktar servern.
     private func sampleCall(_ current: Int) async {
         let turns = [
-            ("Är det här ett röstsamtal?", "Ja, men jag svarar med text här på skärmen."),
-            ("Sparas det vi säger?", "Ja, allt hamnar i chatten."),
+            ("Är det här ett röstsamtal?", "Öppnar kalendern", "Ja, men jag svarar med text här på skärmen."),
+            ("Sparas det vi säger?", nil, "Ja, allt hamnar i chatten."),
         ]
         var round = 0
         while !Task.isCancelled, inCall, current == session {
-            let (question, reply) = turns[round % turns.count]
+            let (question, tool, reply) = turns[round % turns.count]
             round += 1
             state = .listening
             words = []
             for word in question.split(separator: " ") {
-                do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
                 guard inCall, current == session else { return }
                 words.append(String(word))
-                answer = []
                 level.set(words.count.isMultiple(of: 2) ? 0.4 : 0.8)
             }
             level.set(0)
-            do { try await Task.sleep(for: .milliseconds(760)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             guard inCall, current == session else { return }
             state = .thinking
             words = []
-            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            liveQuestion = question
+            liveAnswer = ""
+            callDoing = tool
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
             guard inCall, current == session else { return }
+            callDoing = nil
+            liveAnswer = reply
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            guard inCall, current == session else { return }
+            callHistory.append(CallTurn(id: callHistory.count, question: question, answer: reply))
+            liveQuestion = nil
+            liveAnswer = ""
             answer = reply.split(separator: " ").map(String.init)
             state = .listening
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
@@ -320,24 +358,40 @@ final class Voice {
         guard inCall else { return }
         endTurn(releaseAudio: true)
         keepAwake(false)
+        callDoing = nil
+        liveQuestion = nil
+        liveAnswer = ""
         callNote = message
         state = .paused
     }
 
-    func hangUp() {
+    func hangUp(openChat: Bool = false) {
         guard inCall else { return }
-        save()
+        let shouldOpen = openChat || (startedWithoutChat && !log.isEmpty)
+        let existingChat = savedChatId ?? callChat
+        save(final: true, openAfter: shouldOpen && existingChat == nil)
         endTurn(releaseAudio: true)
         keepAwake(false)
         showingCall = false
         words = []
         answer = []
         earlier = []
+        log = []
+        saved = 0
+        callHistory = []
+        liveQuestion = nil
+        liveAnswer = ""
+        callDoing = nil
+        savedChatId = nil
+        startedWithoutChat = false
         transcript = Transcript()
         retryQuestion = nil
         callNote = nil
         state = .off
         inCall = false
+        if shouldOpen, let existingChat {
+            onCallSavedChat?(existingChat, true)
+        }
     }
 
     private func endTurn(releaseAudio: Bool = false) {
@@ -360,14 +414,22 @@ final class Voice {
         let current = session
         words = []
         answer = []
+        liveQuestion = question
+        liveAnswer = ""
+        callDoing = nil
         state = .thinking
         callNote = nil
         retryQuestion = question
         turn = Task {
             do {
-                // Orden visas medan Butlern skriver dem. Det färdiga svaret ersätter dem sedan.
-                let reply = try await server.callWriting(question, history: earlier) { [weak self] words in
+                // Orden strömmas rakt in i samtalets skrollvy. Det färdiga svaret flyttas sedan in i historiken.
+                let reply = try await server.callWriting(question, history: earlier) { [weak self] doing in
+                    guard let self, current == self.session, self.inCall, self.state == .thinking, self.liveAnswer.isEmpty else { return }
+                    self.callDoing = doing
+                } partial: { [weak self] words in
                     guard let self, current == self.session, self.inCall, self.state == .thinking else { return }
+                    self.callDoing = nil
+                    self.liveAnswer = words
                     self.answer = words.split(whereSeparator: \.isWhitespace).map(String.init)
                 }
                 guard current == session, inCall, !Task.isCancelled else { return }
@@ -376,9 +438,12 @@ final class Voice {
                 earlier.append(pair)
                 earlier = Array(earlier.suffix(6))
                 log.append(pair)
-                save()
-                // Svaret skrivs ut av flocken och står kvar medan mikrofonen lyssnar efter nästa fråga.
+                callHistory.append(CallTurn(id: callHistory.count, question: question, answer: reply.text))
+                liveQuestion = nil
+                liveAnswer = ""
+                callDoing = nil
                 answer = reply.text.split(whereSeparator: \.isWhitespace).map(String.init)
+                save()
                 Haptics.tap()
                 guard canListen else { return pauseCall() }
                 resumeCall()
@@ -397,13 +462,23 @@ final class Voice {
     }
 
     /// Lägger samtalet i chatten. Det som redan är sparat hoppar servern över, så ett misslyckat försök tas igen nästa gång.
-    private func save() {
-        guard !simulated, log.count > saved, log.count <= 40, let server = Keychain.load() else { return }
+    private func save(final: Bool = false, openAfter: Bool = false) {
+        guard !simulated, !log.isEmpty, log.count <= 40, let server = Keychain.load() else { return }
+        guard final || log.count > saved else { return }
         let id = callId, chat = callChat, pairs = log
         Task {
             do {
-                try await server.saveCall(id, chat: chat, pairs: pairs)
-                if id == callId { saved = max(saved, pairs.count) }
+                let target = try await server.saveCall(id, chat: chat, pairs: pairs, final: final)
+                if id == callId, inCall {
+                    saved = max(saved, pairs.count)
+                    if let target, !target.isEmpty {
+                        callChat = target
+                        savedChatId = target
+                    }
+                }
+                if let target, !target.isEmpty {
+                    onCallSavedChat?(target, openAfter)
+                }
             } catch {}
         }
     }

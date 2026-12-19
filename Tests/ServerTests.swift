@@ -468,6 +468,31 @@ final class ServerTests: XCTestCase {
         XCTAssertNil(fallback.audio)
     }
 
+    func testCallStreamLinesParseDoingPartialReplyAndIgnoreUnknown() throws {
+        XCTAssertEqual(try Server.parseCallLine(#"{"doing":"Öppnar kalendern"}"#), .doing("Öppnar kalendern"))
+        XCTAssertEqual(try Server.parseCallLine(#"{"partial":"Hej Max"}"#), .partial("Hej Max"))
+        XCTAssertEqual(try Server.parseCallLine(#"{"text":"Hej Max!"}"#), .reply(CallReply(text: "Hej Max!", audio: nil)))
+        XCTAssertEqual(try Server.parseCallLine(#"{"error":"Försök igen."}"#), .error("Försök igen."))
+        XCTAssertEqual(try Server.parseCallLine(#"{"future":"okänd"}"#), .ignore)
+        XCTAssertEqual(try Server.parseCallLine("inte json"), .ignore)
+    }
+
+    @MainActor func testCallStatusAndFlockModesFollowState() {
+        XCTAssertEqual(VoiceView.statusText(state: .connecting, doing: nil, hasLiveAnswer: false, note: nil), "Gör dig redo")
+        XCTAssertEqual(VoiceView.statusText(state: .listening, doing: nil, hasLiveAnswer: false, note: nil), "Lyssnar")
+        XCTAssertEqual(VoiceView.statusText(state: .thinking, doing: nil, hasLiveAnswer: false, note: nil), "Tänker")
+        XCTAssertEqual(VoiceView.statusText(state: .thinking, doing: "Öppnar kalendern", hasLiveAnswer: false, note: nil), "Öppnar kalendern…")
+        XCTAssertEqual(VoiceView.statusText(state: .thinking, doing: "Öppnar kalendern", hasLiveAnswer: true, note: nil), "Svarar")
+        XCTAssertEqual(VoiceView.statusText(state: .paused, doing: nil, hasLiveAnswer: false, note: "Avbrutet"), "Avbrutet")
+        XCTAssertEqual(VoiceView.statusText(state: .paused, doing: nil, hasLiveAnswer: false, note: nil), "Pausat")
+
+        XCTAssertEqual(VoiceFlock.mode(inCall: false, state: .listening, hasLiveAnswer: false), .dictation)
+        XCTAssertEqual(VoiceFlock.mode(inCall: true, state: .listening, hasLiveAnswer: false), .listening)
+        XCTAssertEqual(VoiceFlock.mode(inCall: true, state: .thinking, hasLiveAnswer: false), .thinking)
+        XCTAssertEqual(VoiceFlock.mode(inCall: true, state: .thinking, hasLiveAnswer: true), .answering)
+        XCTAssertEqual(VoiceFlock.mode(inCall: true, state: .paused, hasLiveAnswer: false), .paused)
+    }
+
     func testCodeTeamPreventsDuplicatesAndLimitsHelpers() {
         var team = CodeTeam(title: " Projekt ")
         team.toggle(team.lead)
