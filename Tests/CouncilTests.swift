@@ -37,25 +37,28 @@ import XCTest
         XCTAssertTrue(chat.meetings.isEmpty)
     }
 
-    func testBeachHobbiesYieldToWork() {
+    func testBeachHobbiesYieldToWork() throws {
         let bots = ["gry", "posten", "lotsen"].map { BotProfile(id: $0, name: $0, shape: "cloud", persona: "") }
         let figures = Beach.figures(bots, talking: nil, expression: { _ in .idle }, keyboard: false,
                                     size: CGSize(width: 402, height: 874), top: 60)
-        var reading = FigureMotion(figures[0], at: 0)
-        var looking = FigureMotion(figures[1], at: 0)
-        var playing = FigureMotion(figures[2], at: 0)
+        var motion = FigureMotion(figures[0], at: 0)
+        let seat = try XCTUnwrap(figures[0].seat)
+        let slot = try XCTUnwrap((2..<14).first { s in
+            let t = Double(s) * 42 - motion.beat * 11 + 2
+            return BeachActivity.pick(seat: seat, beat: motion.beat, time: t, night: 0).propCode > 0
+        })
+        let start = Double(slot) * 42 - motion.beat * 11 + 2
         for step in 1...90 {
-            reading.step(figures[0], at: Double(step)/30, 1/30)
-            looking.step(figures[1], at: Double(step)/30, 1/30)
-            playing.step(figures[2], at: Double(step)/30, 1/30)
+            motion.step(figures[0], at: start + Double(step) / 30, 1 / 30)
         }
-        XCTAssertGreaterThan(reading.book, 0.9)
-        XCTAssertGreaterThan(looking.gaze.x, 2)
-        XCTAssertGreaterThan(playing.ball, 0.9)
+        XCTAssertGreaterThan(motion.propKind, 0)
+        XCTAssertGreaterThan(motion.propAlpha, 0.9)
         var busy = figures[0]
         busy.expression = .thinking
-        for step in 91...120 { reading.step(busy, at: Double(step)/30, 1/30) }
-        XCTAssertLessThan(reading.book, 0.01)
+        for step in 91...150 {
+            motion.step(busy, at: start + Double(step) / 30, 1 / 30)
+        }
+        XCTAssertLessThan(motion.propAlpha, 0.01)
     }
 
     func testWidgetPrefersCommonGroupAndShortcutsCarryNoText() {

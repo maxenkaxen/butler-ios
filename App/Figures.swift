@@ -26,7 +26,7 @@ enum BeachActivity: Int, CaseIterable, Equatable {
             : [.book, .ball, .laptop, .coffee, .headphones, .sunglasses, .bubbles, .horizon, .nap]
         let period = 42.0
         let slot = max(0, Int(floor((time + beat * 11) / period)))
-        let seed = max(0, slot * 3 + seat * 2 + Int((beat * 10).rounded()))
+        let seed = max(0, slot * 5 + seat * 2 + Int((beat * 10).rounded()))
         return pool[seed % pool.count]
     }
 }
