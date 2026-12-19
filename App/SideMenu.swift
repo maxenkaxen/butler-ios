@@ -70,6 +70,7 @@ struct RootView: View {
         // Molnens skuggor kompileras i förväg, så att Bottar öppnas utan hack.
         .task { await Task.detached(priority: .utility) { _ = FigureKit.shared }.value }
         .onOpenURL { chat.follow($0) }
+        .sheet(isPresented: Binding(get: { chat.showCharm }, set: { chat.showCharm = $0 })) { CharmView() }
         .onAppear { if let url = LocalAlerts.takeLink() { chat.follow(url) } }
         .onReceive(NotificationCenter.default.publisher(for: .butlerOpenLink)) { _ in
             if let url = LocalAlerts.takeLink() { chat.follow(url) }

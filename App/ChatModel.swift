@@ -102,6 +102,8 @@ final class ChatModel {
     }
 
     var showOngoing = false
+    /// Provskärmen för Bluetooth-charmen (`butlern://charm`).
+    var showCharm = false
     let code = CodeWorkspace()
 
     // Chatten som är öppen
@@ -380,6 +382,9 @@ final class ChatModel {
             menuOpen = false
             select(.chat)
             showOngoing = true
+        case "charm":
+            menuOpen = false
+            showCharm = true
         case "chat", "bot":
             guard link.pathComponents.count == 2,
                   link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return }

@@ -252,6 +252,7 @@ final class AnswerWaiter: NSObject, URLSessionDownloadDelegate {
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        Charm.shared.resumeIfEnabled(launchOptions)
         return true
     }
 
