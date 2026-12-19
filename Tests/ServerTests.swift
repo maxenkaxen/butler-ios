@@ -653,7 +653,8 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(body["scheduleLevel"] as? String, "storm")
 
         let chat = ChatModel(demo: true)
-        XCTAssertNil(await chat.saveBot(draft, existing: nil))
+        let saveErr = await chat.saveBot(draft, existing: nil)
+        XCTAssertNil(saveErr)
         let botId = try XCTUnwrap(chat.bots.first?.id)
         let err = await chat.setScheduleLevel(.vind, for: botId)
         XCTAssertNil(err)
