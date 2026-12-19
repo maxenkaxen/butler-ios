@@ -110,22 +110,22 @@ enum CallVoice: String, CaseIterable, Identifiable {
 final class Voice {
     static let shared = Voice()
 
-    enum State { case off, listening, sent, connecting, thinking, speaking, paused }
+    enum State { case off, listening, sent, connecting, thinking, paused }
     private(set) var state = State.off
     private(set) var inCall = false
     private(set) var callNote: String?
     private(set) var retryQuestion: String?
-    private(set) var phoneSpeaking = false
-    var callVoice: CallVoice = CallVoice(rawValue: UserDefaults.standard.string(forKey: "samtalRost") ?? "") ?? .mattias {
-        didSet { UserDefaults.standard.set(callVoice.rawValue, forKey: "samtalRost") }
-    }
-    var localVoice: Bool {
-        get { callVoice == .phone }
-        set { callVoice = newValue ? .phone : .mattias }
-    }
+    /// Butlerns senaste svar. Syns tills Max börjar prata igen.
+    private(set) var answer: [String] = []
+    /// Ger chatten som samtalet ska sparas i, eller nil för huvudchatten.
+    @ObservationIgnored var chatForCall: (() -> String?)?
     @ObservationIgnored private var earlier: [CallPair] = []
+    /// Hela samtalet, för chatten. earlier är bara det senaste som Butlern behöver höra.
+    @ObservationIgnored private var log: [CallPair] = []
+    @ObservationIgnored private var saved = 0
+    @ObservationIgnored private var callId = UUID().uuidString
+    @ObservationIgnored private var callChat: String?
     @ObservationIgnored private var turn: Task<Void, Never>?
-    @ObservationIgnored private var playback: CallAudio?
     @ObservationIgnored private var usingAudio = false
     @ObservationIgnored private var showingCall = false
     @ObservationIgnored private var oldIdleSetting: Bool?
@@ -154,6 +154,9 @@ final class Voice {
     @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
     @ObservationIgnored private var recognition: SFSpeechRecognitionTask?
     @ObservationIgnored private var recognizer: SFSpeechRecognizer?
+    /// Ljudet startas och stängs här, utanför huvudtråden, så att animationen in i samtalet aldrig fastnar.
+    nonisolated private static let audioQueue = DispatchQueue(label: "butlern.ljud", qos: .userInitiated)
+    private static let swedish = SFSpeechRecognizer(locale: Locale(identifier: "sv-SE"))
     /// Räknas upp för varje samtal, så att sena ord från förra gången inte hamnar i det nya.
     @ObservationIgnored private var session = 0
     @ObservationIgnored private var finishing = false
@@ -162,6 +165,8 @@ final class Voice {
     @ObservationIgnored private var demo: Task<Void, Never>?
 
     var text: String { words.joined(separator: " ") }
+    /// Det som står på skärmen: Max ord medan han pratar, annars Butlerns svar.
+    var shown: [String] { inCall && words.isEmpty ? answer : words }
 
     private init() {
         // Ett samtal eller ett alarm tar mikrofonen. Orden som hann höras läggs i skrivfältet.
@@ -224,7 +229,11 @@ final class Voice {
         project = nil
         words = []
         earlier = []
-        phoneSpeaking = false
+        log = []
+        saved = 0
+        answer = []
+        callId = UUID().uuidString
+        callChat = chatForCall?()
         retryQuestion = nil
         problem = nil
         inCall = true
@@ -246,17 +255,19 @@ final class Voice {
             let allowed = await Self.allowed()
             guard !Task.isCancelled, current == session, inCall else { return }
             guard allowed else { return pauseCall("Tillåt mikrofon och taligenkänning i Inställningar.") }
-            // Låt sista ljudet klinga ut innan nästa tur.
-            if !earlier.isEmpty {
-                do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
-            }
             let activeScreen = await waitForScreen()
             guard !Task.isCancelled, current == session, inCall else { return }
             guard activeScreen else { return pauseCall() }
             keepAwake(true)
             begin(from: nil)
-            do { try listen() } catch { return pauseCall("Mikrofonen gick inte att starta.") }
             let active = session
+            do { try await listen() } catch {
+                guard active == session, inCall else { return }
+                return pauseCall("Mikrofonen gick inte att starta.")
+            }
+            guard active == session, inCall else { return }
+            // Ett svar på skärmen behöver tid att läsas innan tystnaden pausar samtalet.
+            let patience: TimeInterval = answer.isEmpty ? 25 : 60
             let start = ProcessInfo.processInfo.systemUptime
             var silence = TurnSilence()
             while active == session, state == .listening, !finishing {
@@ -268,33 +279,40 @@ final class Voice {
                     finish()
                     return
                 }
-                if elapsed > 25, words.isEmpty { return pauseCall("Pausat efter en stunds tystnad.") }
+                if elapsed > patience, words.isEmpty { return pauseCall("Pausat efter en stunds tystnad.") }
             }
         }
     }
 
     /// För UI-testet på en simulator. Tar aldrig mikrofonen eller kontaktar servern.
     private func sampleCall(_ current: Int) async {
+        let turns = [
+            ("Är det här ett röstsamtal?", "Ja, men jag svarar med text här på skärmen."),
+            ("Sparas det vi säger?", "Ja, allt hamnar i chatten."),
+        ]
+        var round = 0
         while !Task.isCancelled, inCall, current == session {
-            words = []
+            let (question, reply) = turns[round % turns.count]
+            round += 1
             state = .listening
-            for phrase in ["Är det här ett röstsamtal?", "Ja, vi pratar utan att skriva i chatten."] {
-                if state == .thinking { state = .speaking }
-                words = []
-                for word in phrase.split(separator: " ") {
-                    do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
-                    guard inCall, current == session else { return }
-                    words.append(String(word))
-                    level.set(words.count.isMultiple(of: 2) ? 0.4 : 0.8)
-                }
-                level.set(0)
-                do { try await Task.sleep(for: .milliseconds(760)) } catch { return }
-                if state == .listening {
-                    state = .thinking
-                    words = []
-                    do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
-                }
+            words = []
+            for word in question.split(separator: " ") {
+                do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
+                guard inCall, current == session else { return }
+                words.append(String(word))
+                answer = []
+                level.set(words.count.isMultiple(of: 2) ? 0.4 : 0.8)
             }
+            level.set(0)
+            do { try await Task.sleep(for: .milliseconds(760)) } catch { return }
+            guard inCall, current == session else { return }
+            state = .thinking
+            words = []
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            guard inCall, current == session else { return }
+            answer = reply.split(separator: " ").map(String.init)
+            state = .listening
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
         }
     }
 
@@ -308,10 +326,12 @@ final class Voice {
 
     func hangUp() {
         guard inCall else { return }
+        save()
         endTurn(releaseAudio: true)
         keepAwake(false)
         showingCall = false
         words = []
+        answer = []
         earlier = []
         transcript = Transcript()
         retryQuestion = nil
@@ -324,15 +344,12 @@ final class Voice {
         session += 1
         turn?.cancel()
         turn = nil
-        playback?.stop()
-        playback = nil
         stop(keepingAudio: !releaseAudio)
     }
 
     func retryCall() {
         if let retryQuestion, state == .paused, inCall, canListen {
             keepAwake(true)
-            do { try activateAudio() } catch { return pauseCall("Ljudet gick inte att starta.") }
             ask(retryQuestion)
         }
     }
@@ -342,32 +359,25 @@ final class Voice {
         endTurn()
         let current = session
         words = []
+        answer = []
         state = .thinking
         callNote = nil
         retryQuestion = question
         turn = Task {
             do {
-                let answer = try await server.call(question, history: earlier, localVoice: localVoice, voice: callVoice.serverName)
+                let reply = try await server.call(question, history: earlier, localVoice: true, display: "text")
                 guard current == session, inCall, !Task.isCancelled else { return }
-                guard canListen else { return pauseCall() }
                 retryQuestion = nil
-                earlier.append(CallPair(question: question, answer: answer.text))
+                let pair = CallPair(question: question, answer: reply.text)
+                earlier.append(pair)
                 earlier = Array(earlier.suffix(6))
-                let audio = CallAudio(level: level)
-                playback = audio
-                state = .speaking
-                let all = answer.text.split(whereSeparator: \.isWhitespace).map(String.init)
-                phoneSpeaking = answer.audio == nil
-                audio.play(answer, progress: { [weak self] fraction, local in
-                    guard let self, self.session == current else { return }
-                    self.phoneSpeaking = local
-                    let size = min(all.count, max(1, Int((Double(all.count) * fraction).rounded(.up))))
-                    if size != self.words.count { self.words = Array(all.prefix(size)) }
-                }) { [weak self] in
-                    guard let self, self.session == current, self.inCall else { return }
-                    self.playback = nil
-                    self.resumeCall()
-                }
+                log.append(pair)
+                save()
+                // Svaret skrivs ut av flocken och står kvar medan mikrofonen lyssnar efter nästa fråga.
+                answer = reply.text.split(whereSeparator: \.isWhitespace).map(String.init)
+                Haptics.tap()
+                guard canListen else { return pauseCall() }
+                resumeCall()
             } catch {
                 guard current == session, !Task.isCancelled else { return }
                 switch error {
@@ -376,9 +386,21 @@ final class Voice {
                 case ServerError.refused(let reason): pauseCall(reason)
                 case ServerError.unreachable: pauseCall("Når inte Butlern. Kontrollera anslutningen.")
                 case is DecodingError: pauseCall("Butlerns svar gick inte att läsa.")
-                default: pauseCall("Ljudet gick inte att spela upp.")
+                default: pauseCall("Något gick fel. Försök igen.")
                 }
             }
+        }
+    }
+
+    /// Lägger samtalet i chatten. Det som redan är sparat hoppar servern över, så ett misslyckat försök tas igen nästa gång.
+    private func save() {
+        guard !simulated, log.count > saved, log.count <= 40, let server = Keychain.load() else { return }
+        let id = callId, chat = callChat, pairs = log
+        Task {
+            do {
+                try await server.saveCall(id, chat: chat, pairs: pairs)
+                if id == callId { saved = max(saved, pairs.count) }
+            } catch {}
         }
     }
 
@@ -403,7 +425,9 @@ final class Voice {
             }
             guard await waitForScreen(), current == session else { return }
             begin(from: source)
-            do { try listen() } catch {
+            let active = session
+            do { try await listen() } catch {
+                guard active == session else { return }
                 stop()
                 state = .off
                 problem = "Mikrofonen gick inte att starta. Försök igen."
@@ -423,24 +447,9 @@ final class Voice {
         state = .listening
     }
 
-    // Samma ljudenhet från första frågan till paus eller avslut.
-    private func activateAudio() throws {
-        guard !usingAudio else { return }
-        let audio = AVAudioSession.sharedInstance()
-        if inCall {
-            try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
-        } else {
-            try audio.setCategory(.record, mode: .default, options: .duckOthers)
-        }
-        try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)
-        try audio.setActive(true)
-        usingAudio = true
-    }
-
-    private func listen() throws {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "sv-SE")), recognizer.isAvailable else { throw CancellationError() }
+    private func listen() async throws {
+        guard let recognizer = Self.swedish, recognizer.isAvailable else { throw CancellationError() }
         self.recognizer = recognizer
-        try activateAudio()
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -450,18 +459,47 @@ final class Voice {
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.request = request
 
-        let engine = AVAudioEngine()
-        let format = engine.inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw CancellationError() }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tap(request, level))
+        // Samma ljudenhet från första frågan till paus eller avslut. Bara inspelning, Butlern svarar med text.
+        let activate = !usingAudio
+        usingAudio = true
+        let engine: AVAudioEngine
+        do { engine = try await Self.startAudio(request: request, level: level, activate: activate) } catch {
+            if activate, request === self.request { usingAudio = false }
+            throw error
+        }
+        // Samtalet kan ha pausats eller avslutats medan ljudet startade.
+        guard request === self.request else {
+            Self.audioQueue.async { engine.inputNode.removeTap(onBus: 0); engine.stop() }
+            throw CancellationError()
+        }
         self.engine = engine
-        engine.prepare()
-        try engine.start()
 
         let session = self.session
         recognition = recognizer.recognitionTask(with: request, resultHandler: Self.results { [weak self] text, firstSound, closes, ended, failed in
             self?.heard(text, firstSound: firstSound, closes: closes, ended: ended, failed: failed, session: session)
         })
+    }
+
+    nonisolated private static func startAudio(request: SFSpeechAudioBufferRecognitionRequest, level: Level, activate: Bool) async throws -> AVAudioEngine {
+        try await withCheckedThrowingContinuation { done in
+            audioQueue.async {
+                do {
+                    if activate {
+                        let audio = AVAudioSession.sharedInstance()
+                        try audio.setCategory(.record, mode: .default, options: .duckOthers)
+                        try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)
+                        try audio.setActive(true)
+                    }
+                    let engine = AVAudioEngine()
+                    let format = engine.inputNode.outputFormat(forBus: 0)
+                    guard format.sampleRate > 0, format.channelCount > 0 else { throw CancellationError() }
+                    engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: format, block: tap(request, level))
+                    engine.prepare()
+                    try engine.start()
+                    done.resume(returning: engine)
+                } catch { done.resume(throwing: error) }
+            }
+        }
     }
 
     // De här två körs utanför huvudtråden och får därför inte höra till den.
@@ -497,6 +535,7 @@ final class Voice {
         if let text {
             transcript.hear(text, closes: closes, firstSound: firstSound)
             words = transcript.words
+            if !words.isEmpty, !answer.isEmpty { answer = [] }
         }
         guard ended else { return }
         heardAll = true
@@ -568,8 +607,10 @@ final class Voice {
     private func silence() {
         demo?.cancel()
         level.set(0)
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            Self.audioQueue.async { engine.stop() }
+        }
         engine = nil
         request?.endAudio()
     }
@@ -582,7 +623,7 @@ final class Voice {
         request = nil
         if usingAudio, !keepingAudio {
             usingAudio = false
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            Self.audioQueue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
         }
     }
 

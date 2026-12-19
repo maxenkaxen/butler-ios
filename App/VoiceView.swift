@@ -30,6 +30,8 @@ final class VoiceFlock {
     private(set) var words: [Word] = []
     private var measured: [String: [(text: String, width: CGFloat)]] = [:]
     private var pointCache: [String: [CGPoint]] = [:]
+    /// Varje ord ritas en gång till en bild med skugga. Att lägga ut text i varje bildruta kostar för mycket när svaret är långt.
+    private var wordImages: [String: Image] = [:]
     private var measuredWidth: CGFloat = 0
     private var flock: [Bird] = []
     private var began = Date.now
@@ -122,13 +124,28 @@ final class VoiceFlock {
         return result
     }
 
+    @MainActor private func image(for word: Word) {
+        guard wordImages[word.text] == nil else { return }
+        let size = CGSize(width: word.width + 2, height: Self.line + 2)
+        let picture = UIGraphicsImageRenderer(size: size).image { _ in
+            let text = word.text as NSString
+            text.draw(at: CGPoint(x: 0, y: 1.5), withAttributes: [.font: Self.uiFont, .foregroundColor: UIColor.black.withAlphaComponent(0.35)])
+            text.draw(at: .zero, withAttributes: [.font: Self.uiFont, .foregroundColor: UIColor.white])
+        }
+        if wordImages.count > 300 { wordImages.removeAll() }
+        wordImages[word.text] = Image(uiImage: picture)
+    }
+
     /// Byter ut det som har ändrats och skriver det som är nytt.
     @MainActor func hear(_ heard: [String], width: CGFloat, now: Date = .now) {
         let available = width - 2 * Self.margin
         guard available > 0 else { return }
         if width != measuredWidth || heard.isEmpty {
             measured.removeAll()
-            if heard.isEmpty { pointCache.removeAll() }
+            if heard.isEmpty {
+                pointCache.removeAll()
+                wordImages.removeAll()
+            }
             measuredWidth = width
         }
         if heard.isEmpty { lift = 0 }
@@ -161,6 +178,7 @@ final class VoiceFlock {
             }
             words[i].place = CGPoint(x: x, y: y)
             x += words[i].width + space
+            image(for: words[i])
         }
     }
 
@@ -287,7 +305,6 @@ final class VoiceFlock {
 
     private func drawWords(_ context: GraphicsContext, origin: CGPoint, t: Double, opacity: Double) {
         guard opacity > 0 else { return }
-        var shadow = context
         var ink = context
         for word in words.reversed() {
             let y = origin.y + word.place.y
@@ -297,10 +314,12 @@ final class VoiceFlock {
             let shown = Self.smooth((t - word.at - 0.12) / 0.28) * opacity * high
             guard shown > 0 else { continue }
             let pos = CGPoint(x: origin.x + word.place.x, y: y)
-            shadow.opacity = shown * 0.35
-            shadow.draw(Text(word.text).font(Self.font).foregroundStyle(.black), at: CGPoint(x: pos.x, y: pos.y + 1.5), anchor: .topLeading)
             ink.opacity = shown
-            ink.draw(Text(word.text).font(Self.font).foregroundStyle(.white), at: pos, anchor: .topLeading)
+            if let picture = wordImages[word.text] {
+                ink.draw(picture, at: pos, anchor: .topLeading)
+            } else {
+                ink.draw(Text(word.text).font(Self.font).foregroundStyle(.white), at: pos, anchor: .topLeading)
+            }
         }
     }
 }
@@ -326,10 +345,10 @@ struct VoiceView: View {
                 .onAppear {
                     // Action button sitter på vänster sida, knappt en femtedel ner.
                     flock.start(from: voice.source ?? CGPoint(x: -8, y: space.size.height * 0.185))
-                    flock.hear(voice.words, width: space.size.width)
+                    flock.hear(voice.shown, width: space.size.width)
                 }
-                .onChange(of: voice.words) { flock.hear(voice.words, width: space.size.width) }
-                .onChange(of: space.size.width) { flock.hear(voice.words, width: space.size.width) }
+                .onChange(of: voice.shown) { flock.hear(voice.shown, width: space.size.width) }
+                .onChange(of: space.size.width) { flock.hear(voice.shown, width: space.size.width) }
                 .onChange(of: voice.state) {
                     guard voice.state == .sent else { return }
                     if let id = voice.project {
@@ -350,7 +369,7 @@ struct VoiceView: View {
             }
             .ignoresSafeArea()
             .accessibilityElement()
-            .accessibilityLabel(voice.words.isEmpty ? (voice.inCall ? callStatus : "Lyssnar") : voice.text)
+            .accessibilityLabel(voice.shown.isEmpty ? (voice.inCall ? callStatus : "Lyssnar") : voice.shown.joined(separator: " "))
 
             if voice.inCall {
                 callControls
@@ -366,7 +385,6 @@ struct VoiceView: View {
         case .connecting: "Gör dig redo"
         case .listening: "Lyssnar"
         case .thinking: "Tänker"
-        case .speaking: voice.phoneSpeaking ? "Svarar med telefonens röst" : "Svarar"
         case .paused: voice.callNote ?? "Pausat"
         default: "Butlern"
         }
@@ -387,26 +405,8 @@ struct VoiceView: View {
             }
             Spacer()
             HStack(spacing: 22) {
-                Menu {
-                    ForEach(CallVoice.allCases) { option in
-                        Button {
-                            voice.callVoice = option
-                            Haptics.tap()
-                        } label: {
-                            if voice.callVoice == option {
-                                Label(option.label, systemImage: "checkmark")
-                            } else {
-                                Text(option.label)
-                            }
-                        }
-                    }
-                    Divider()
-                    Text("AI-rösterna är gratis och läser upp Butlerns svar med naturligt svenskt tal.")
-                } label: {
-                    Image(systemName: "waveform").frame(width: 50, height: 50)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Välj röst")
+                // Lika bred som mikrofonknappen, så att lägg på står mitt på skärmen.
+                Color.clear.frame(width: 50, height: 50)
 
                 Button { voice.hangUp() } label: {
                     Image(systemName: "phone.down.fill")
@@ -417,15 +417,14 @@ struct VoiceView: View {
                 .accessibilityLabel("Lägg på")
 
                 Button {
-                    if voice.state == .paused || voice.state == .speaking { voice.resumeCall() }
-                    else { voice.pauseCall() }
+                    if voice.state == .paused { voice.resumeCall() } else { voice.pauseCall() }
                 } label: {
-                    Image(systemName: voice.state == .paused || voice.state == .speaking ? "mic.fill" : "pause.fill")
+                    Image(systemName: voice.state == .paused ? "mic.fill" : "pause.fill")
                         .contentTransition(.symbolEffect(.replace))
                         .frame(width: 50, height: 50)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(voice.state == .speaking ? "Avbryt svaret och prata" : voice.state == .paused ? "Fortsätt samtalet" : "Pausa samtalet")
+                .accessibilityLabel(voice.state == .paused ? "Fortsätt samtalet" : "Pausa samtalet")
             }
             .font(.title3)
             .buttonStyle(.plain)

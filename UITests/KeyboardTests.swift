@@ -434,11 +434,13 @@ import XCTest
         XCTAssert(resume.waitForExistence(timeout: 3))
         shot("33-samtal-pausat")
         resume.tap()
-        let interrupt = app.buttons["Avbryt svaret och prata"]
-        XCTAssert(interrupt.waitForExistence(timeout: 8))
+        // Butlern svarar med text som står kvar medan mikrofonen lyssnar. Det finns inget svar att avbryta.
+        let reply = app.descendants(matching: .any)["Ja, men jag svarar med text här på skärmen."]
+        XCTAssert(reply.waitForExistence(timeout: 10))
         shot("34-samtal-svar")
-        interrupt.tap()
-        XCTAssert(pause.waitForExistence(timeout: 4))
+        XCTAssert(pause.exists)
+        XCTAssertFalse(app.buttons["Avbryt svaret och prata"].exists)
+        XCTAssertFalse(app.buttons["Välj röst"].exists)
         hangUp.tap()
         XCTAssert(hangUp.waitForNonExistence(timeout: 4))
         XCTAssert(last.waitForExistence(timeout: 4))

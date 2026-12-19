@@ -303,12 +303,21 @@ struct Server: Codable, Equatable {
 
     func ongoing() async throws -> OngoingSnapshot { try await get("/api/ongoing") }
 
-    func call(_ text: String, history: [CallPair], localVoice: Bool, voice: String? = nil) async throws -> CallReply {
+    /// display "text": svaret visas bara på skärmen och servern gör inget ljud.
+    func call(_ text: String, history: [CallPair], localVoice: Bool, voice: String? = nil, display: String? = nil) async throws -> CallReply {
         let earlier = history.suffix(6).map { ["question": $0.question, "answer": $0.answer] }
         var body: [String: Any] = ["text": text, "history": earlier, "localVoice": localVoice]
         if let voice, !localVoice { body["voice"] = voice }
+        if let display { body["display"] = display }
         let result = try await load("POST", "/api/call", body)
         return try JSONDecoder().decode(CallReply.self, from: result)
+    }
+
+    /// Sparar samtalet i chatten. Samma id och samma ordning gör att inget sparas två gånger.
+    func saveCall(_ id: String, chat: String?, pairs: [CallPair]) async throws {
+        var body: [String: Any] = ["id": id, "pairs": pairs.map { ["question": $0.question, "answer": $0.answer] }]
+        if let chat { body["chat"] = chat }
+        _ = try await load("POST", "/api/call/save", body)
     }
 
     func projects() async throws -> [CodeProject] { try await get("/api/code") }
