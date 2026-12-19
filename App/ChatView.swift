@@ -12,9 +12,6 @@ struct ChatView: View {
     @State private var projectText: String?
     @State private var inviteSheet = false
     @State private var showingMeeting = false
-    @State private var orkanBurst: Date?
-    @State private var orkanPull: CGFloat = 0
-    @State private var orkanSway: CGFloat = 0
     @State private var importTarget: ChatDraft?
     @State private var picking = false
     @State private var picked: [PhotosPickerItem] = []
@@ -111,6 +108,7 @@ struct ChatView: View {
                 ongoingSheet
             }
             .onChange(of: chat.visit) {
+                chat.windPull = 0
                 Speaker.shared.stop()
                 arrived = false
                 place = ScrollPosition(edge: .bottom)
@@ -142,7 +140,7 @@ struct ChatView: View {
                         composer
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
                     }
-                    .offset(x: screenDrag + orkanSway)
+                    .offset(x: screenDrag)
                     .transition(still ? AnyTransition.opacity : .move(edge: chat.botThread ? .trailing : .leading).combined(with: .opacity))
             } else if chat.botDirectory {
                 BotsView(chat: chat, party: $party)
@@ -158,7 +156,7 @@ struct ChatView: View {
         // Himlen och sanden på stranden är tomma ytor. Utan det här börjar svepet bara på ett moln eller på vattnet.
         .contentShape(.rect)
         .animation(still ? nil : .snappy(duration: 0.32), value: chat.screen)
-        .gesture(ScreenPan(screen: chat.screen, enabled: !chat.menuOpen && Voice.shared.state == .off) { moved in
+        .gesture(ScreenPan(screen: chat.screen, enabled: !chat.menuOpen && Voice.shared.state == .off, reserved: chat.windZone) { moved in
             guard !still else { return }
             switch chat.screen {
             case .chat: screenDrag = min(0, moved) * 0.35
@@ -186,13 +184,7 @@ struct ChatView: View {
             }
         }
         .overlay(alignment: .top) { TopBar(chat: chat).padding(.top, 2) }
-        .overlay { OrkanGustView(burst: orkanBurst, previewPull: orkanPull).ignoresSafeArea() }
-        .task(id: orkanBurst) {
-            guard orkanBurst != nil else { return }
-            try? await Task.sleep(for: .milliseconds(1450))
-            if !Task.isCancelled { orkanBurst = nil }
-        }
-        .onChange(of: keyboard) { if !keyboard { orkanPull = 0 } }
+        .onChange(of: keyboard) { if !keyboard { chat.windPull = 0 } }
         // Fältet räknar från skärmens kant i stället för från hemstrecket, och från tangentbordet när det är uppe.
         .ignoresSafeArea(.container, edges: .bottom)
         .opacity(listening ? 0 : 1)
@@ -211,7 +203,7 @@ struct ChatView: View {
             let size = CGSize(width: area.size.width, height: area.size.height + top + area.safeAreaInsets.bottom)
             FigureStage(figures: Beach.figures(
                 chat.companions, talking: chat.botThread ? chat.open : nil, expression: { chat.expression(of: $0) }, keyboard: keyboard, size: size, top: top, meetings: chat.beachMeetings,
-                party: party, splash: chat.splash))
+                party: party, splash: chat.splash, activities: chat.beachActivities))
                 .frame(width: size.width, height: size.height)
                 .offset(x: screenDrag, y: -top)
         }
@@ -339,12 +331,12 @@ struct ChatView: View {
             arrived = !chat.rows.isEmpty
         }
         .overlay {
-            // En ny chatt visar himlen tills något skickas. Har Max själv valt en stad skulle linjen gå rakt över husen.
-            if !chat.botThread {
-                StartSun(chat: chat, shown: chat.open == nil && chat.rows.isEmpty && !(chat.chosenOutlook && chat.city != nil),
-                         covered: composerHeight)
+            if chat.open == nil, !chat.botThread, chat.rows.isEmpty, !chat.draft.invite.cavalry {
+                ChatGreeting(covered: composerHeight, pull: chat.windPull)
+                    .transition(.opacity)
             }
         }
+        .animation(still ? nil : .smooth(duration: 0.26), value: chat.draft.invite.cavalry)
         .overlay {
             ZStack {
                 if let bot = chat.activeBot, chat.rows.isEmpty, !chat.working {
@@ -401,7 +393,13 @@ struct ChatView: View {
                 inviteSheet = true
             }.disabled(!photos.isEmpty || draft.importing)
         }
-        if chat.companions.contains(where: { $0.id != chat.open }) {
+        if chat.level == nil && !draft.invite.cavalry {
+            Button("Orkan", systemImage: "hurricane") {
+                Haptics.orkanBurst()
+                draft.invite.setOrkan(true)
+            }.disabled(!photos.isEmpty || draft.importing)
+        }
+        if !draft.invite.active, chat.companions.contains(where: { $0.id != chat.open }) {
             Button("Bjud in bottar", systemImage: "person.2") { inviteSheet = true }
                 .disabled(!photos.isEmpty || draft.importing)
         }
@@ -441,9 +439,11 @@ struct ChatView: View {
                         choose: { chat.choose($0) },
                         orkan: draft.invite.cavalry,
                         allowOrkan: canOrkan,
-                        onOrkan: { setOrkan($0, draft: draft) },
+                        detail: draft.invite.teamName,
+                        zone: chat.windZone,
+                        onOrkan: { draft.invite.setOrkan($0) },
                         onEditOrkan: { inviteSheet = true },
-                        onPull: { orkanPull = $0 }
+                        onPull: { chat.windPull = Double($0) }
                     )
                     .transition(.opacity)
                 }
@@ -454,14 +454,6 @@ struct ChatView: View {
                      addLabel: chat.activeBot == nil ? "Lägg till bild" : "Fler val", sendLabel: "Skicka", ready: ready || draft.importing, busy: chat.busy || draft.importing || excess > 0,
                      project: nil, destination: draft, measure: { field = $0 }, send: send) {
                 moreActions(draft)
-            }
-            .overlay {
-                if draft.invite.active {
-                    Capsule().stroke(LinearGradient(colors: [.orange.opacity(0.65), .white, .cyan.opacity(0.65)],
-                                                   startPoint: .leading, endPoint: .trailing), lineWidth: 1.4)
-                        .shadow(color: .cyan.opacity(0.6), radius: 5)
-                        .allowsHitTesting(false)
-                }
             }
             .modifier(ComposerInsets(keyboard: keyboard, lift: keyboardLift))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
@@ -503,18 +495,6 @@ struct ChatView: View {
                 }
                 target.photos.append(photo)
             }
-        }
-    }
-
-    private func setOrkan(_ on: Bool, draft: ChatDraft) {
-        draft.invite.cavalry = on
-        guard on else { return }
-        orkanBurst = .now
-        guard !still else { return }
-        withAnimation(.easeOut(duration: 0.14)) { orkanSway = 10 }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(140))
-            withAnimation(.spring(duration: 0.48, bounce: 0.28)) { orkanSway = 0 }
         }
     }
 
@@ -713,6 +693,7 @@ struct AnswerRow: View {
 struct ScreenPan: UIGestureRecognizerRepresentable {
     let screen: ChatModel.Screen
     let enabled: Bool
+    let reserved: WindZone
     let changed: (CGFloat) -> Void
     let ended: (CGFloat, CGFloat) -> Void
 
@@ -727,6 +708,12 @@ struct ScreenPan: UIGestureRecognizerRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var screen: ChatModel.Screen = .chat
         var enabled = true
+        var reserved: WindZone?
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            let start = touch.location(in: recognizer.view?.window)
+            return reserved?.contains(start) != true
+        }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard enabled, let pan = recognizer as? UIPanGestureRecognizer else { return false }
@@ -755,12 +742,14 @@ struct ScreenPan: UIGestureRecognizerRepresentable {
         pan.delegate = context.coordinator
         context.coordinator.screen = screen
         context.coordinator.enabled = enabled
+        context.coordinator.reserved = reserved
         return pan
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
         context.coordinator.screen = screen
         context.coordinator.enabled = enabled
+        context.coordinator.reserved = reserved
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {

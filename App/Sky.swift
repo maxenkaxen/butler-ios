@@ -18,6 +18,8 @@ struct SkyScene: Equatable {
     /// Sant när Butlern tänker i Chatt. Då andas horisonten med en varm glöd.
     var thinking = false
     var splash: Beach.Splash?
+    var orkan = false
+    var windPull = 0.0
 
     var shore: Double { place == .beach ? 1 - menu : 0 }
     var talk: Double { place == .beach && talking ? 1 - menu : 0 }
@@ -101,7 +103,48 @@ struct Camera {
     }
 }
 
-/// Himlen som aldrig stannar. Den ligger längst bak i hela appen.
+/// Fingret styr molnen ända tills det släpper. En godkänd gest ger en enda ljusvåg.
+/// Ingen tidsstyrd återställning som kan råka avbryta nästa drag.
+struct Cyclone {
+    private(set) var amount = 0.0
+    private(set) var angle = 0.0
+    private(set) var light = 0.0
+    private var center = 0.65
+    private var wasOn = false
+    private var age = 2.0
+    private(set) var moving = false
+
+    mutating func update(_ scene: SkyScene, seconds: Double, still: Bool) -> SIMD4<Float> {
+        let dt = min(0.10, max(0, seconds))
+        let allowed = scene.place == .new || scene.place == .chat || (scene.place == .beach && scene.talking)
+        let active = allowed && scene.orkan
+        let pull = allowed ? min(1, max(0, scene.windPull)) : 0
+        let focus = scene.typing ? 0.706 : 0.59
+        if active && !wasOn { age = 0 }
+        if !active || still { age = 2 }
+        wasOn = active
+        age = min(2, age + dt)
+        light = age < 1.65 ? pow(sin(.pi * pow(age / 1.65, 0.65)), 2) : 0
+        let level = scene.place == .new ? 0.87 : 0.71
+        let target = (active ? level + light * (1 - level) : pull * 0.92) * max(0, 1 - scene.menu)
+        if still {
+            angle = 0
+            amount = target
+            center = focus
+        } else {
+            if amount < 0.001 { center = focus }
+            center += (focus - center) * (1 - exp(-6 * dt))
+            let pace = pull > 0 ? 32.0 : active ? 13.0 : 7.0
+            amount += (target - amount) * (1 - exp(-pace * dt))
+            if amount < 0.001 && target == 0 { amount = 0 }
+            if amount > 0 { angle += dt * (0.127 + 0.26 * pull + 1.46 * light) }
+        }
+        moving = !still && (abs(amount - target) > 0.009 || age < 1.65 || pull > 0)
+        return SIMD4(Float(amount), Float(angle), Float(light), Float(center))
+    }
+}
+
+/// Himlen som ligger längst bak i hela appen.
 struct SkyView: UIViewRepresentable {
     let scene: SkyScene
     @Environment(\.accessibilityReduceMotion) private var still
@@ -155,6 +198,7 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         var shade = SIMD4<Float>()
         var town = SIMD4<Float>()
         var life = SIMD4<Float>() // byggt, ljusvåg, vila, hur mycket av Kod som syns
+        var wind = SIMD4<Float>() // styrka, vridning, ljus, höjd
     }
 
     let device: MTLDevice
@@ -191,6 +235,7 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
     private var air: MTLTexture?
     private var camera: Camera?
     private var galaxy = Galaxy()
+    private var cyclone = Cyclone()
     private var towns: [City: MTLTexture] = [:]
     private var loading: Set<City> = []
     private var shown: City?
@@ -256,12 +301,13 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         commands.commit()
         // Molnen driver långsamt och klarar sig med en lägre takt. Kameran får hela.
         let moving = camera.map { !$0.resting(at: scene, light: light) } ?? true
-        let glow = (camera?.energy.value ?? 0) > 0.01 || scene.place == .code && galaxy.moving(scene.work)
+        let glow = cyclone.moving || (camera?.energy.value ?? 0) > 0.01 || scene.place == .code && galaxy.moving(scene.work)
         let info = ProcessInfo.processInfo
         let tired = info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         guard !still else { return }
         let pace = moving ? (tired ? 60 : 120) : glow ? (tired ? 30 : 60) : tired ? 15 : 30
-        if view.preferredFramesPerSecond != pace { view.preferredFramesPerSecond = pace }
+        let frames = cyclone.amount > 0.001 ? min(pace, tired ? 30 : 60) : pace
+        if view.preferredFramesPerSecond != frames { view.preferredFramesPerSecond = frames }
     }
 
     /// Flyttar kameran, byter stad och räknar ut allt som skuggorna behöver.
@@ -307,6 +353,7 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         }
         values.town = SIMD4(light.town, 0)
         values.life = Self.life(galaxy, shown: north * (1 - shore))
+        values.wind = cyclone.update(scene, seconds: seconds, still: still)
         return values
     }
 

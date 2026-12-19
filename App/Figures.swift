@@ -19,15 +19,62 @@ enum BeachActivity: Int, CaseIterable, Equatable {
         rawValue <= 8 ? Double(rawValue) : 0
     }
 
-    /// Väljer aktivitet dynamiskt efter tid, plats och dygn så att bottarna byter grej och inte härmar grannen.
+    var title: String {
+        switch self {
+        case .book: "Läsa en bok"
+        case .ball: "Spela boll"
+        case .laptop: "Sitta vid datorn"
+        case .telescope: "Spana med kikare"
+        case .coffee: "Ta en fika"
+        case .headphones: "Lyssna på musik"
+        case .sunglasses: "Sola"
+        case .bubbles: "Blåsa såpbubblor"
+        case .horizon: "Titta ut över havet"
+        case .nap: "Ta en tupplur"
+        }
+    }
+
+    private static let day: [BeachActivity] = [.book, .sunglasses, .ball, .horizon, .laptop, .coffee, .headphones, .nap, .bubbles]
+    private static let evening: [BeachActivity] = [.telescope, .coffee, .book, .horizon, .laptop, .headphones, .nap, .bubbles]
+    static let period = 42.0
+
+    /// Grannarna har olika platser i turordningen och reser sig med några sekunders mellanrum.
+    static func localTime(seat: Int, beat: Double, time: Double) -> Double {
+        time + Double(seat) * 3.25 + 0.35 * beat
+    }
+
     static func pick(seat: Int, beat: Double, time: Double, night: Double) -> BeachActivity {
-        let pool: [BeachActivity] = night > 0.45
-            ? [.telescope, .laptop, .coffee, .book, .headphones, .bubbles, .horizon, .nap]
-            : [.book, .ball, .laptop, .coffee, .headphones, .sunglasses, .bubbles, .horizon, .nap]
-        let period = 42.0
-        let slot = max(0, Int(floor((time + beat * 11) / period)))
-        let seed = max(0, slot * 5 + seat * 2 + Int((beat * 10).rounded()))
-        return pool[seed % pool.count]
+        let pool = night > 0.45 ? evening : day
+        let cycle = localTime(seat: seat, beat: beat, time: time)
+        let slot = max(0, Int(floor(cycle / period)))
+        return pool[(slot + max(0, seat)) % pool.count]
+    }
+
+    /// Samma takt och rörelse som bollen, koppen och kikaren i bilden.
+    func gaze(at time: Double) -> SIMD2<Double> {
+        switch self {
+        case .book:
+            let scan = (time * 0.46).truncatingRemainder(dividingBy: 1)
+            return [0.105 * (2 * scan - 1), -0.10]
+        case .ball:
+            let phase = (time * 0.70).truncatingRemainder(dividingBy: 1)
+            return [0.29, -0.15 + 1.16 * phase * (1 - phase)]
+        case .laptop: return [sin(time * 2.35) * 0.11, -0.13 + sin(time * 4.8) * 0.014]
+        case .telescope: return [0.35, 0.19 + sin(time * 0.62) * 0.04]
+        case .coffee:
+            let phase = (time / 7).truncatingRemainder(dividingBy: 1)
+            func ease(_ low: Double, _ high: Double) -> Double {
+                let x = min(1, max(0, (phase - low) / (high - low)))
+                return x * x * (3 - 2 * x)
+            }
+            let sip = ease(0.42, 0.59) * (1 - ease(0.71, 0.90))
+            return [-0.31 * (1 - sip), -0.08 + 0.16 * sip]
+        case .headphones: return [sin(time * 1.8) * 0.17, 0.05 + abs(sin(time * 3.8)) * 0.05]
+        case .sunglasses: return [0.16 * sin(time * 0.45), 0.06]
+        case .bubbles: return [0.25 + sin(time * 0.9) * 0.05, 0.16 + sin(time * 1.2) * 0.07]
+        case .horizon: return [2.78 + sin(time * 0.3) * 0.15, 0.08]
+        case .nap: return [0.09, 0.11]
+        }
     }
 }
 
@@ -47,6 +94,7 @@ struct BotFigure: Identifiable, Equatable {
     /// Ett litet hopp varje gång värdet ändras.
     var hops = 0
     var seat: Int?
+    var preferredActivity: BeachActivity?
     var partner: Double?
     var splash: Beach.Splash?
     var whereToLook = 0.0
@@ -158,7 +206,7 @@ struct FigureMotion {
     }
 
     /// Minska rörelse: rakt till målet, sedan stilla.
-    mutating func settle(_ figure: BotFigure) {
+    mutating func settle(_ figure: BotFigure, night: Double = 0) {
         x = figure.x
         foot = figure.foot
         half = figure.half
@@ -167,10 +215,14 @@ struct FigureMotion {
         smile = Self.smile(figure.expression)
         open = Self.openness(figure.expression)
         wink = figure.expression == .wink ? 1 : 0
-        let hasBook = figure.seat == 0 && figure.partner == nil
-        propKind = hasBook ? BeachActivity.book.propCode : 0
-        propAlpha = hasBook ? 1 : 0
-        gaze = hasBook ? SIMD2(0, -0.19) : SIMD2(figure.shape.build.home)
+        let available = figure.partner == nil && (figure.expression == .idle || figure.expression == .happy)
+        let activity: BeachActivity? = available ? figure.seat.map {
+            figure.preferredActivity ?? BeachActivity.pick(seat: $0, beat: beat, time: 0, night: night)
+        } : nil
+        propKind = activity?.propCode ?? 0
+        propAlpha = propKind > 0 ? 1 : 0
+        gaze = activity?.gaze(at: 40 + beat * 11) ?? SIMD2(figure.shape.build.home)
+        if activity == .nap { smile = -1 }
         (lift, squash, tilt, breath) = (0, 0, 0, 0)
         hops = figure.hops
     }
@@ -226,41 +278,20 @@ struct FigureMotion {
             target = [max(-0.74, min(0.74, figure.whereToLook)), 0.31]
         } else if let seat = figure.seat, figure.expression == .idle || figure.expression == .happy {
             let shifted = time + beat * 11
-            let cycle = shifted.truncatingRemainder(dividingBy: 42.0)
-            if cycle >= 0 && cycle < 33 {
-                let activity = BeachActivity.pick(seat: seat, beat: beat, time: time, night: night)
+            let phase = BeachActivity.localTime(seat: seat, beat: beat, time: time)
+                .truncatingRemainder(dividingBy: BeachActivity.period)
+            if phase < 39 || figure.preferredActivity != nil {
+                let activity = figure.preferredActivity ?? BeachActivity.pick(seat: seat, beat: beat, time: time, night: night)
                 wantedProp = activity.propCode
+                target = activity.gaze(at: shifted)
                 switch activity {
-                case .book:
-                    focusedActivity = true
-                    target = [sin(shifted * 1.8) * 0.14, -0.19]
-                case .ball:
-                    focusedActivity = true
-                    let phase = (time * 0.78).truncatingRemainder(dividingBy: 1)
-                    let bounce = 4 * phase * (1 - phase)
-                    target = [0.42, -0.14 + bounce * 0.29]
-                case .laptop:
-                    focusedActivity = true
-                    target = [sin(shifted * 2.3) * 0.18, -0.22 + sin(shifted * 4.8) * 0.025]
-                case .telescope:
-                    focusedActivity = true
-                    target = [0.46, 0.25 + sin(shifted * 0.5) * 0.04]
-                case .coffee:
-                    smilingActivity = sin(shifted * 0.6) > 0.25
-                    target = [-0.36 + sin(shifted * 0.5) * 0.10, -0.11]
+                case .book, .ball, .laptop, .telescope, .bubbles: focusedActivity = true
+                case .coffee: smilingActivity = target.y > -0.02 || sin(shifted * 0.6) > 0.67
                 case .headphones:
-                    groove = 1.0
+                    groove = 1
                     smilingActivity = sin(shifted * 0.9) > 0.1
-                    target = [sin(shifted * 1.8) * 0.20, 0.04 + abs(sin(shifted * 3.8)) * 0.06]
-                case .sunglasses:
-                    target = [0.16 * sin(shifted * 0.45), 0.14]
-                case .bubbles:
-                    focusedActivity = true
-                    target = [0.38 + sin(shifted * 0.9) * 0.14, 0.22 + sin(shifted * 1.2) * 0.10]
-                case .horizon:
-                    target = [2.78 + sin(shifted * 0.3) * 0.15, 0.08]
-                case .nap:
-                    napping = cycle < 25
+                case .nap: napping = true
+                case .sunglasses, .horizon: break
                 }
             }
         }
@@ -435,7 +466,8 @@ final class FigureRenderer: NSObject, MTKViewDelegate {
     var active = true
     private var motions: [String: FigureMotion] = [:]
     private var previous = CACurrentMediaTime()
-    private let began = CACurrentMediaTime() - .random(in: 10...400)
+    // Ett helt antal dag- och nattvarv. Samma aktivitet om stranden öppnas igen.
+    private let began = CACurrentMediaTime() - Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3024)
 
     init?(kit: FigureKit? = FigureKit.shared) {
         guard let kit else { return nil }
@@ -474,7 +506,7 @@ final class FigureRenderer: NSObject, MTKViewDelegate {
         motions = motions.filter { known.contains($0.key) }
         for figure in figures {
             var motion = motions[figure.id] ?? FigureMotion(figure, at: now)
-            if frozen { motion.settle(figure) } else { motion.step(figure, at: now, dt, night: night) }
+            if frozen { motion.settle(figure, night: night) } else { motion.step(figure, at: now, dt, night: night) }
             motions[figure.id] = motion
         }
         var drawn: [(shape: BotShape, motion: FigureMotion)] = []

@@ -7,6 +7,20 @@ struct CouncilInvite: Equatable {
     var active: Bool { cavalry || !bots.isEmpty }
     var body: [String: Any] { ["cavalry": cavalry, "models": cavalry ? models : [], "bots": bots] }
 
+    var teamName: String {
+        let names = models.isEmpty ? "Auto" : models.map { CodeTeam.short($0) }.joined(separator: " + ")
+        switch bots.count {
+        case 0: return names
+        case 1: return names + " · 1 bot"
+        default: return names + " · \(bots.count) bottar"
+        }
+    }
+
+    mutating func setOrkan(_ enabled: Bool) {
+        cavalry = enabled
+        if !enabled { models.removeAll() }
+    }
+
     mutating func toggle(_ id: String, bot: Bool) {
         var list = bot ? bots : models
         if list.contains(id) { list.removeAll { $0 == id } }
@@ -38,76 +52,153 @@ struct InviteSheet: View {
     let draft: ChatDraft
     @State var choice: CouncilInvite
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var still
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Toggle("Orkan", isOn: $choice.cavalry)
-                } footer: {
-                    Text("Gäller nästa fråga. Modellerna får upp till sex tidigare meddelanden härifrån. De kan söka på webben. Samarbetet använder mer kvot.")
-                }
-                if choice.cavalry {
-                    Section {
-                        ForEach(CodeTeam.models) { model in
-                            let picked = choice.models.contains(model.id)
-                            Button {
-                                choice.toggle(model.id, bot: false)
-                            } label: {
-                                row(Brain.displayName(model.id), picked)
-                            }.disabled(!picked && choice.models.count == 2)
-                        }
-                    } header: {
-                        Text(choice.models.isEmpty ? "Automatiskt team" : "Dina val")
-                    } footer: {
-                        Text("Chatten leder. Välj upp till två medhjälpare eller lämna valet till Butlern.")
-                    }
-                }
-                let guests = chat.companions.filter { $0.id != chat.open }
-                if !guests.isEmpty {
-                    Section {
-                        ForEach(guests) { bot in
-                            let picked = choice.bots.contains(bot.id)
-                            Button {
-                                choice.toggle(bot.id, bot: true)
-                            } label: {
-                                row(bot.name, picked)
-                            }.disabled(!picked && choice.bots.count == 2)
-                        }
-                    } header: {
-                        Text("Bjud in bottar")
-                    } footer: {
-                        Text("Upp till två bottar får din nya fråga. Deras privata chattar stannar hos dem.")
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color.clear)
-            .navigationTitle("Samarbeta")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Avbryt") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Klar") {
-                        draft.invite = choice
-                        dismiss()
-                    }
-                }
-            }
-        }
-        .presentationBackground(.thinMaterial)
-        .presentationDetents([.medium, .large])
+    private var guests: [BotProfile] { chat.companions.filter { $0.id != chat.open } }
+
+    private func apply() {
+        guard draft === chat.draft, draft.photos.isEmpty, !draft.importing else { dismiss(); return }
+        let available = Set(guests.map(\.id))
+        choice.bots.removeAll { !available.contains($0) }
+        if choice.cavalry && !draft.invite.cavalry { Haptics.orkanBurst() }
+        draft.invite = choice
+        dismiss()
     }
 
-    private func row(_ name: String, _ picked: Bool) -> some View {
-        HStack {
-            Text(name)
-            Spacer()
-            if picked { Image(systemName: "checkmark") }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.subheadline.weight(.semibold))
+                        .frame(width: 44, height: 44).frost(Circle(), white: 0.62)
+                }
+                .accessibilityLabel("Avbryt")
+                Spacer()
+                Text("Samarbeta").font(.system(.title2, design: .serif))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Klar", action: apply)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 60, minHeight: 40)
+                    .background(Color.ink, in: Capsule())
+            }
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 23) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(isOn: Binding(get: { choice.cavalry }, set: { choice.setOrkan($0) })) {
+                            HStack(spacing: 9) {
+                                CycloneSign()
+                                    .stroke(style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                                    .frame(width: 27, height: 27)
+                                Text("Orkan").font(.system(.title2, design: .serif))
+                            }
+                        }
+                        .tint(Color.ink)
+                        .accessibilityLabel("Orkan")
+                        Text("Flera modeller samarbetar om nästa fråga. Din chatt leder.")
+                            .font(.subheadline).foregroundStyle(Color.ink.opacity(0.75))
+                    }
+
+                    if choice.cavalry {
+                        models
+                        Text("Modellerna kan söka på webben och får upp till sex tidigare meddelanden härifrån. Det går åt mer kvot.")
+                            .font(.footnote).foregroundStyle(Color.ink.opacity(0.72))
+                    }
+                    if !guests.isEmpty { bots }
+                }
+                .padding(.bottom, 30)
+                .animation(still ? nil : .smooth(duration: 0.26), value: choice.cavalry)
+            }
+            .scrollIndicators(.hidden)
         }
-        .foregroundStyle(.primary)
-        .contentShape(Rectangle())
-        .accessibilityValue(picked ? "Vald" : "")
+        .padding(.horizontal, 22)
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.ink)
+        .background(.white.opacity(0.46))
+        .environment(\.colorScheme, .light)
+        .presentationBackground(.regularMaterial)
+        .presentationDragIndicator(.visible)
+        .presentationDetents([.fraction(0.78), .large])
+        .onChange(of: chat.visit) { dismiss() }
+        .sensoryFeedback(.selection, trigger: choice)
+    }
+
+    private var models: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Medhjälpare").font(.headline)
+                Spacer()
+                Button { choice.models.removeAll() } label: {
+                    HStack(spacing: 6) {
+                        if choice.models.isEmpty { Image(systemName: "checkmark") }
+                        Text("Auto")
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 15).frame(height: 36)
+                    .foregroundStyle(choice.models.isEmpty ? Color.white : Color.ink)
+                    .background(choice.models.isEmpty ? Color.ink : Color.white.opacity(0.73), in: Capsule())
+                    .frame(minHeight: 44)
+                }
+                .accessibilityAddTraits(choice.models.isEmpty ? .isSelected : [])
+            }
+            ForEach([Brain.claude, .gpt, .gemini]) { company in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(company.name).font(.footnote.weight(.medium))
+                    HStack(spacing: 6) {
+                        ForEach(company.models) { model in
+                            let selected = choice.models.contains(model.id)
+                            let locked = choice.models.count == 2 && !selected
+                            Button { choice.toggle(model.id, bot: false) } label: {
+                                Text(model.name).font(.subheadline.weight(.medium))
+                                    .lineLimit(1).minimumScaleFactor(0.70)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .foregroundStyle(selected ? .white : Color.ink)
+                                    .background(selected ? Color.ink : Color.white.opacity(0.81), in: Capsule())
+                                    .frame(minHeight: 44)
+                                    .contentShape(.rect)
+                            }
+                            .disabled(locked).opacity(locked ? 0.46 : 1)
+                            .accessibilityLabel(Brain.displayName(model.id))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            Text(choice.models.isEmpty ? "Butlern väljer åt dig. Du kan själv välja upp till två." : "\(choice.models.count) av 2 valda")
+                .font(.footnote).foregroundStyle(Color.ink.opacity(0.72))
+        }
+    }
+
+    private var bots: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Bjud in bottar").font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 8)], spacing: 8) {
+                ForEach(guests) { bot in
+                    let selected = choice.bots.contains(bot.id)
+                    let locked = choice.bots.count == 2 && !selected
+                    Button { choice.toggle(bot.id, bot: true) } label: {
+                        HStack(spacing: 7) {
+                            BotFigureView(shape: bot.botShape, expression: selected ? .happy : .idle, size: 31)
+                            Text(bot.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                            Spacer(minLength: 0)
+                            if selected { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
+                        }
+                        .frame(height: 46).padding(.leading, 7).padding(.trailing, 12)
+                        .foregroundStyle(selected ? Color.white : Color.ink)
+                        .background(selected ? Color.ink : Color.white.opacity(0.74), in: Capsule())
+                        .contentShape(.capsule)
+                    }
+                    .disabled(locked).opacity(locked ? 0.47 : 1)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            Text("Upp till två bottar får din nya fråga. Deras privata chattar stannar hos dem.")
+                .font(.footnote).foregroundStyle(Color.ink.opacity(0.72))
+        }
     }
 }
 
@@ -215,27 +306,28 @@ struct CollaborationChoice: View {
                 }
             }
         }
-        if draft.invite.active {
-            let names = chat.companions.filter { draft.invite.bots.contains($0.id) }.map(\.name)
-            let showOrkan = draft.invite.cavalry && !hideOrkan
-            let parts = (showOrkan ? ["Orkan"] : []) + names
-            if !parts.isEmpty {
-                HStack(spacing: 12) {
-                    Button(action: edit) {
-                        Label(parts.joined(separator: " + "), systemImage: showOrkan ? "hurricane" : "sparkles")
-                            .lineLimit(1).font(.subheadline)
-                    }
-                    .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
-                    Button {
-                        if hideOrkan { draft.invite.bots = [] }
-                        else { draft.invite = CouncilInvite() }
-                    } label: {
-                        Image(systemName: "xmark").frame(width: 32, height: 32)
-                    }.accessibilityLabel("Ta bort samarbetet")
-                }
-                .foregroundStyle(.white)
-                .shadow(radius: 3)
+        if draft.invite.cavalry {
+            if !hideOrkan {
+                OrkanChoice(detail: draft.invite.teamName, edit: edit) { draft.invite.setOrkan(false) }
             }
+        } else if !draft.invite.bots.isEmpty {
+            let names = chat.companions.filter { draft.invite.bots.contains($0.id) }.map(\.name)
+            HStack(spacing: 0) {
+                Button(action: edit) {
+                    Label(names.isEmpty ? "Bjud in bottar" : names.joined(separator: " + "), systemImage: "person.2")
+                        .lineLimit(1).font(.subheadline.weight(.medium))
+                        .padding(.leading, 14)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                }
+                Button { draft.invite.bots.removeAll() } label: {
+                    Image(systemName: "xmark").font(.footnote.weight(.semibold))
+                        .frame(width: 44, height: 44).contentShape(.rect)
+                }.accessibilityLabel("Ta bort samarbetet")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.ink)
+            .frost(Capsule(), white: 0.53)
         }
     }
 }

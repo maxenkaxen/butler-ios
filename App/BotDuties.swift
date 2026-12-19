@@ -29,6 +29,7 @@ struct BotDutiesSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var list: RoutineList { chat.routines }
+    private var currentBot: BotProfile { chat.bots.first { $0.id == bot.id } ?? bot }
 
     var body: some View {
         ScrollView {
@@ -70,7 +71,7 @@ struct BotDutiesSheet: View {
                 card {
                     ForEach(mine) { routine in
                         if routine.id != mine.first?.id { line }
-                        RoutineRow(routine: routine, open: { changing = routine }) { on in
+                        RoutineRow(routine: routine, owner: currentBot, open: { changing = routine }) { on in
                             Task { await list.turn(routine, on: on, at: chat.server) }
                         }
                         .disabled(list.changes[routine.id] != nil)
@@ -85,17 +86,16 @@ struct BotDutiesSheet: View {
 
     /// Nivån som används när boten kör sina scheman, helt separat från chattens nivå.
     @ViewBuilder private var scheduleLevelChoice: some View {
-        let fresh = chat.bots.first { $0.id == bot.id } ?? bot
         header("Nivå för scheman")
-        LevelRow(chosen: fresh.effectiveScheduleLevel) { new in
+        LevelRow(chosen: currentBot.effectiveScheduleLevel, choose: { new in
             Task { levelProblem = await chat.setScheduleLevel(new, for: bot.id) }
-        }
-        note(levelProblem ?? "Gäller när \(bot.name) kör på schema. Chattens egen nivå ändras inte.")
+        })
+        note(levelProblem ?? "Gäller scheman med automatiskt modellval. Chatten och rutiner med en bestämd modell behåller sina val.")
     }
 
     /// Boten i listan är den färska. Den som arket öppnades med ändras inte.
     @ViewBuilder private var noticeChoice: some View {
-        if let mode = (chat.bots.first { $0.id == bot.id } ?? bot).notices {
+        if let mode = currentBot.notices {
             header("Notiser")
             Picker("Notiser från \(bot.name)", selection: Binding(get: { mode }, set: { new in
                 Task { noticeProblem = await chat.setNotices(new, for: bot.id) }

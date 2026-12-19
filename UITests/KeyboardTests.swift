@@ -243,6 +243,36 @@ import XCTest
         shot("23-borttagen")
     }
 
+    private func inviteOrkan() {
+        field.tap()
+        keyboard(true, "för att dra Storm till Orkan")
+        let storm = app.buttons["Storm"]
+        XCTAssert(storm.waitForExistence(timeout: 4))
+        let start = storm.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5))
+        let end = storm.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5))
+        start.press(forDuration: 0.08, thenDragTo: end)
+        let close = app.buttons["Stäng av Orkan"]
+        guard close.waitForExistence(timeout: 4) else {
+            shot("58-orkan-fel")
+            XCTFail("Dra från Storm ska aktivera Orkan utan att öppna menyn")
+            return
+        }
+        sleep(1)
+        shot("58-orkan")
+        app.buttons["Orkan"].tap()
+        XCTAssert(app.buttons["Klar"].waitForExistence(timeout: 4))
+        sleep(1)
+        shot("59-samarbeta")
+        app.buttons["Klar"].tap()
+        XCTAssert(app.buttons["Klar"].waitForNonExistence(timeout: 4))
+        XCTAssert(close.waitForExistence(timeout: 4))
+        close.tap()
+        XCTAssert(close.waitForNonExistence(timeout: 4))
+        if !storm.waitForExistence(timeout: 1) { field.tap() }
+        XCTAssert(storm.waitForExistence(timeout: 4))
+        XCTAssert(app.buttons["Vind"].isSelected, "Den tidigare nivån ska ligga kvar")
+    }
+
     func testCouncilCanBeInvitedAndDismissedBeforeSending() {
         app.launchArguments = ["-demo", "-lang", "-bottar", "-klockan", "18.6"]
         app.launch()
@@ -250,24 +280,9 @@ import XCTest
         app.buttons["Lägg till bild"].tap()
         XCTAssertFalse(app.buttons["Hämta kavalleriet"].waitForExistence(timeout: 1.5), "Hämta kavalleriet ersätts av Orkan")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
-        field.tap()
-        keyboard(true, "för att dra Storm till Orkan")
-        let storm = app.buttons["Storm"]
-        XCTAssert(storm.waitForExistence(timeout: 4))
-        let start = storm.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let end = storm.coordinate(withNormalizedOffset: CGVector(dx: 2.8, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end)
-        let dismissOrkan = app.buttons["Stäng av Orkan"]
-        XCTAssert(dismissOrkan.waitForExistence(timeout: 4))
-        shot("55-orkan")
-        app.buttons["Orkan"].tap()
-        XCTAssert(app.buttons["Klar"].waitForExistence(timeout: 4))
-        shot("56-samarbeta")
-        app.buttons["Klar"].tap()
-        dismissOrkan.tap()
-        XCTAssert(dismissOrkan.waitForNonExistence(timeout: 4))
-        XCTAssert(storm.waitForExistence(timeout: 4))
-        XCTAssert(last.exists)
+        app.buttons["Ny chatt"].firstMatch.tap()
+        sleep(1)
+        inviteOrkan()
     }
 
     func testLevelsShowOnlyWithTheKeyboard() {
@@ -336,7 +351,12 @@ import XCTest
                 XCTAssertFalse(app.buttons["Starta röstsamtal"].exists)
                 XCTAssertFalse(app.buttons["Byt utsikt"].exists)
                 XCTAssertFalse(app.buttons["Hur mår datorn?"].exists)
+                XCTAssert(app.staticTexts["hälsning"].waitForExistence(timeout: 4))
+                XCTAssertEqual(app.staticTexts["hälsning"].label, "God kväll")
                 shot("57-ny-chatt")
+                inviteOrkan()
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.23)).tap()
+                keyboard(false, "efter Orkan")
                 // Svepet ska gå från himlen och sanden också, inte bara från ett moln eller vattnet.
                 for (y, place) in [(0.3, "himlen"), (0.9, "sanden")] {
                     app.buttons["Bottar"].tap()

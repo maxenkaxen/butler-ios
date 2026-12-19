@@ -52,6 +52,7 @@ struct CardView: View {
         let mail: Mail
     }
     @State private var editing: MailDraft?
+    @State private var inspecting = false
 
     private var mail: Mail? { chat.mail(on: card) }
 
@@ -71,6 +72,36 @@ struct CardView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(card.title).font(.system(size: 21, design: .serif))
                     if !card.text.isEmpty { Text(card.text).font(.subheadline).foregroundStyle(Color.ink.opacity(0.8)) }
+                }
+            }
+            if let instruction = card.instruction, !instruction.isEmpty {
+                Button { inspecting = true } label: {
+                    HStack(spacing: 5) {
+                        Text("Läs hela uppdraget")
+                        Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 34)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .sheet(isPresented: $inspecting) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                            Text(card.title).font(.system(.title2, design: .serif))
+                            Spacer()
+                            Button("Klar") { inspecting = false }.buttonStyle(CardButton())
+                        }
+                        ScrollView {
+                            Text(verbatim: instruction)
+                                .font(.system(.body, design: .serif)).lineSpacing(4)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(24)
+                    .presentationDetents([.medium, .large])
+                    .sheetPaper()
                 }
             }
             if card.state == .waiting { choices } else { outcome }
@@ -115,7 +146,7 @@ struct CardView: View {
     private var result: String {
         switch card.state {
         case .waiting, .running: mail == nil ? "Gör det nu" : "Skickar"
-        case .done: mail == nil ? "Klart" : "Skickat"
+        case .done: card.instruction == nil ? (mail == nil ? "Klart" : "Skickat") : "Uppdraget är godkänt"
         case .no: mail == nil ? "Du sa nej" : "Slängt, inget skickades"
         case .old: "För gammalt. Be Butlern om ett nytt."
         case .failed: mail == nil ? "Det gick inte" : "Gick inte att skicka"

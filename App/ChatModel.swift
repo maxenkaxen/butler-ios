@@ -61,6 +61,17 @@ final class ChatModel {
     private var returnChat: String?
     var creatingBot = false
     var splash: Beach.Splash?
+    let windZone = WindZone()
+    var windPull = 0.0
+
+    /// En favorit följer med mellan besöken. Tar aldrig över när boten arbetar eller har något nytt.
+    private(set) var beachActivities: [String: BeachActivity] = [:]
+
+    func beachActivity(_ activity: BeachActivity?, for id: String) {
+        guard beachActivities[id] != activity else { return }
+        beachActivities[id] = activity
+        if !demo { UserDefaults.standard.set(beachActivities.mapValues(\.rawValue), forKey: "strandval") }
+    }
 
     /// Första boten håller i samtalet. Bjud aldrig in andra till ett redan skrivet utkast.
     func gather(_ party: Beach.Party) -> Bool {
@@ -205,6 +216,8 @@ final class ChatModel {
     var editingBot: BotProfile?
     /// Boten vars uppdrag visas.
     var dutiesOf: BotProfile?
+    private let levelWrites = LevelWrites()
+    @ObservationIgnored private var moodExpiry: [String: Task<Void, Never>] = [:]
     private(set) var botMoods: [String: String] = [:]
     /// Falskt så länge servern är för gammal för trådar.
     private(set) var threadsReady = true
@@ -248,6 +261,8 @@ final class ChatModel {
         self.demo = demo
         if !demo { fresh = .latest }
         if !demo {
+            let saved = UserDefaults.standard.dictionary(forKey: "strandval") as? [String: Int]
+            beachActivities = saved?.compactMapValues(BeachActivity.init(rawValue:)) ?? [:]
             server = Keychain.load()
             // Nycklar från äldre versioner gick bara att läsa med upplåst telefon. Sparas om så att de får den nya regeln.
             if let server { Keychain.save(server) }
@@ -485,14 +500,30 @@ final class ChatModel {
     func reloadMenu() async {
         guard let server else { return }
         let version = meetingVersion
+        let levels = levelWrites.version
         async let incoming = server.threads()
-        if let fetchedBots = try? await server.bots(), !Task.isCancelled, self.server == server {
+        if var fetchedBots = try? await server.bots(), !Task.isCancelled, self.server == server {
+            for i in fetchedBots.indices {
+                let id = fetchedBots[i].id
+                if levelWrites.keepLocal(.chat(id), since: levels), let current = bots.first(where: { $0.id == id }) {
+                    fetchedBots[i].level = current.level
+                }
+                if levelWrites.keepLocal(.schedule(id), since: levels), let current = bots.first(where: { $0.id == id }) {
+                    fetchedBots[i].scheduleLevel = current.scheduleLevel
+                }
+            }
             bots = fetchedBots
             if version == meetingVersion { for bot in bots { meetings[bot.id] = bot.meeting } }
         }
         do {
-            let list = try await incoming
+            var list = try await incoming
             guard !Task.isCancelled, self.server == server else { return }
+            for i in list.indices {
+                let id = list[i].id
+                if levelWrites.keepLocal(.chat(id), since: levels), let current = threads.first(where: { $0.id == id }) {
+                    list[i].level = current.level
+                }
+            }
             threads = list
             if version == meetingVersion {
                 for thread in list { meetings[thread.id] = thread.meeting }
@@ -530,6 +561,19 @@ final class ChatModel {
         }
     }
 
+    /// Ett uttryck hör till svaret. En blinkning ska inte hålla kvar boten hela kvällen.
+    private func mood(_ value: String?, for id: String) {
+        moodExpiry.removeValue(forKey: id)?.cancel()
+        botMoods[id] = value
+        guard value != nil else { return }
+        moodExpiry[id] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, let self else { return }
+            self.botMoods[id] = nil
+            self.moodExpiry[id] = nil
+        }
+    }
+
     func handle(_ event: ServerEvent) {
         if event.type == "meeting", let id = event.bot {
             meetingVersion += 1
@@ -539,9 +583,10 @@ final class ChatModel {
         }
         if event.type == "routines" { routineVersion += 1; return }
         if event.type == "mood", let bot = event.bot, let mood = event.mood {
-            botMoods[bot] = mood
+            self.mood(mood, for: bot)
             return
         }
+        if event.type == "state", event.turn == "dots", let bot = event.bot { mood(nil, for: bot) }
         if let card = event.card { return put(card) }
         guard let open, event.bot == open else { return }
         if event.type != "doing" { heard += 1 }
@@ -556,7 +601,6 @@ final class ChatModel {
                 landing = nil
                 working = true
                 doing = nil
-                botMoods[open] = nil
                 began = .now
             case "work":
                 // Svaret kan redan ha kommit, då ska flocken inte lyfta igen.
@@ -580,7 +624,7 @@ final class ChatModel {
         }
         let row = ChatRow(message)
         if message.role == "assistant" {
-            if activeBot != nil, botMoods[message.bot] == nil { botMoods[message.bot] = "happy" }
+            if activeBot != nil, botMoods[message.bot] == nil { mood("happy", for: message.bot) }
             if working, conversation, !showOngoing, !Voice.shared.inCall { landing = row.id }
             if visible { Haptics.landed() }
             if !visible, !demo, !quiet { Island.shared.answer(message.text.isEmpty ? "Du fick en bild" : RichText.plain(message.text), for: target(message.bot)) }
@@ -782,6 +826,9 @@ final class ChatModel {
         do {
             let saved: BotProfile
             if let existing {
+                _ = await levelWrites.saving(.chat(existing.id))?.value
+                _ = await levelWrites.saving(.schedule(existing.id))?.value
+                guard self.server == server else { return "Anslutningen har ändrats." }
                 saved = try await server.updateBot(existing.id, draft.body())
             } else {
                 saved = try await server.createBot(draft.body())
@@ -820,46 +867,53 @@ final class ChatModel {
             if !demo { ChatLevel.latest = level }
             return
         }
-        if botThread {
+        let isBot = botThread
+        let key = LevelWrites.Key.chat(open)
+        let before = self.level
+        if isBot {
             guard let index = bots.firstIndex(where: { $0.id == open }) else { return }
-            let before = bots[index].level
+            if bots[index].scheduleLevel == nil {
+                let schedule = bots[index].effectiveScheduleLevel
+                bots[index].scheduleLevel = schedule
+            }
             bots[index].level = level
-            guard let server else { return }
-            Task {
-                do { _ = try await server.updateBot(open, ["level": level.rawValue]) } catch {
-                    if let index = bots.firstIndex(where: { $0.id == open }) { bots[index].level = before }
-                    show(error)
-                }
-            }
-            return
+        } else {
+            guard let index = threads.firstIndex(where: { $0.id == open }) else { return }
+            threads[index].level = level
+            if !demo { ChatLevel.latest = level }
         }
-        guard let index = threads.firstIndex(where: { $0.id == open }) else { return }
-        let before = threads[index].level
-        threads[index].level = level
-        if !demo { ChatLevel.latest = level }
         guard let server else { return }
-        Task {
-            do { _ = try await server.setLevel(open, level) } catch {
-                if let index = threads.firstIndex(where: { $0.id == open }) { threads[index].level = before }
-                show(error)
+        levelWrites.save(level, for: key, from: before) { next in
+            if isBot { _ = try await server.updateBot(open, ["level": next.rawValue]) }
+            else { _ = try await server.setLevel(open, next) }
+        } failed: { [weak self] saved, error in
+            guard let self, self.server == server else { return }
+            if isBot {
+                if let index = self.bots.firstIndex(where: { $0.id == open }) { self.bots[index].level = saved }
+            } else if let index = self.threads.firstIndex(where: { $0.id == open }) {
+                self.threads[index].level = saved
             }
+            if self.open == open { self.show(error) }
         }
     }
 
-    /// Byter schemanivå på en bot utan att röra chattens egen nivå.
+    /// En schemanivå sparas för sig, även om chattens nivå också håller på att ändras.
     func setScheduleLevel(_ level: ChatLevel, for botId: String) async -> String? {
         guard let index = bots.firstIndex(where: { $0.id == botId }) else { return nil }
+        guard demo || server != nil else { return "Inte ansluten till servern." }
         let before = bots[index].scheduleLevel
         bots[index].scheduleLevel = level
         guard let server else { return nil }
-        do {
-            let updated = try await server.updateBot(botId, ["scheduleLevel": level.rawValue])
-            if let index = bots.firstIndex(where: { $0.id == botId }) { bots[index].scheduleLevel = updated.effectiveScheduleLevel }
-            return nil
-        } catch {
-            if let index = bots.firstIndex(where: { $0.id == botId }) { bots[index].scheduleLevel = before }
-            return "Nivån för scheman gick inte att spara just nu."
+        let task = levelWrites.save(level, for: .schedule(botId), from: before) { next in
+            let updated = try await server.updateBot(botId, ["scheduleLevel": next.rawValue])
+            guard updated.scheduleLevel == next else { throw ServerError.missing }
+        } failed: { [weak self] saved, _ in
+            guard let self, self.server == server,
+                  let index = self.bots.firstIndex(where: { $0.id == botId }) else { return }
+            self.bots[index].scheduleLevel = saved
         }
+        let ok = await task.value
+        return ok ? nil : "Nivån för scheman gick inte att spara just nu."
     }
 
     /// Notisen får botens namn som rubrik.
@@ -934,13 +988,14 @@ final class ChatModel {
     }
 
     private func cleared(_ id: String, reset: Bool) {
-        botMoods[id] = nil
+        mood(nil, for: id)
         olderChats.remove(id)
         freshThreads.remove(id)
         if !reset {
             if returnChat == id { returnChat = nil }
             threads.removeAll { $0.id == id }
             bots.removeAll { $0.id == id }
+            beachActivity(nil, for: id)
             backdrops[id] = nil
             if !demo { UserDefaults.standard.set(backdrops.mapValues(\.rawValue), forKey: "städer") }
         }
@@ -1004,6 +1059,7 @@ final class ChatModel {
         openerTask?.cancel()
         openerTask = nil
         let chat = open
+        let savingLevel = chat.flatMap { levelWrites.saving(.chat($0)) }
         let original = draft
         let choice = fresh
         let background = nextBackdrop
@@ -1015,6 +1071,10 @@ final class ChatModel {
         Task {
             defer { errand.end() }
             do {
+                if let savingLevel, !(await savingLevel.value) {
+                    throw ServerError.refused("Nivån gick inte att spara. Kontrollera valet och försök igen.")
+                }
+                guard self.server == server else { return }
                 var files: [String] = []
                 for (index, photo) in row.picked.enumerated() {
                     // Redan uppladdad om förra försöket dog på vägen.
@@ -1024,6 +1084,7 @@ final class ChatModel {
                     files.append(file)
                     change(row.id) { $0.picked[index].file = file }
                 }
+                guard self.server == server else { return }
                 if let chat {
                     try await server.send(row.message.text, files: files, key: row.id, to: chat, invite: row.invite)
                     if !visible, self.server == server { AnswerWaiter.shared.wait(for: target(chat), on: server) }
@@ -1157,6 +1218,7 @@ final class ChatModel {
     func unpair() {
         Keychain.save(nil)
         server = nil
+        levelWrites.cancelAll()
         visit += 1
         menuReload?.cancel()
         ongoingReload?.cancel()
@@ -1186,6 +1248,8 @@ final class ChatModel {
         chosenOutlook = false
         nextBackdrop = .sky
         splash = nil
+        beachActivities = [:]
+        if !demo { UserDefaults.standard.removeObject(forKey: "strandval") }
         passage = nil
         Pictures.shared.clear()
         Island.shared.clear()
@@ -1198,6 +1262,8 @@ final class ChatModel {
         threads = []
         bots = []
         if !demo, BotShelf.save([]) { WidgetCenter.shared.reloadTimelines(ofKind: BotShelf.kind) }
+        for task in moodExpiry.values { task.cancel() }
+        moodExpiry.removeAll()
         botMoods = [:]
         meetings = [:]
         meetingVersion += 1

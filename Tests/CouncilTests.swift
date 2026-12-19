@@ -43,11 +43,12 @@ import XCTest
                                     size: CGSize(width: 402, height: 874), top: 60)
         var motion = FigureMotion(figures[0], at: 0)
         let seat = try XCTUnwrap(figures[0].seat)
+        let offset = BeachActivity.localTime(seat: seat, beat: motion.beat, time: 0)
         let slot = try XCTUnwrap((2..<14).first { s in
-            let t = Double(s) * 42 - motion.beat * 11 + 2
+            let t = Double(s) * BeachActivity.period - offset + 2
             return BeachActivity.pick(seat: seat, beat: motion.beat, time: t, night: 0).propCode > 0
         })
-        let start = Double(slot) * 42 - motion.beat * 11 + 2
+        let start = Double(slot) * BeachActivity.period - offset + 2
         for step in 1...90 {
             motion.step(figures[0], at: start + Double(step) / 30, 1 / 30)
         }
@@ -88,5 +89,62 @@ import XCTest
         XCTAssertEqual(DesignComparison.fraction(-12, width: 300), 0)
         XCTAssertEqual(DesignComparison.fraction(120, width: 240), 0.5)
         XCTAssertEqual(DesignComparison.fraction(300, width: 240), 1)
+    }
+
+    func testStormDragDoesNotChangeTheOrdinaryLevelOrDiscardGuests() {
+        let chat = ChatModel(demo: true)
+        let level = chat.level
+        chat.draft.invite = CouncilInvite(bots: ["nova"])
+        chat.draft.invite.setOrkan(true)
+        chat.draft.invite.toggle("gemini-4-neon", bot: false)
+        XCTAssertEqual(chat.draft.invite.teamName, "Neon · 1 bot")
+        chat.draft.invite.setOrkan(false)
+        XCTAssertTrue(chat.draft.invite.models.isEmpty)
+        XCTAssertEqual(chat.draft.invite.bots, ["nova"])
+        XCTAssertTrue(chat.draft.invite.active)
+        XCTAssertEqual(chat.level, level)
+        let diagonal = CGSize(width: 84, height: 74)
+        XCTAssertFalse(LevelRow.orkanShouldTrigger(translation: diagonal, predicted: diagonal))
+        XCTAssertFalse(LevelRow.orkanShouldTrigger(translation: CGSize(width: 45, height: 0), predicted: CGSize(width: 100, height: 125)))
+    }
+
+    func testStormGestureReservesOnlyItsOwnArea() {
+        let zone = WindZone()
+        let finger = CGPoint(x: 280, y: 440)
+        XCTAssertFalse(zone.contains(finger))
+        zone.frame = CGRect(x: 244, y: 422, width: 96, height: 44)
+        XCTAssertTrue(zone.contains(finger))
+        XCTAssertFalse(zone.contains(CGPoint(x: 170, y: 440)))
+        XCTAssertFalse(zone.contains(CGPoint(x: 280, y: 488)))
+        zone.frame = .null
+        XCTAssertFalse(zone.contains(finger))
+    }
+
+    func testSkyReturnsToRestAndOnlyPulsesWhenActivated() {
+        var sky = Cyclone()
+        var scene = SkyScene(place: .new, typing: true)
+        func advance(_ frames: Int) {
+            for _ in 0..<frames { _ = sky.update(scene, seconds: 1.0 / 60, still: false) }
+        }
+        scene.windPull = 0.6
+        advance(15)
+        XCTAssertGreaterThan(sky.amount, 0.48)
+        XCTAssertEqual(sky.light, 0)
+        scene.windPull = 0
+        advance(90)
+        XCTAssertEqual(sky.amount, 0)
+        XCTAssertFalse(sky.moving)
+        scene.orkan = true
+        advance(28)
+        XCTAssertGreaterThan(sky.light, 0.84)
+        advance(120)
+        XCTAssertEqual(sky.light, 0)
+        XCTAssertFalse(sky.moving)
+        let still = sky.update(scene, seconds: 1, still: true)
+        XCTAssertEqual(still, sky.update(scene, seconds: 1, still: true))
+        XCTAssertEqual(still.y, 0)
+        scene.place = .code
+        XCTAssertEqual(sky.update(scene, seconds: 1, still: true).x, 0)
+        XCTAssertEqual(MemoryLayout<SkyRenderer.Values>.stride, 11 * MemoryLayout<SIMD4<Float>>.stride)
     }
 }

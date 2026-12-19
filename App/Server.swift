@@ -35,6 +35,8 @@ struct Card: Codable, Identifiable, Equatable {
     var mail: Mail?
     /// Varför det inte går att säga ja just nu.
     var blocked: String?
+    /// Bara projektförslag har en separat instruktion till den som gör jobbet.
+    var instruction: String?
 }
 
 enum Brain: String, CaseIterable, Identifiable {
@@ -455,17 +457,4 @@ enum Keychain {
         }
         return result == errSecSuccess
     }
-}
-
-/// När signeringen går ut. Finns bara i en app som är installerad på en riktig telefon.
-enum Signing {
-    static let expires: Date? = {
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
-              let start = data.range(of: Data("<?xml".utf8)),
-              let end = data.range(of: Data("</plist>".utf8)), start.lowerBound < end.upperBound
-        else { return nil }
-        let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil)
-        return (plist as? [String: Any])?["ExpirationDate"] as? Date
-    }()
 }

@@ -3,7 +3,7 @@ let skySource = """
 #include <metal_stdlib>
 using namespace metal;
 
-struct Values { float4 view, look, mood, zenith, middle, horizon, lit, shade, town, life; };
+struct Values { float4 view, look, mood, zenith, middle, horizon, lit, shade, town, life, wind; };
 struct Corner { float4 position [[position]]; };
 
 vertex Corner whole(uint i [[vertex_id]]) {
@@ -289,7 +289,7 @@ static float4 weather(constant Values &v, float2 u, float time) {
     return float4(c, cover);
 }
 
-fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
+static float4 backgroundAir(Corner in, constant Values &v) {
     float2 size = max(float2(8.0), floor(v.view.xy * 0.42));
     float2 u = float2(in.position.x / size.x, 1.0 - in.position.y / size.y);
     float shore = saturate(v.zenith.w);
@@ -316,6 +316,16 @@ fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
     return mix(weather(v, u, v.view.z), beach, shore);
 }
 
+\(cycloneSource)
+
+fragment float4 air(Corner in [[stage_in]], constant Values &v [[buffer(0)]]) {
+    float4 base = backgroundAir(in, v);
+    if (v.wind.x < 0.002) return base;
+    float2 size = max(float2(8.0), floor(v.view.xy * 0.42));
+    float2 u = float2(in.position.x / size.x, 1.0 - in.position.y / size.y);
+    return cyclone(v, u, base);
+}
+
 // Stjarnorna, staden och nedtoningen bakom texten.
 fragment float4 town(Corner in [[stage_in]], constant Values &v [[buffer(0)]],
                      texture2d<float> sky [[texture(0)]], texture2d<float> photo [[texture(1)]]) {
@@ -330,7 +340,7 @@ fragment float4 town(Corner in [[stage_in]], constant Values &v [[buffer(0)]],
         // Stranden blir mjuk bakom orden i en bots chatt.
         float3 blurred = float3(0.0);
         for (int i = 0; i < 20; i++) {
-            float turnBy = float(i) * 2.39996, far = sqrt((float(i) + 0.5) / 20.0) * 0.026 * talk;
+            float turnBy = float(i) * 2.39996, far = sqrt((float(i) + 0.5) / 20.0) * 0.026 * talk * (1.0 - 0.75 * v.wind.x);
             blurred += sky.sample(soft, float2(u.x + cos(turnBy) * far, 1.0 - u.y + sin(turnBy) * far * v.view.x / v.view.y)).rgb;
         }
         c = blurred / 20.0 * (1.0 - talk * mix(0.40, 0.18, night) * (0.8 + 0.2 * ramp(0.1, 0.7, 1.0 - u.y)));

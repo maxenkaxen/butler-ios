@@ -315,6 +315,31 @@ final class ServerTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(Message.self, from: Data(#"{"id":1,"bot":"gry","role":"assistant","text":"Hej"}"#.utf8)).replies)
     }
 
+    func testRoutineOnlyShowsTheScheduleLevelWhenItChoosesTheModel() {
+        let owner = BotProfile(id: "a", name: "Vera", shape: "cloud", persona: "", level: .bris, scheduleLevel: .storm)
+        var routine = Routine(id: "r", kind: "schema", text: "Nyheter", when: "Varje morgon",
+                              model: "auto", botName: "Vera", lastModel: "gemini-4-neon", bot: "a", editable: true, removable: true)
+        XCTAssertEqual(routine.modelLine(for: owner), "Vera · Storm")
+        XCTAssertEqual(routine.modelLine(for: nil), "Vera · Auto")
+        XCTAssertEqual(routine.lastRun, "Senast körde Gemini Neon")
+        routine.model = "claude-sonnet-5-5"
+        XCTAssertEqual(routine.modelLine(for: owner), "Vera · Claude Sonnet 5.5")
+    }
+
+    func testBotLimitsAgreeWithServerEvenWithEmoji() {
+        var draft = BotDraft()
+        draft.name = String(repeating: "🌊", count: 15)
+        draft.persona = "Hjälper till med vädret."
+        XCTAssertTrue(draft.valid)
+        draft.name += "a"
+        XCTAssertFalse(draft.valid)
+        XCTAssertNotNil(draft.validationNote)
+        draft.name = "Vera"
+        draft.persona = String(repeating: "🌊", count: 751)
+        XCTAssertFalse(draft.valid)
+        XCTAssertNotNil(draft.validationNote)
+    }
+
     func testRoutineKeepsItsFirstChoiceWhenAnotherModelStepsIn() throws {
         let json = #"{"id":"schema_a","kind":"schema","text":"Tåget","when":"Vardagar 07:10","model":"gemini-4-neon","lastModel":"gpt-6.3-astra","usedBackup":true,"editable":true,"removable":true}"#
         var routine = try JSONDecoder().decode(Routine.self, from: Data(json.utf8))
@@ -681,5 +706,15 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(LevelRow.orkanStage(for: 0.55), 2)
         XCTAssertEqual(LevelRow.orkanStage(for: 0.78), 3)
         XCTAssertEqual(LevelRow.orkanStage(for: 0.95), 4)
+    }
+
+    func testProjectInstructionIsOptionalAndKeepsSwedishText() throws {
+        let older = #"{"id":2,"title":"Tillåt","text":"Fortsätt?","state":"väntar"}"#
+        let proposal = #"{"id":3,"title":"Kvällsläge","text":"Dagskvoten är okänd.","state":"väntar","instruction":"Jämför två sätt att förbättra läsbarheten."}"#
+        let decode = JSONDecoder()
+        XCTAssertNil(try decode.decode(Card.self, from: Data(older.utf8)).instruction)
+        let card = try decode.decode(Card.self, from: Data(proposal.utf8))
+        XCTAssertEqual(card.instruction, "Jämför två sätt att förbättra läsbarheten.")
+        XCTAssertEqual(card.text, "Dagskvoten är okänd.")
     }
 }

@@ -116,4 +116,72 @@ import XCTest
         XCTAssertLessThanOrEqual(motion.propAlpha, 1)
         XCTAssertEqual(motion.values(.cloud).count, FigureKit.rows)
     }
+
+    func testSixNeighborsHaveDifferentHobbiesAndAllTenCanBeSeen() {
+        var seen = Set<BeachActivity>()
+        let seeds = [3.87, 0.30, 2.98, 3.75, 1.07, 0.44]
+        for light in [0.0, 0.91] {
+            for seconds in stride(from: 0.0, through: 420.0, by: 1.0) {
+                let picks = seeds.enumerated().map { seat, seed in
+                    BeachActivity.pick(seat: seat, beat: seed, time: seconds, night: light)
+                }
+                XCTAssertEqual(Set(picks).count, seeds.count)
+                seen.formUnion(picks)
+            }
+        }
+        XCTAssertEqual(seen, Set(BeachActivity.allCases))
+    }
+
+    func testPreferredActivityStopsWhenThereIsWorkAndAlsoWorksWithReducedMotion() {
+        let cloud = bot("nova")
+        let choices: [String: BeachActivity] = ["nova": .headphones]
+        func place(_ who: BotProfile, talking: String? = nil) -> BotFigure {
+            Beach.figures([who], talking: talking, expression: { _ in .idle }, keyboard: false,
+                          size: CGSize(width: 402, height: 874), top: 60, activities: choices)[0]
+        }
+        let figure = place(cloud)
+        var motion = FigureMotion(figure, at: 0)
+        motion.settle(figure)
+        XCTAssertEqual(motion.propKind, BeachActivity.headphones.propCode)
+        XCTAssertEqual(motion.propAlpha, 1)
+        XCTAssertEqual(motion.tilt, 0)
+        XCTAssertNil(place(cloud, talking: cloud.id).preferredActivity)
+        let unread = place(bot("nova", text: "Hej", unread: 1))
+        XCTAssertNil(unread.preferredActivity)
+        for i in 1...45 { motion.step(unread, at: Double(i) / 30, 1.0 / 30) }
+        XCTAssertEqual(motion.propAlpha, 0)
+        var sleeping = figure
+        sleeping.expression = .sleep
+        motion.settle(sleeping)
+        XCTAssertEqual(motion.propAlpha, 0)
+    }
+
+    func testBotOnBeachLeavesItsLastExpressionWhenStartingWork() throws {
+        let chat = ChatModel(demo: true)
+        let nova = bot("nova")
+        chat.handle(try XCTUnwrap(ServerEvent(line: #"data: {"type":"mood","bot":"nova","mood":"wink"}"#)))
+        XCTAssertEqual(chat.expression(of: nova), .wink)
+        chat.handle(try XCTUnwrap(ServerEvent(line: #"data: {"type":"state","bot":"nova","turn":"dots"}"#)))
+        XCTAssertEqual(chat.expression(of: nova), .idle)
+    }
+
+    func testEveryShapeCanChangeActivityWithoutMovingItsFeet() {
+        for shape in BotShape.allCases {
+            var figure = BotFigure(id: "ny", shape: shape, x: 180, foot: 600, half: 52, seat: 0)
+            var motion = FigureMotion(figure, at: 0)
+            var time = 0.0
+            for activity in BeachActivity.allCases {
+                figure.preferredActivity = activity
+                for _ in 1...65 {
+                    time += 1.0 / 30
+                    motion.step(figure, at: time, 1.0 / 30)
+                }
+                XCTAssertEqual(motion.propKind, activity.propCode)
+                XCTAssertEqual(motion.foot, 600, accuracy: 0.01)
+                for vector in motion.values(shape) {
+                    XCTAssertTrue(vector.x.isFinite && vector.y.isFinite && vector.z.isFinite && vector.w.isFinite)
+                }
+            }
+        }
+    }
 }

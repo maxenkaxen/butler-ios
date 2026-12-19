@@ -3,6 +3,7 @@ import SwiftUI
 /// En rad under "Sköter" i botens uppdrag.
 struct RoutineRow: View {
     let routine: Routine
+    let owner: BotProfile
     let open: () -> Void
     let turn: (Bool) -> Void
 
@@ -36,7 +37,7 @@ struct RoutineRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(routine.text).font(.subheadline.weight(.semibold)).lineLimit(3)
             Text(routine.blocked ?? routine.timing()).font(.footnote).foregroundStyle(Color.ink.opacity(0.75))
-            RoutineModel(routine: routine)
+            RoutineModel(routine: routine, owner: owner)
         }
         .multilineTextAlignment(.leading)
         .opacity(routine.on == false ? 0.6 : 1)
@@ -47,9 +48,10 @@ struct RoutineRow: View {
 
 private struct RoutineModel: View {
     let routine: Routine
+    let owner: BotProfile?
 
     var body: some View {
-        if let name = routine.modelName {
+        if let name = routine.modelLine(for: owner) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.caption.weight(.medium))
                 if let lastRun = routine.lastRun {
@@ -105,7 +107,7 @@ struct RoutineSheet: View {
                     Text(detail).foregroundStyle(Color.ink.opacity(0.8))
                 }
                 timing
-                RoutineModel(routine: routine)
+                RoutineModel(routine: routine, owner: chat.bots.first { $0.id == routine.bot })
                 if let problem { Text(problem).font(.subheadline.weight(.medium)) }
                 if routine.removable {
                     Button("Ta bort") { removing = true }

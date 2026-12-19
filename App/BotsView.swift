@@ -167,6 +167,19 @@ struct BotsView: View {
         .accessibilityValue(bot.unreadCount > 0 ? "Har något nytt" : bot.stateName == "sleep" ? "Sover" : bot.stateName == "dots" || bot.stateName == "work" ? "Jobbar" : "")
         .contextMenu {
             Button("Se uppdrag", systemImage: "list.bullet") { chat.dutiesOf = bot }
+            if !party.choosing {
+                Menu("På stranden", systemImage: "beach.umbrella") {
+                    Picker("Aktivitet", selection: Binding<BeachActivity?>(
+                        get: { chat.beachActivities[bot.id] },
+                        set: { chat.beachActivity($0, for: bot.id) }
+                    )) {
+                        Text("Följ dygnet").tag(Optional<BeachActivity>.none)
+                        ForEach(BeachActivity.allCases, id: \.self) { item in
+                            Text(item.title).tag(Optional(item))
+                        }
+                    }
+                }
+            }
             Button("Kopiera genvägar till widgeten", systemImage: "square.on.square") {
                 let order = [bot] + chat.companions.filter { $0.id != bot.id }
                 let list = order.map { ShelfBot(id: $0.id, name: "", shape: $0.botShape.rawValue, news: false) }
@@ -372,19 +385,19 @@ struct BotEditorSheet: View {
 
                 if existing == nil {
                     section("Nivå") {
-                        LevelRow(chosen: draft.level) {
+                        LevelRow(chosen: draft.level, choose: {
                             draft.level = $0
                             draft.scheduleLevel = $0
-                        }
+                        })
                         Text(draft.level.note).font(.caption).foregroundStyle(Color.ink.opacity(0.7))
                     }
                 } else {
                     section("Nivå i chatten") {
-                        LevelRow(chosen: draft.level) { draft.level = $0 }
+                        LevelRow(chosen: draft.level, choose: { draft.level = $0 })
                         Text(draft.level.note).font(.caption).foregroundStyle(Color.ink.opacity(0.7))
                     }
                     section("Nivå på schema") {
-                        LevelRow(chosen: draft.scheduleLevel) { draft.scheduleLevel = $0 }
+                        LevelRow(chosen: draft.scheduleLevel, choose: { draft.scheduleLevel = $0 })
                         Text("Används när boten kör schemalagda uppgifter, oavsett vad du väljer i chatten.").font(.caption).foregroundStyle(Color.ink.opacity(0.7))
                     }
                 }

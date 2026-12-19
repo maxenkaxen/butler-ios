@@ -33,7 +33,9 @@ struct RootView: View {
                     talking: chat.botThread,
                     work: chat.code.work,
                     thinking: chat.conversation && !chat.showOngoing && chat.busy,
-                    splash: chat.botDirectory ? chat.splash : nil
+                    splash: chat.botDirectory ? chat.splash : nil,
+                    orkan: chat.conversation && chat.draft.invite.cavalry,
+                    windPull: keyboard && chat.conversation ? chat.windPull : 0
                 )).ignoresSafeArea()
                 // Menyn och chatten sitter ihop och glider förbi som när kameran vrids åt sidan.
                 SideMenu(chat: chat)
@@ -56,7 +58,7 @@ struct RootView: View {
                     .offset(x: x)
             }
             .animation(Self.spring, value: chat.menuOpen)
-            .gesture(SidePan(open: chat.menuOpen, enabled: Voice.shared.state == .off && (chat.menuOpen || chat.screen == .chat)) { drag = $0 } ended: { moved, speed in
+            .gesture(SidePan(open: chat.menuOpen, enabled: Voice.shared.state == .off && (chat.menuOpen || chat.screen == .chat), reserved: chat.windZone) { drag = $0 } ended: { moved, speed in
                 let target = (chat.menuOpen ? menu : 0) + moved + speed * 0.18
                 withAnimation(Self.spring) {
                     chat.menuOpen = target > menu / 2
@@ -83,12 +85,14 @@ struct RootView: View {
 struct SidePan: UIGestureRecognizerRepresentable {
     let open: Bool
     let enabled: Bool
+    let reserved: WindZone
     let changed: (CGFloat) -> Void
     let ended: (CGFloat, CGFloat) -> Void
 
-    init(open: Bool, enabled: Bool, changed: @escaping (CGFloat) -> Void, ended: @escaping (CGFloat, CGFloat) -> Void) {
+    init(open: Bool, enabled: Bool, reserved: WindZone, changed: @escaping (CGFloat) -> Void, ended: @escaping (CGFloat, CGFloat) -> Void) {
         self.open = open
         self.enabled = enabled
+        self.reserved = reserved
         self.changed = changed
         self.ended = ended
     }
@@ -96,6 +100,12 @@ struct SidePan: UIGestureRecognizerRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var open = false
         var enabled = true
+        var reserved: WindZone?
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            let start = touch.location(in: recognizer.view?.window)
+            return open || reserved?.contains(start) != true
+        }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard enabled, let pan = recognizer as? UIPanGestureRecognizer else { return false }
@@ -116,12 +126,14 @@ struct SidePan: UIGestureRecognizerRepresentable {
         pan.delegate = context.coordinator
         context.coordinator.open = open
         context.coordinator.enabled = enabled
+        context.coordinator.reserved = reserved
         return pan
     }
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
         context.coordinator.open = open
         context.coordinator.enabled = enabled
+        context.coordinator.reserved = reserved
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
@@ -192,22 +204,14 @@ struct SideMenu: View {
                 .ignoresSafeArea(edges: .bottom)
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                if chat.noticesLost {
-                    Label("Notiserna når inte fram. Öppna webbversionen av Butlern på hemskärmen, så slås de på igen.", systemImage: "bell.slash")
-                        .foregroundStyle(.white)
-                        .accessibilityIdentifier("notiser-borta")
-                }
-                // Appen måste förnyas varje vecka, så datumet ska gå att se.
-                if let expires = Signing.expires {
-                    Text("Förnyas senast \(expires.formatted(.dateTime.weekday(.wide).day().month().hour().minute().locale(Locale(identifier: "sv_SE"))))")
-                        .foregroundStyle(.white.opacity(0.7))
-                }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if chat.noticesLost {
+                Label("Notiserna når inte fram. Öppna webbversionen av Butlern på hemskärmen, så slås de på igen.", systemImage: "bell.slash")
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 28)
+                    .accessibilityIdentifier("notiser-borta")
             }
-            .font(.footnote)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 28)
         }
         .foregroundStyle(.white)
         .alert("Byt namn", isPresented: Binding { renaming != nil } set: { if !$0 { renaming = nil } }, presenting: renaming) { thread in

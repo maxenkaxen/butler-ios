@@ -140,14 +140,14 @@ struct BotDraft: Equatable {
     var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var cleanPersona: String { persona.trimmingCharacters(in: .whitespacesAndNewlines) }
     var valid: Bool {
-        (1...30).contains(cleanName.count) && (10...1500).contains(cleanPersona.count)
+        (1...30).contains(cleanName.utf16.count) && (10...1500).contains(cleanPersona.utf16.count)
     }
 
     var validationNote: String? {
         if cleanName.isEmpty { return "Skriv ett namn på boten." }
-        if cleanName.count > 30 { return "Namnet får vara högst 30 tecken." }
-        if cleanPersona.count < 10 { return "Skriv lite mer om vad den ska göra." }
-        if cleanPersona.count > 1500 { return "Beskrivningen får vara högst 1500 tecken." }
+        if cleanName.utf16.count > 30 { return "Namnet får vara högst 30 tecken." }
+        if cleanPersona.utf16.count < 10 { return "Skriv lite mer om vad den ska göra." }
+        if cleanPersona.utf16.count > 1500 { return "Beskrivningen får vara högst 1500 tecken." }
         return nil
     }
 

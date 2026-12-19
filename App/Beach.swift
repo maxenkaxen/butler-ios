@@ -77,7 +77,8 @@ enum Beach {
     }
 
     /// Alla figurer för sidan Bottar: på sina platser, eller en av dem överst i sin chatt.
-    static func figures(_ bots: [BotProfile], talking: String?, expression: (BotProfile) -> BotExpression, keyboard: Bool, size: CGSize, top: CGFloat, meetings: [BeachMeeting] = [], party: Party = Party(), splash: Splash? = nil) -> [BotFigure] {
+    static func figures(_ bots: [BotProfile], talking: String?, expression: (BotProfile) -> BotExpression, keyboard: Bool, size: CGSize, top: CGFloat, meetings: [BeachMeeting] = [], party: Party = Party(), splash: Splash? = nil,
+                        activities: [String: BeachActivity] = [:]) -> [BotFigure] {
         if bots.isEmpty {
             return talking == nil ? [BotFigure(id: "ny", shape: .cloud, expression: .happy, x: size.width / 2, foot: size.height * 0.78, half: 72 * size.width / 402)] : []
         }
@@ -101,6 +102,7 @@ enum Beach {
                     figure.partner = dx < 0 ? -1 : 1
                 } else if bot.unreadCount == 0 && bot.stateName == "idle" {
                     figure.seat = index
+                    figure.preferredActivity = activities[bot.id]
                     if let splash, size.width > 0 {
                         figure.splash = splash
                         figure.whereToLook = (splash.x - Double(spot.x / size.width)) * 1.3

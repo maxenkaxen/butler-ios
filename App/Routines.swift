@@ -35,6 +35,12 @@ struct Routine: Decodable, Identifiable, Equatable {
         if let botName, !botName.isEmpty { return "\(botName) · \(name)" }
         return name
     }
+    /// En fast modell på en enskild rutin har företräde framför botens nivå.
+    func modelLine(for owner: BotProfile?) -> String? {
+        guard kind == "schema", model == "auto", let owner, owner.id == bot else { return modelName }
+        return "\(owner.name) · \(owner.effectiveScheduleLevel.name)"
+    }
+
     var lastRun: String? {
         guard let lastModel, !lastModel.isEmpty else { return nil }
         let name = Brain.displayName(lastModel)
