@@ -645,7 +645,7 @@ final class ServerTests: XCTestCase {
 
         let split = BotProfile(id: "b", name: "Projekten", shape: "lighthouse", persona: "Håller koll på projekten.", level: .bris, scheduleLevel: .storm)
         XCTAssertEqual(split.effectiveScheduleLevel, .storm)
-        let draft = BotDraft(split)
+        let draft = BotDraft(bot: split, backdrop: .sky)
         XCTAssertEqual(draft.level, .bris)
         XCTAssertEqual(draft.scheduleLevel, .storm)
         let body = draft.body()
