@@ -136,6 +136,16 @@ struct ChatView: View {
                 messages
                     .id(chat.visit)
                     .animation(.smooth(duration: 0.25), value: chat.visit)
+                    .overlay {
+                        // Utan meddelanden finns ingen rad att trycka på. Håll ytan
+                        // bakom nivåvalet och skrivfältet, även när Orkan täcker hälsningen.
+                        if keyboard && chat.rows.isEmpty && !chat.working {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture { closeKeyboard() }
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .safeAreaBar(edge: .bottom, spacing: 0) {
                         composer
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
@@ -248,6 +258,16 @@ struct ChatView: View {
         .accessibilityLabel("Läs tidigare meddelanden")
     }
 
+    /// Efter att ett ark har stängts kan iOS ha återställt skrivfältet
+    /// innan SwiftUI fått tillbaka sitt fokus. Släpp även den aktiva redigeraren.
+    private func closeKeyboard() {
+        typing = false
+        if keyboard {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                            to: nil, from: nil, for: nil)
+        }
+    }
+
     private var messages: some View {
         ScrollViewReader { reader in ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -322,7 +342,7 @@ struct ChatView: View {
         // Högst upp blir chatten suddig och tonas bort innan den når klockan och batteriet.
         .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: chat.botThread ? Beach.Header.of(keyboard: keyboard).height : 56) }
         .scrollBounceBehavior(.basedOnSize)
-        .simultaneousGesture(TapGesture().onEnded { typing = false })
+        .simultaneousGesture(TapGesture().onEnded { closeKeyboard() })
         .modifier(ChatEdges(newest: $newest, composerHeight: chat.rows.isEmpty ? 0 : composerHeight,
                             fieldHeight: fieldHeight, keyboard: keyboard, top: chat.botThread ? 62 + Beach.Header.of(keyboard: keyboard).height : 118, soft: chat.botThread ? 12 : 42))
         .onChange(of: chat.rows.last?.id) { before, _ in

@@ -355,8 +355,10 @@ import XCTest
                 XCTAssertEqual(app.staticTexts["hälsning"].label, "God kväll")
                 shot("57-ny-chatt")
                 inviteOrkan()
+                keyboard(true, "skrivfältet ska vara öppet efter modellväljaren")
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.23)).tap()
                 keyboard(false, "efter Orkan")
+                shot("60-efter-orkan")
                 // Svepet ska gå från himlen och sanden också, inte bara från ett moln eller vattnet.
                 for (y, place) in [(0.3, "himlen"), (0.9, "sanden")] {
                     app.buttons["Bottar"].tap()
