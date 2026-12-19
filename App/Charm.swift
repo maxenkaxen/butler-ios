@@ -42,6 +42,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     @ObservationIgnored private var finishing: Task<Void, Never>?
     @ObservationIgnored private var background: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private var keepAlive: AVAudioPlayer?
+    @ObservationIgnored private var partial = ""
     @ObservationIgnored private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
     // MARK: Start och stopp
@@ -230,14 +232,18 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         finishing?.cancel()
         task?.cancel()
         task = nil
+        player?.stop()
+        player = nil
         turn += 1
         hold()
+        stayAwake()
         decoder.reset()
         started = Date()
         released = nil
         bytes = 0
         nextSeq = 0
         lost = 0
+        partial = ""
         let place = UIApplication.shared.applicationState == .active ? "förgrunden" : "bakgrunden"
         note("Knappen in (appen i \(place))")
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "sv-SE")), recognizer.isAvailable else {
@@ -245,9 +251,11 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
             return fail("Taligenkänningen är inte tillgänglig")
         }
         let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = false
+        // Delresultaten gör att svaret kan gå iväg direkt när knappen släpps, i stället för att vänta på "slutgiltigt".
+        request.shouldReportPartialResults = true
         request.addsPunctuation = true
         request.taskHint = .dictation
+        request.contextualStrings = ["Butlern", "Butler"]
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.request = request
         task = recognizer.recognitionTask(with: request, resultHandler: Self.results(turn: turn))
@@ -257,7 +265,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     nonisolated private static func results(turn: Int) -> (SFSpeechRecognitionResult?, Error?) -> Void {
         { result, error in
             let final = result?.isFinal == true
-            let text = final ? result?.bestTranscription.formattedString : nil
+            let text = result?.bestTranscription.formattedString
             let problem = error?.localizedDescription
             Task { @MainActor in Charm.shared.recognized(turn: turn, final: final, text: text, error: problem) }
         }
@@ -285,35 +293,50 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         request?.endAudio()
         let current = turn
         finishing = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
+            // Kommer inget slutgiltigt resultat strax efter att knappen släppts duger det senaste delresultatet.
+            try? await Task.sleep(for: .seconds(1.2))
             guard let self, !Task.isCancelled, self.turn == current, self.task != nil else { return }
-            self.task?.cancel()
-            self.task = nil
-            self.fail("Taligenkänningen svarade inte på 8 s")
+            if !self.partial.isEmpty { return self.finish(self.partial) }
+            try? await Task.sleep(for: .seconds(6.8))
+            guard !Task.isCancelled, self.turn == current, self.task != nil else { return }
+            if !self.partial.isEmpty { return self.finish(self.partial) }
+            self.stopRecognition()
+            self.fail("Taligenkänningen hörde inget på 8 s")
         }
     }
 
     private func recognized(turn: Int, final: Bool, text: String?, error: String?) {
         guard turn == self.turn, task != nil else { return }
+        if let text, !text.isEmpty { partial = text }
         if final {
-            finishing?.cancel()
-            task = nil
-            request = nil
-            let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !words.isEmpty else { return fail("Hörde inga ord") }
-            let wait = released.map { Date().timeIntervalSince($0) } ?? 0
-            note(String(format: "Hörde efter %.1f s: ", wait) + words)
-            send("T", words)
-            Task { await ask(words) }
+            finish(partial)
         } else if let error {
-            finishing?.cancel()
-            task = nil
-            request = nil
+            if released != nil, !partial.isEmpty { return finish(partial) }
+            stopRecognition()
             fail("Taligenkänningen: " + error)
         }
     }
 
-    private func ask(_ text: String) async {
+    private func stopRecognition() {
+        finishing?.cancel()
+        let running = task
+        task = nil
+        request = nil
+        running?.cancel()
+    }
+
+    private func finish(_ text: String) {
+        stopRecognition()
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return fail("Hörde inga ord") }
+        let wait = released.map { Date().timeIntervalSince($0) } ?? 0
+        note(String(format: "Hörde efter %.1f s: ", wait) + words)
+        send("T", words)
+        let current = turn
+        Task { await ask(words, turn: current) }
+    }
+
+    private func ask(_ text: String, turn current: Int) async {
         guard let server = Keychain.load() else {
             return fail("Hittar inte servern (appen är inte parad, eller telefonen har inte låsts upp sedan omstart)")
         }
@@ -321,17 +344,48 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         do {
             let voice = CallVoice(rawValue: UserDefaults.standard.string(forKey: "samtalRost") ?? "")?.serverName ?? "mattias"
             let reply = try await server.call(text, history: [], localVoice: false, voice: voice)
+            guard current == turn else { return note("Kastade ett svar på en äldre fråga") }
             let total = released.map { Date().timeIntervalSince($0) } ?? 0
             note(String(format: "Svar (servern %.1f s, totalt %.1f s): ", Date().timeIntervalSince(asked), total) + reply.text)
             send("S", reply.text)
             await LocalAlerts.notify(title: "Charm", body: "Du: \(text)\nButlern: \(reply.text)", link: nil)
             play(reply)
         } catch {
-            fail("Servern: " + error.localizedDescription)
+            guard current == turn else { return }
+            fail(String(format: "Servern efter %.1f s: ", Date().timeIntervalSince(asked)) + error.localizedDescription)
         }
     }
 
+    /// Tyst ljud medan telefonen tolkar och väntar på Butlern. Utan det fryser iOS appen efter ungefär 30 s i bakgrunden.
+    private func stayAwake() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
+            try session.setActive(true)
+            if keepAlive == nil {
+                let quiet = try AVAudioPlayer(data: Self.silence)
+                quiet.numberOfLoops = -1
+                keepAlive = quiet
+            }
+            if keepAlive?.play() != true { note("Kunde inte hålla appen vaken") }
+        } catch {
+            note("Kunde inte hålla appen vaken: " + error.localizedDescription)
+        }
+    }
+
+    /// En halv sekund tystnad som WAV (8 kHz, 16 bit, mono).
+    nonisolated private static let silence: Data = {
+        let samples = 4_000, size = samples * 2
+        func le32(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v >> 16 & 0xFF), UInt8(v >> 24 & 0xFF)] }
+        var d = Data("RIFF".utf8) + le32(36 + size) + Data("WAVEfmt ".utf8)
+        d += le32(16) + [1, 0, 1, 0] + le32(8_000) + le32(16_000) + [2, 0, 16, 0]
+        d += Data("data".utf8) + le32(size) + Data(count: size)
+        return d
+    }()
+
     private func play(_ reply: CallReply) {
+        keepAlive?.stop()
+        keepAlive = nil
         guard let data = reply.audio else {
             note("Inget ljud i svaret")
             return release()
@@ -344,10 +398,12 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
             sound.delegate = self
             player = sound
             if !sound.play() {
+                player = nil
                 note("Kunde inte spela svaret")
                 release()
             }
         } catch {
+            player = nil
             note("Ljudet: " + error.localizedDescription)
             release()
         }
@@ -355,8 +411,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     nonisolated func audioPlayerDidFinishPlaying(_ sound: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
+            guard self.player === sound else { return }
             self.player = nil
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             self.note("Svaret uppläst")
             self.release()
         }
@@ -380,11 +436,23 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     nonisolated private static func expired() {
         Task { @MainActor in
             Charm.shared.note("iOS tog slut på bakgrundstid")
-            Charm.shared.release()
+            Charm.shared.endHold()
         }
     }
 
+    /// Turen är slut: tystnaden stängs av och iOS får tillbaka sin bakgrundstid.
     private func release() {
+        if player == nil {
+            if let quiet = keepAlive {
+                quiet.stop()
+                keepAlive = nil
+            }
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        endHold()
+    }
+
+    private func endHold() {
         guard background != .invalid else { return }
         UIApplication.shared.endBackgroundTask(background)
         background = .invalid
