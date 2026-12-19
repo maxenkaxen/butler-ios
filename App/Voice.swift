@@ -365,7 +365,11 @@ final class Voice {
         retryQuestion = question
         turn = Task {
             do {
-                let reply = try await server.call(question, history: earlier, localVoice: true, display: "text")
+                // Orden visas medan Butlern skriver dem. Det färdiga svaret ersätter dem sedan.
+                let reply = try await server.callWriting(question, history: earlier) { [weak self] words in
+                    guard let self, current == self.session, self.inCall, self.state == .thinking else { return }
+                    self.answer = words.split(whereSeparator: \.isWhitespace).map(String.init)
+                }
                 guard current == session, inCall, !Task.isCancelled else { return }
                 retryQuestion = nil
                 let pair = CallPair(question: question, answer: reply.text)

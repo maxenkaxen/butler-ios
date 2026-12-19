@@ -313,6 +313,39 @@ struct Server: Codable, Equatable {
         return try JSONDecoder().decode(CallReply.self, from: result)
     }
 
+    /// Samtal där svaret bara visas som text. Orden kommer i hela ord medan Butlern skriver,
+    /// och en äldre server som skickar allt på en gång fungerar också.
+    func callWriting(_ text: String, history: [CallPair], partial: @escaping @MainActor (String) -> Void) async throws -> CallReply {
+        let earlier = history.suffix(6).map { ["question": $0.question, "answer": $0.answer] }
+        var asking = request("POST", "/api/call", ["text": text, "history": earlier, "localVoice": true, "display": "text"])
+        asking.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do { (bytes, response) = try await URLSession.shared.bytes(for: asking) } catch { throw ServerError.unreachable }
+        let kind = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? ""
+        do {
+            guard kind.contains("ndjson") else {
+                var data = Data()
+                for try await byte in bytes { data.append(byte) }
+                try check(response, data)
+                return try JSONDecoder().decode(CallReply.self, from: data)
+            }
+            for try await line in bytes.lines {
+                guard let data = line.data(using: .utf8),
+                      let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+                if let words = row["partial"] as? String {
+                    await partial(words)
+                    continue
+                }
+                if let reason = row["error"] as? String { throw ServerError.refused(reason) }
+                return try JSONDecoder().decode(CallReply.self, from: data)
+            }
+        } catch let error as ServerError { throw error } catch let error as DecodingError { throw error } catch {
+            throw ServerError.unreachable
+        }
+        throw ServerError.unreachable
+    }
+
     /// Sparar samtalet i chatten. Samma id och samma ordning gör att inget sparas två gånger.
     func saveCall(_ id: String, chat: String?, pairs: [CallPair]) async throws {
         var body: [String: Any] = ["id": id, "pairs": pairs.map { ["question": $0.question, "answer": $0.answer] }]

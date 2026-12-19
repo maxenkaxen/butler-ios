@@ -384,7 +384,7 @@ struct VoiceView: View {
         switch voice.state {
         case .connecting: "Gör dig redo"
         case .listening: "Lyssnar"
-        case .thinking: "Tänker"
+        case .thinking: voice.answer.isEmpty ? "Tänker" : "Svarar"
         case .paused: voice.callNote ?? "Pausat"
         default: "Butlern"
         }
