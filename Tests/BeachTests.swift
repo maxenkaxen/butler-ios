@@ -95,4 +95,25 @@ import XCTest
         XCTAssertEqual(day(3 * 86_400), "I fredags")
         XCTAssertTrue(day(20 * 86_400).contains("24"))
     }
+
+    func testBeachActivitiesRotateDynamicallyAndRespectDayAndNight() {
+        let daySequence = (0..<8).map { BeachActivity.pick(seat: 0, beat: 0.3, time: Double($0) * 42, night: 0) }
+        XCTAssertGreaterThan(Set(daySequence).count, 4, "samma bot ska växla mellan olika aktiviteter över tid")
+        XCTAssertFalse(daySequence.contains(.telescope), "teleskopet hör hemma på kvällen/natten")
+
+        let nightSequence = (0..<10).map { BeachActivity.pick(seat: 0, beat: 0.3, time: Double($0) * 42, night: 0.9) }
+        XCTAssertTrue(nightSequence.contains(.telescope), "teleskopet ska dyka upp på natten")
+        XCTAssertFalse(nightSequence.contains(.sunglasses), "solglasögon hör till dagen")
+        XCTAssertFalse(nightSequence.contains(.ball), "strandbollen hör till dagen")
+
+        let neighbors = (0..<4).map { BeachActivity.pick(seat: $0, beat: 0.3, time: 10, night: 0) }
+        XCTAssertGreaterThan(Set(neighbors).count, 2, "grannar ska inte alltid göra samma sak")
+
+        let figure = BotFigure(id: "nova", shape: .cloud, x: 120, foot: 640, half: 44, seat: 1)
+        var motion = FigureMotion(figure, at: 0)
+        for step in 1...45 { motion.step(figure, at: Double(step) / 30, 1 / 30, night: 0.9) }
+        XCTAssertGreaterThanOrEqual(motion.propKind, 0)
+        XCTAssertLessThanOrEqual(motion.propAlpha, 1)
+        XCTAssertEqual(motion.values(.cloud).count, FigureKit.rows)
+    }
 }

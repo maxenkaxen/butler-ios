@@ -43,7 +43,7 @@ struct InviteSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Toggle("Hämta kavalleriet", isOn: $choice.cavalry)
+                    Toggle("Orkan", isOn: $choice.cavalry)
                 } footer: {
                     Text("Gäller nästa fråga. Modellerna får upp till sex tidigare meddelanden härifrån. De kan söka på webben. Samarbetet använder mer kvot.")
                 }
@@ -189,6 +189,7 @@ struct CouncilStars: View {
 struct CollaborationChoice: View {
     let chat: ChatModel
     let draft: ChatDraft
+    var hideOrkan: Bool = false
     let edit: () -> Void
 
     private var mention: String? {
@@ -215,20 +216,26 @@ struct CollaborationChoice: View {
             }
         }
         if draft.invite.active {
-            HStack(spacing: 12) {
-                let names = chat.companions.filter { draft.invite.bots.contains($0.id) }.map(\.name)
-                let parts = (draft.invite.cavalry ? ["Kavalleriet"] : []) + names
-                Button(action: edit) {
-                    Label(parts.joined(separator: " + "), systemImage: "sparkles")
-                        .lineLimit(1).font(.subheadline)
+            let names = chat.companions.filter { draft.invite.bots.contains($0.id) }.map(\.name)
+            let showOrkan = draft.invite.cavalry && !hideOrkan
+            let parts = (showOrkan ? ["Orkan"] : []) + names
+            if !parts.isEmpty {
+                HStack(spacing: 12) {
+                    Button(action: edit) {
+                        Label(parts.joined(separator: " + "), systemImage: showOrkan ? "hurricane" : "sparkles")
+                            .lineLimit(1).font(.subheadline)
+                    }
+                    .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
+                    Button {
+                        if hideOrkan { draft.invite.bots = [] }
+                        else { draft.invite = CouncilInvite() }
+                    } label: {
+                        Image(systemName: "xmark").frame(width: 32, height: 32)
+                    }.accessibilityLabel("Ta bort samarbetet")
                 }
-                .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
-                Button { draft.invite = CouncilInvite() } label: {
-                    Image(systemName: "xmark").frame(width: 32, height: 32)
-                }.accessibilityLabel("Ta bort samarbetet")
+                .foregroundStyle(.white)
+                .shadow(radius: 3)
             }
-            .foregroundStyle(.white)
-            .shadow(radius: 3)
         }
     }
 }

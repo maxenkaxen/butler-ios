@@ -1,6 +1,36 @@
 import MetalKit
 import SwiftUI
 
+/// Alla aktiviteter bottarna växlar mellan dynamiskt på stranden.
+enum BeachActivity: Int, CaseIterable, Equatable {
+    case book = 1
+    case ball = 2
+    case laptop = 3
+    case telescope = 4
+    case coffee = 5
+    case headphones = 6
+    case sunglasses = 7
+    case bubbles = 8
+    case horizon = 9
+    case nap = 10
+
+    /// Vilket 3D-föremål som ritas i shadern (0 = bara blick/vila).
+    var propCode: Double {
+        rawValue <= 8 ? Double(rawValue) : 0
+    }
+
+    /// Väljer aktivitet dynamiskt efter tid, plats och dygn så att bottarna byter grej och inte härmar grannen.
+    static func pick(seat: Int, beat: Double, time: Double, night: Double) -> BeachActivity {
+        let pool: [BeachActivity] = night > 0.45
+            ? [.telescope, .laptop, .coffee, .book, .headphones, .bubbles, .horizon, .nap]
+            : [.book, .ball, .laptop, .coffee, .headphones, .sunglasses, .bubbles, .horizon, .nap]
+        let period = 42.0
+        let slot = max(0, Int(floor((time + beat * 11) / period)))
+        let seed = max(0, slot * 3 + seat * 2 + Int((beat * 10).rounded()))
+        return pool[seed % pool.count]
+    }
+}
+
 /// Ett moln på sanden: vem det är, vad det känner och var det ligger. Måtten är i punkter.
 struct BotFigure: Identifiable, Equatable {
     let id: String
@@ -65,7 +95,7 @@ extension BotShape {
     }
 }
 
-/// Figurens eget liv: den glider till sin plats, blinkar, tittar, andas och hoppar i sin egen takt.
+/// Figurens eget liv: den glider till sin plats, blinkar, tittar, andas, hoppar och växlar dynamiskt mellan strandaktiviteter.
 struct FigureMotion {
     private(set) var x, foot, half: Double
     private(set) var seen = 0.0
@@ -79,8 +109,9 @@ struct FigureMotion {
     private(set) var tilt = 0.0
     private(set) var breath = 0.0
     private(set) var wink = 0.0
-    private(set) var book = 0.0
-    private(set) var ball = 0.0
+    /// Aktivt 3D-föremål (1 bok, 2 boll, 3 laptop, 4 teleskop, 5 kaffe, 6 hörlurar, 7 solglasögon, 8 bubblor) och dess synlighet.
+    private(set) var propKind = 0.0
+    private(set) var propAlpha = 0.0
     private var aim: SIMD2<Double>
     private var rise = 0.0
     private var give = 0.0
@@ -136,14 +167,15 @@ struct FigureMotion {
         smile = Self.smile(figure.expression)
         open = Self.openness(figure.expression)
         wink = figure.expression == .wink ? 1 : 0
-        book = figure.seat == 0 && figure.partner == nil ? 1 : 0
-        ball = 0
-        gaze = book > 0 ? SIMD2(0, -0.19) : SIMD2(figure.shape.build.home)
+        let hasBook = figure.seat == 0 && figure.partner == nil
+        propKind = hasBook ? BeachActivity.book.propCode : 0
+        propAlpha = hasBook ? 1 : 0
+        gaze = hasBook ? SIMD2(0, -0.19) : SIMD2(figure.shape.build.home)
         (lift, squash, tilt, breath) = (0, 0, 0, 0)
         hops = figure.hops
     }
 
-    mutating func step(_ figure: BotFigure, at time: Double, _ dt: Double) {
+    mutating func step(_ figure: BotFigure, at time: Double, _ dt: Double, night: Double = 0) {
         x = Self.near(x, figure.x, 7, dt)
         foot = Self.near(foot, figure.foot, 7, dt)
         half = Self.near(half, figure.half, 7, dt)
@@ -175,8 +207,14 @@ struct FigureMotion {
         case .sad: [home.x, -0.24]
         default: aim
         }
-        // Var sitt tempo. En riktig händelse avbryter alltid leken.
-        var reading = false, playing = false, napping = false
+
+        // Dynamisk strandlek: varje bot byter aktivitet mellan cykler, och en riktig händelse avbryter alltid leken.
+        var wantedProp = 0.0
+        var napping = false
+        var smilingActivity = false
+        var focusedActivity = false
+        var groove = 0.0
+
         if let splash = figure.splash, splash.at != splashAt {
             splashAt = splash.at
             watchingUntil = time + 1.4 + beat * 0.18
@@ -187,34 +225,66 @@ struct FigureMotion {
         } else if figure.splash != nil && time < watchingUntil {
             target = [max(-0.74, min(0.74, figure.whereToLook)), 0.31]
         } else if let seat = figure.seat, figure.expression == .idle || figure.expression == .happy {
-            let t = time + beat * 3
-            let cycle = t.truncatingRemainder(dividingBy: 36 + beat)
-            if cycle < 26 {
-                switch seat % 6 {
-                case 0:
-                    reading = true
-                    target = [sin(t * 1.8) * 0.14, -0.19]
-                case 1:
-                    target = [2.78 + sin(t * 0.3) * 0.15, 0.08]
-                case 2:
-                    playing = true
+            let shifted = time + beat * 11
+            let cycle = shifted.truncatingRemainder(dividingBy: 42.0)
+            if cycle >= 0 && cycle < 33 {
+                let activity = BeachActivity.pick(seat: seat, beat: beat, time: time, night: night)
+                wantedProp = activity.propCode
+                switch activity {
+                case .book:
+                    focusedActivity = true
+                    target = [sin(shifted * 1.8) * 0.14, -0.19]
+                case .ball:
+                    focusedActivity = true
                     let phase = (time * 0.78).truncatingRemainder(dividingBy: 1)
                     let bounce = 4 * phase * (1 - phase)
                     target = [0.42, -0.14 + bounce * 0.29]
-                case 3: napping = cycle < 18
-                case 4: target = [-0.48, 0.12 + sin(t * 0.4) * 0.08]
-                default: target = [0.14 * sin(t), 0.29]
+                case .laptop:
+                    focusedActivity = true
+                    target = [sin(shifted * 2.3) * 0.18, -0.22 + sin(shifted * 4.8) * 0.025]
+                case .telescope:
+                    focusedActivity = true
+                    target = [0.46, 0.25 + sin(shifted * 0.5) * 0.04]
+                case .coffee:
+                    smilingActivity = sin(shifted * 0.6) > 0.25
+                    target = [-0.36 + sin(shifted * 0.5) * 0.10, -0.11]
+                case .headphones:
+                    groove = 1.0
+                    smilingActivity = sin(shifted * 0.9) > 0.1
+                    target = [sin(shifted * 1.8) * 0.20, 0.04 + abs(sin(shifted * 3.8)) * 0.06]
+                case .sunglasses:
+                    target = [0.16 * sin(shifted * 0.45), 0.14]
+                case .bubbles:
+                    focusedActivity = true
+                    target = [0.38 + sin(shifted * 0.9) * 0.14, 0.22 + sin(shifted * 1.2) * 0.10]
+                case .horizon:
+                    target = [2.78 + sin(shifted * 0.3) * 0.15, 0.08]
+                case .nap:
+                    napping = cycle < 25
                 }
             }
         }
-        book = Self.near(book, reading ? 1 : 0, 7, dt)
-        ball = Self.near(ball, playing ? 1 : 0, 7, dt)
+
+        // Byt bara föremålstyp när förra har tonat ut helt, så inget hoppar.
+        if wantedProp > 0 {
+            if propKind == wantedProp || propAlpha < 0.02 {
+                propKind = wantedProp
+                propAlpha = Self.near(propAlpha, 1, 6.5, dt)
+            } else {
+                propAlpha = Self.near(propAlpha, 0, 9.0, dt)
+            }
+        } else {
+            propAlpha = Self.near(propAlpha, 0, 7.0, dt)
+            if propAlpha < 0.005 { propAlpha = 0; propKind = 0 }
+        }
+
         gaze.x = Self.near(gaze.x, target.x, abs(target.x - gaze.x) > 1 ? 2 : 6, dt)
         gaze.y = Self.near(gaze.y, target.y, 6, dt)
 
         // Den som har något nytt tittar ibland upp med öppna ögon.
         let smiling = figure.expression == .notify && sin(time / 1.9 + beat) < -0.25 ? 0 : Self.smile(figure.expression)
-        smile = Self.near(smile, napping ? -1 : (reading || playing ? 0 : smiling), 11, dt)
+        let targetSmile = napping ? -1 : (focusedActivity ? 0 : (smilingActivity ? 1 : smiling))
+        smile = Self.near(smile, targetSmile, 11, dt)
         wink = Self.near(wink, figure.expression == .wink ? 1 : 0, 11, dt)
 
         if lift > 0 || rise > 0 {
@@ -228,8 +298,9 @@ struct FigureMotion {
         }
         give += (-190 * squash - 13 * give) * dt
         squash += give * dt
-        breath = sin(time / 0.9 + beat) * 0.020
-        tilt = sin(time / (1.5 + beat * 0.12) + beat * 2) * 0.028 - sin(gaze.x) * 0.06
+        let musicBob = groove * abs(sin(time * 3.8 + beat)) * 0.032
+        breath = sin(time / 0.9 + beat) * 0.020 + musicBob
+        tilt = sin(time / (1.5 + beat * 0.12) + beat * 2) * 0.028 - sin(gaze.x) * 0.06 + groove * sin(time * 3.8 + beat) * 0.075
     }
 
     /// Sant när figuren flyttar, hoppar eller tonar in. Då ritas den i full fart.
@@ -246,7 +317,7 @@ struct FigureMotion {
             SIMD4(Float(x), Float(foot + half * 0.07), Float(half), Float(seen)),
             SIMD4(Float(smile), Float(open), Float(gaze.x), Float(gaze.y)),
             SIMD4(Float(lift * 0.5), Float(squash * 0.5 + breath), Float(tilt * 0.7), Float(wink)),
-            SIMD4(Float(shade), Float(beat), Float(book), Float(ball)),
+            SIMD4(Float(shade), Float(beat), Float(propKind), Float(propAlpha)),
         ]
         row += build.balls
         row += Array(repeating: .zero, count: 7 - build.balls.count)
@@ -380,8 +451,8 @@ final class FigureRenderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime()
         let dt = min(0.05, max(0, now - previous))
         previous = now
-        let data = values(at: now - began, dt)
         let light = Daylight.at(Daylight.hour())
+        let data = values(at: now - began, dt, night: Double(light.night))
         let stage = [SIMD4(Float(size.width), Float(size.height), 0, 0),
                      SIMD4(light.night, light.glow, Float(frozen ? 40 : now - began), Float(size.width / view.drawableSize.width))]
         guard let target = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
@@ -398,12 +469,12 @@ final class FigureRenderer: NSObject, MTKViewDelegate {
     }
 
     /// De som ligger längst bort ritas först.
-    private func values(at now: Double, _ dt: Double) -> [SIMD4<Float>] {
+    private func values(at now: Double, _ dt: Double, night: Double) -> [SIMD4<Float>] {
         let known = Set(figures.map(\.id))
         motions = motions.filter { known.contains($0.key) }
         for figure in figures {
             var motion = motions[figure.id] ?? FigureMotion(figure, at: now)
-            if frozen { motion.settle(figure) } else { motion.step(figure, at: now, dt) }
+            if frozen { motion.settle(figure) } else { motion.step(figure, at: now, dt, night: night) }
             motions[figure.id] = motion
         }
         var drawn: [(shape: BotShape, motion: FigureMotion)] = []

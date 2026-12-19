@@ -638,4 +638,47 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(links.map(\.label), ["sas.se", "github.com/apple/swift"])
         XCTAssertTrue(RichText.webLinks("Skriv till kim@example.com").isEmpty)
     }
+
+    @MainActor func testBotScheduleLevelStaysIndependentFromChatLevel() async throws {
+        let fallback = BotProfile(id: "a", name: "A", shape: "cloud", persona: "Håller koll på läget.", level: .storm)
+        XCTAssertEqual(fallback.effectiveScheduleLevel, .storm)
+
+        let split = BotProfile(id: "b", name: "Projekten", shape: "lighthouse", persona: "Håller koll på projekten.", level: .bris, scheduleLevel: .storm)
+        XCTAssertEqual(split.effectiveScheduleLevel, .storm)
+        let draft = BotDraft(split)
+        XCTAssertEqual(draft.level, .bris)
+        XCTAssertEqual(draft.scheduleLevel, .storm)
+        let body = draft.body()
+        XCTAssertEqual(body["level"] as? String, "bris")
+        XCTAssertEqual(body["scheduleLevel"] as? String, "storm")
+
+        let chat = ChatModel(demo: true)
+        XCTAssertNil(await chat.saveBot(draft, existing: nil))
+        let botId = try XCTUnwrap(chat.bots.first?.id)
+        let err = await chat.setScheduleLevel(.vind, for: botId)
+        XCTAssertNil(err)
+        XCTAssertEqual(chat.bots.first?.level, .bris)
+        XCTAssertEqual(chat.bots.first?.effectiveScheduleLevel, .vind)
+        chat.choose(.storm)
+        XCTAssertEqual(chat.bots.first?.level, .storm)
+        XCTAssertEqual(chat.bots.first?.effectiveScheduleLevel, .vind)
+    }
+
+    @MainActor func testOrkanPullProgressAndThreshold() {
+        XCTAssertEqual(LevelRow.orkanPullProgress(translation: CGSize(width: 5, height: 0)), 0)
+        XCTAssertEqual(LevelRow.orkanPullProgress(translation: CGSize(width: -40, height: 0)), 0)
+        XCTAssertEqual(LevelRow.orkanPullProgress(translation: CGSize(width: 24, height: 50)), 0)
+        XCTAssertEqual(LevelRow.orkanPullProgress(translation: CGSize(width: 44, height: 0)), 0.5, accuracy: 0.01)
+        XCTAssertEqual(LevelRow.orkanPullProgress(translation: CGSize(width: 90, height: 0)), 1.0, accuracy: 0.001)
+
+        XCTAssertFalse(LevelRow.orkanShouldTrigger(translation: CGSize(width: 30, height: 0), predicted: CGSize(width: 35, height: 0)))
+        XCTAssertTrue(LevelRow.orkanShouldTrigger(translation: CGSize(width: 72, height: 0), predicted: CGSize(width: 75, height: 0)))
+        XCTAssertTrue(LevelRow.orkanShouldTrigger(translation: CGSize(width: 42, height: 0), predicted: CGSize(width: 110, height: 0)))
+
+        XCTAssertEqual(LevelRow.orkanStage(for: 0.1), 0)
+        XCTAssertEqual(LevelRow.orkanStage(for: 0.3), 1)
+        XCTAssertEqual(LevelRow.orkanStage(for: 0.55), 2)
+        XCTAssertEqual(LevelRow.orkanStage(for: 0.78), 3)
+        XCTAssertEqual(LevelRow.orkanStage(for: 0.95), 4)
+    }
 }

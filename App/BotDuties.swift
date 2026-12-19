@@ -25,6 +25,7 @@ struct BotDutiesSheet: View {
     @State private var changing: Routine?
     @State private var initiatives: [BotInitiative]?
     @State private var noticeProblem: String?
+    @State private var levelProblem: String?
     @Environment(\.dismiss) private var dismiss
 
     private var list: RoutineList { chat.routines }
@@ -41,6 +42,7 @@ struct BotDutiesSheet: View {
 
                 header("Sköter")
                 duties
+                scheduleLevelChoice
                 noticeChoice
                 header("På eget initiativ")
                 own
@@ -79,6 +81,16 @@ struct BotDutiesSheet: View {
         } else if list.problem == nil {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
         }
+    }
+
+    /// Nivån som används när boten kör sina scheman, helt separat från chattens nivå.
+    @ViewBuilder private var scheduleLevelChoice: some View {
+        let fresh = chat.bots.first { $0.id == bot.id } ?? bot
+        header("Nivå för scheman")
+        LevelRow(chosen: fresh.effectiveScheduleLevel) { new in
+            Task { levelProblem = await chat.setScheduleLevel(new, for: bot.id) }
+        }
+        note(levelProblem ?? "Gäller när \(bot.name) kör på schema. Chattens egen nivå ändras inte.")
     }
 
     /// Boten i listan är den färska. Den som arket öppnades med ändras inte.

@@ -370,9 +370,23 @@ struct BotEditorSheet: View {
                     }
                 }
 
-                section("Nivå") {
-                    LevelRow(chosen: draft.level) { draft.level = $0 }
-                    Text(draft.level.note).font(.caption).foregroundStyle(Color.ink.opacity(0.7))
+                if existing == nil {
+                    section("Nivå") {
+                        LevelRow(chosen: draft.level) {
+                            draft.level = $0
+                            draft.scheduleLevel = $0
+                        }
+                        Text(draft.level.note).font(.caption).foregroundStyle(Color.ink.opacity(0.7))
+                    }
+                } else {
+                    section("Nivå i chatten") {
+                        LevelRow(chosen: draft.level) { draft.level = $0 }
+                        Text(draft.level.note).font(.caption).foregroundStyle(Color.ink.opacity(0.7))
+                    }
+                    section("Nivå på schema") {
+                        LevelRow(chosen: draft.scheduleLevel) { draft.scheduleLevel = $0 }
+                        Text("Används när boten kör schemalagda uppgifter, oavsett vad du väljer i chatten.").font(.caption).foregroundStyle(Color.ink.opacity(0.7))
+                    }
                 }
 
                 Text("Tider sköter du i chatten. Säg vad boten ska göra och när.")

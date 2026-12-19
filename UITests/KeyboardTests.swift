@@ -248,19 +248,25 @@ import XCTest
         app.launch()
         XCTAssert(last.waitForExistence(timeout: 8))
         app.buttons["Lägg till bild"].tap()
-        let invite = app.buttons["Hämta kavalleriet"]
-        XCTAssert(invite.waitForExistence(timeout: 4))
-        invite.tap()
-        let cancel = app.buttons["Ta bort samarbetet"]
-        XCTAssert(cancel.waitForExistence(timeout: 4))
-        shot("55-kavalleriet")
-        app.buttons["Lägg till bild"].tap()
-        app.buttons["Ändra samarbete"].tap()
+        XCTAssertFalse(app.buttons["Hämta kavalleriet"].waitForExistence(timeout: 1.5), "Hämta kavalleriet ersätts av Orkan")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        field.tap()
+        keyboard(true, "för att dra Storm till Orkan")
+        let storm = app.buttons["Storm"]
+        XCTAssert(storm.waitForExistence(timeout: 4))
+        let start = storm.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = storm.coordinate(withNormalizedOffset: CGVector(dx: 2.8, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        let dismissOrkan = app.buttons["Stäng av Orkan"]
+        XCTAssert(dismissOrkan.waitForExistence(timeout: 4))
+        shot("55-orkan")
+        app.buttons["Orkan"].tap()
         XCTAssert(app.buttons["Klar"].waitForExistence(timeout: 4))
         shot("56-samarbeta")
         app.buttons["Klar"].tap()
-        cancel.tap()
-        XCTAssert(cancel.waitForNonExistence(timeout: 4))
+        dismissOrkan.tap()
+        XCTAssert(dismissOrkan.waitForNonExistence(timeout: 4))
+        XCTAssert(storm.waitForExistence(timeout: 4))
         XCTAssert(last.exists)
     }
 

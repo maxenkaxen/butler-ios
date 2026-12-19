@@ -86,6 +86,8 @@ struct BotProfile: Decodable, Identifiable, Equatable {
     var persona: String
     var brain: String? = nil
     var level: ChatLevel? = nil
+    /// Nivå för schemalagda körningar. Ändras inte när nivån byts i chatten.
+    var scheduleLevel: ChatLevel? = nil
     /// Vad boten gör, på en rad.
     var about: String? = nil
     var featured: Bool? = nil
@@ -105,6 +107,7 @@ struct BotProfile: Decodable, Identifiable, Equatable {
     var stateName: String { state ?? "idle" }
     var unreadCount: Int { unread ?? 0 }
     var expression: BotExpression { BotExpression.from(state: stateName, mood: nil) }
+    var effectiveScheduleLevel: ChatLevel { scheduleLevel ?? level ?? .vind }
 
     /// Raden under namnet: det korta ämnet, annars beskrivningen.
     var line: String {
@@ -118,6 +121,7 @@ struct BotDraft: Equatable {
     var name = ""
     var shape = BotShape.cloud
     var level = ChatLevel.vind
+    var scheduleLevel = ChatLevel.vind
     var persona = ""
     /// Himlen betyder stranden för en bot.
     var backdrop = Backdrop.sky
@@ -128,6 +132,7 @@ struct BotDraft: Equatable {
         name = bot.name
         shape = bot.botShape
         level = bot.level ?? .vind
+        scheduleLevel = bot.effectiveScheduleLevel
         persona = bot.persona
         self.backdrop = backdrop
     }
@@ -147,6 +152,6 @@ struct BotDraft: Equatable {
     }
 
     func body() -> [String: Any] {
-        ["name": cleanName, "shape": shape.rawValue, "level": level.rawValue, "persona": cleanPersona]
+        ["name": cleanName, "shape": shape.rawValue, "level": level.rawValue, "scheduleLevel": scheduleLevel.rawValue, "persona": cleanPersona]
     }
 }

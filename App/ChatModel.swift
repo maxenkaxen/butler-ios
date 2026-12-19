@@ -769,7 +769,8 @@ final class ChatModel {
         if demo {
             let id = existing?.id ?? "bot-\(UUID().uuidString.prefix(6))"
             let saved = BotProfile(
-                id: id, name: draft.cleanName, shape: draft.shape.rawValue, persona: draft.cleanPersona, level: draft.level
+                id: id, name: draft.cleanName, shape: draft.shape.rawValue, persona: draft.cleanPersona,
+                level: draft.level, scheduleLevel: draft.scheduleLevel
             )
             if let index = bots.firstIndex(where: { $0.id == id }) { bots[index] = saved }
             else { bots.append(saved) }
@@ -842,6 +843,22 @@ final class ChatModel {
                 if let index = threads.firstIndex(where: { $0.id == open }) { threads[index].level = before }
                 show(error)
             }
+        }
+    }
+
+    /// Byter schemanivå på en bot utan att röra chattens egen nivå.
+    func setScheduleLevel(_ level: ChatLevel, for botId: String) async -> String? {
+        guard let index = bots.firstIndex(where: { $0.id == botId }) else { return nil }
+        let before = bots[index].scheduleLevel
+        bots[index].scheduleLevel = level
+        guard let server else { return nil }
+        do {
+            let updated = try await server.updateBot(botId, ["scheduleLevel": level.rawValue])
+            if let index = bots.firstIndex(where: { $0.id == botId }) { bots[index].scheduleLevel = updated.effectiveScheduleLevel }
+            return nil
+        } catch {
+            if let index = bots.firstIndex(where: { $0.id == botId }) { bots[index].scheduleLevel = before }
+            return "Nivån för scheman gick inte att spara just nu."
         }
     }
 

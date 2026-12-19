@@ -12,6 +12,9 @@ struct ChatView: View {
     @State private var projectText: String?
     @State private var inviteSheet = false
     @State private var showingMeeting = false
+    @State private var orkanBurst: Date?
+    @State private var orkanPull: CGFloat = 0
+    @State private var orkanSway: CGFloat = 0
     @State private var importTarget: ChatDraft?
     @State private var picking = false
     @State private var picked: [PhotosPickerItem] = []
@@ -139,7 +142,7 @@ struct ChatView: View {
                         composer
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
                     }
-                    .offset(x: screenDrag)
+                    .offset(x: screenDrag + orkanSway)
                     .transition(still ? AnyTransition.opacity : .move(edge: chat.botThread ? .trailing : .leading).combined(with: .opacity))
             } else if chat.botDirectory {
                 BotsView(chat: chat, party: $party)
@@ -183,6 +186,13 @@ struct ChatView: View {
             }
         }
         .overlay(alignment: .top) { TopBar(chat: chat).padding(.top, 2) }
+        .overlay { OrkanGustView(burst: orkanBurst, previewPull: orkanPull).ignoresSafeArea() }
+        .task(id: orkanBurst) {
+            guard orkanBurst != nil else { return }
+            try? await Task.sleep(for: .milliseconds(1450))
+            if !Task.isCancelled { orkanBurst = nil }
+        }
+        .onChange(of: keyboard) { if !keyboard { orkanPull = 0 } }
         // Fältet räknar från skärmens kant i stället för från hemstrecket, och från tangentbordet när det är uppe.
         .ignoresSafeArea(.container, edges: .bottom)
         .opacity(listening ? 0 : 1)
@@ -386,10 +396,11 @@ struct ChatView: View {
     }
 
     @ViewBuilder private func moreActions(_ draft: ChatDraft) -> some View {
-        Button(draft.invite.active ? "Ändra samarbete" : "Hämta kavalleriet", systemImage: "sparkles") {
-            if !draft.invite.active { draft.invite.cavalry = true }
-            else { inviteSheet = true }
-        }.disabled(!photos.isEmpty || draft.importing)
+        if draft.invite.active {
+            Button("Ändra samarbete", systemImage: "sparkles") {
+                inviteSheet = true
+            }.disabled(!photos.isEmpty || draft.importing)
+        }
         if chat.companions.contains(where: { $0.id != chat.open }) {
             Button("Bjud in bottar", systemImage: "person.2") { inviteSheet = true }
                 .disabled(!photos.isEmpty || draft.importing)
@@ -413,6 +424,7 @@ struct ChatView: View {
     private var composer: some View {
         @Bindable var draft = chat.draft
         let excess = text.utf16.count - 8000
+        let canOrkan = photos.isEmpty && !draft.importing
         return VStack(spacing: 8) {
             Group {
                 if excess > 0 {
@@ -420,10 +432,21 @@ struct ChatView: View {
                 } else if let problem = voice.problem ?? chat.problem {
                     Text(problem).font(.footnote).foregroundStyle(.white)
                 }
-                CollaborationChoice(chat: chat, draft: draft) { inviteSheet = true }
+                CollaborationChoice(chat: chat, draft: draft, hideOrkan: keyboard && chat.level != nil && canOrkan) { inviteSheet = true }
                 if draft.importing { ProgressView("Förbereder bilder").font(.footnote).tint(.white).foregroundStyle(.white) }
                 if !photos.isEmpty { WaitingPhotos(photos: photos) { photo in draft.photos.removeAll { $0.id == photo.id } } }
-                if keyboard, let level = chat.level { LevelRow(chosen: level) { chat.choose($0) }.transition(.opacity) }
+                if keyboard, let level = chat.level {
+                    LevelRow(
+                        chosen: level,
+                        choose: { chat.choose($0) },
+                        orkan: draft.invite.cavalry,
+                        allowOrkan: canOrkan,
+                        onOrkan: { setOrkan($0, draft: draft) },
+                        onEditOrkan: { inviteSheet = true },
+                        onPull: { orkanPull = $0 }
+                    )
+                    .transition(.opacity)
+                }
             }
             .padding(.horizontal, keyboard ? 8 : 34)
             .animation(still ? nil : .spring(duration: 0.32, bounce: 0), value: keyboard)
@@ -480,6 +503,18 @@ struct ChatView: View {
                 }
                 target.photos.append(photo)
             }
+        }
+    }
+
+    private func setOrkan(_ on: Bool, draft: ChatDraft) {
+        draft.invite.cavalry = on
+        guard on else { return }
+        orkanBurst = .now
+        guard !still else { return }
+        withAnimation(.easeOut(duration: 0.14)) { orkanSway = 10 }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(140))
+            withAnimation(.spring(duration: 0.48, bounce: 0.28)) { orkanSway = 0 }
         }
     }
 
