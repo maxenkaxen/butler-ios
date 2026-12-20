@@ -572,6 +572,10 @@ struct MineRow: View {
                                 y: origin == nil ? 0 : (start.minY - 11 * full - home.minY) * flight)
                     }
             }
+            if row.message.source == "klocka" {
+                WatchSourceBadge()
+                    .padding(.trailing, 6)
+            }
             if row.delivery == .failed {
                 Button("Skickades inte. Försök igen", action: retry)
                     .font(.footnote.weight(.medium))
@@ -663,6 +667,11 @@ struct AnswerRow: View {
                 }.buttonStyle(Press())
             }
             ReactionBadge(reaction: row.message.reaction)
+            if row.message.source == "klocka" {
+                WatchSourceBadge()
+                    .opacity(animating ? 0 : 1)
+                    .animation(still ? nil : .smooth(duration: 0.4), value: animating)
+            }
             if !folded, !parts.links.isEmpty {
                 LinkChips(items: parts.links)
                     .padding(.top, 4)
@@ -706,6 +715,16 @@ struct AnswerRow: View {
             withAnimation(.linear(duration: time + Flock.settle)) { pen = lines + speed * Flock.settle }
             try? await Task.sleep(for: .seconds(time + 0.3 + Flock.outro))
         }
+    }
+}
+
+private struct WatchSourceBadge: View {
+    var body: some View {
+        Image(systemName: "applewatch")
+            .font(.caption2)
+            .foregroundStyle(.white.opacity(0.75))
+            .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+            .accessibilityLabel("Från klockan")
     }
 }
 

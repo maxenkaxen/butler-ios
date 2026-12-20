@@ -717,4 +717,44 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(card.instruction, "Jämför två sätt att förbättra läsbarheten.")
         XCTAssertEqual(card.text, "Dagskvoten är okänd.")
     }
+
+    func testCallBodyMarksWatch() {
+        let body = Server.callBody(
+            text: "Hej",
+            history: [],
+            localVoice: false,
+            voice: "mattias",
+            display: nil,
+            source: "klocka",
+            asked: "Hur är min puls?",
+            id: "klocka-0001"
+        )
+        XCTAssertEqual(body["source"] as? String, "klocka")
+        XCTAssertEqual(body["asked"] as? String, "Hur är min puls?")
+        XCTAssertEqual(body["id"] as? String, "klocka-0001")
+    }
+
+    func testCallBodyWithoutWatchFields() {
+        let body = Server.callBody(
+            text: "Hej",
+            history: [],
+            localVoice: false,
+            voice: "mattias",
+            display: nil,
+            source: nil,
+            asked: nil,
+            id: nil
+        )
+        XCTAssertNil(body["source"])
+        XCTAssertNil(body["asked"])
+        XCTAssertNil(body["id"])
+    }
+
+    func testMessageDecodesSource() throws {
+        let decoder = JSONDecoder()
+        let with = try decoder.decode(Message.self, from: Data(#"{"id":1,"bot":"butlern","role":"user","text":"Hej","source":"klocka"}"#.utf8))
+        XCTAssertEqual(with.source, "klocka")
+        let without = try decoder.decode(Message.self, from: Data(#"{"id":1,"bot":"butlern","role":"user","text":"Hej"}"#.utf8))
+        XCTAssertNil(without.source)
+    }
 }

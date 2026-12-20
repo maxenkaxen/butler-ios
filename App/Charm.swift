@@ -656,7 +656,15 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         let asked = Date()
         do {
             let voice = CallVoice(rawValue: UserDefaults.standard.string(forKey: "samtalRost") ?? "")?.serverName ?? "mattias"
-            let reply = try await server.call(text, history: conversation.recent(at: Date()), localVoice: false, voice: voice)
+            let reply = try await server.call(
+                text,
+                history: conversation.recent(at: Date()),
+                localVoice: false,
+                voice: voice,
+                source: "klocka",
+                asked: displayQuestion ?? text,
+                id: UUID().uuidString
+            )
             guard current == turn else { return note("Kastade ett svar på en äldre fråga") }
             let total = released.map { Date().timeIntervalSince($0) } ?? 0
             note(String(format: "Svar efter %.1f s, totalt %.1f s", Date().timeIntervalSince(asked), total))

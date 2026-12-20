@@ -15,6 +15,8 @@ struct Message: Codable, Identifiable, Equatable {
     var cards: [Card]?
     /// Två korta svar som Max kan trycka på i stället för att skriva.
     var replies: [String]?
+    /// Var meddelandet kom ifrån, t.ex. "klocka".
+    var source: String?
 }
 
 struct Mail: Codable, Equatable {
@@ -305,12 +307,47 @@ struct Server: Codable, Equatable {
 
     func ongoing() async throws -> OngoingSnapshot { try await get("/api/ongoing") }
 
-    /// display "text": svaret visas bara på skärmen och servern gör inget ljud.
-    func call(_ text: String, history: [CallPair], localVoice: Bool, voice: String? = nil, display: String? = nil) async throws -> CallReply {
+    static func callBody(
+        text: String,
+        history: [CallPair],
+        localVoice: Bool,
+        voice: String? = nil,
+        display: String? = nil,
+        source: String? = nil,
+        asked: String? = nil,
+        id: String? = nil
+    ) -> [String: Any] {
         let earlier = history.suffix(6).map { ["question": $0.question, "answer": $0.answer] }
         var body: [String: Any] = ["text": text, "history": earlier, "localVoice": localVoice]
         if let voice, !localVoice { body["voice"] = voice }
         if let display { body["display"] = display }
+        if let source { body["source"] = source }
+        if let asked { body["asked"] = asked }
+        if let id { body["id"] = id }
+        return body
+    }
+
+    /// display "text": svaret visas bara på skärmen och servern gör inget ljud.
+    func call(
+        _ text: String,
+        history: [CallPair],
+        localVoice: Bool,
+        voice: String? = nil,
+        display: String? = nil,
+        source: String? = nil,
+        asked: String? = nil,
+        id: String? = nil
+    ) async throws -> CallReply {
+        let body = Self.callBody(
+            text: text,
+            history: history,
+            localVoice: localVoice,
+            voice: voice,
+            display: display,
+            source: source,
+            asked: asked,
+            id: id
+        )
         let result = try await load("POST", "/api/call", body)
         return try JSONDecoder().decode(CallReply.self, from: result)
     }
