@@ -11,6 +11,7 @@ final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
     private var output: CBMutableCharacteristic?
     private var watch: CBCentral?
     private var approved = false
+    var approvedWatch: UUID? { approved ? watch?.identifier : nil }
     private var queue: [Data] = []
     private var timeout: Task<Void, Never>?
 

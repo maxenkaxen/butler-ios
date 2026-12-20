@@ -25,6 +25,14 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     @ObservationIgnored private var attempts = 0
     @ObservationIgnored private var retrySearch: Task<Void, Never>?
     @ObservationIgnored private var receiver: CharmReceiver?
+    nonisolated private static let approvalKey = "charm.godkandKlocka"
+    @ObservationIgnored private var conversation = CharmConversation()
+    @ObservationIgnored private var challenge: (id: String, digits: String, expires: Date)?
+    @ObservationIgnored private var proposal: WatchProposal?
+    @ObservationIgnored private var lastCard: Int?
+    @ObservationIgnored private var watchTask: Task<Void, Never>?
+    private(set) var trustedWatch = UserDefaults.standard.string(forKey: Charm.approvalKey)
+    private(set) var awaitingCode = false
     private(set) var watchDigits: String?
     private(set) var incoming = false
     private(set) var status = "Av"
@@ -123,6 +131,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     }
 
     func cancelSpeech() {
+        clearWatchSession()
         turn += 1
         guard task != nil || player != nil || keepAlive != nil || background != .invalid else { return }
         stopRecognition()
@@ -135,7 +144,6 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         _ = await withCheckedContinuation { done in
             SFSpeechRecognizer.requestAuthorization { done.resume(returning: $0) }
         }
-        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
     }
 
     private func start() {
@@ -341,6 +349,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     func receive(_ data: Data) {
         guard enabled else { return }
+        if let action = WatchCommand(data) { return command(action) }
         switch CharmPacket(data) {
         case .start: begin()
         case .audio(let seq, let adpcm): hear(seq: seq, adpcm: adpcm)
@@ -368,9 +377,115 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         }
     }
 
+    // MARK: Förslag på handleden
+
+    private var watchID: String? {
+        if incoming { return receiver?.approvedWatch?.uuidString }
+        guard let peripheral, peripheral.state == .connected, replyChar != nil else { return nil }
+        return peripheral.identifier.uuidString
+    }
+
+    func revokeWatch() {
+        UserDefaults.standard.removeObject(forKey: Self.approvalKey)
+        trustedWatch = nil
+        clearWatchSession()
+        status = "Förslag på klockan är avstängda"
+    }
+
+    private func clearWatchSession() {
+        challenge = nil
+        awaitingCode = false
+        proposal = nil
+        lastCard = nil
+        watchTask?.cancel()
+        watchTask = nil
+        conversation = CharmConversation()
+    }
+
+    func authorizeWatch(_ input: String) {
+        guard let challenge, let id = watchID, challenge.id == id else { return }
+        self.challenge = nil
+        awaitingCode = false
+        guard challenge.expires > Date(), input == challenge.digits else {
+            status = "Fel eller utgången kod. Öppna Förslag på klockan igen."
+            send("A", "Öppna Förslag igen för en ny kod.")
+            return
+        }
+        trustedWatch = id
+        UserDefaults.standard.set(id, forKey: Self.approvalKey)
+        status = "Klockan är godkänd för förslag"
+        command(.first)
+    }
+
+    private func command(_ action: WatchCommand) {
+        if action == .reset {
+            cancelSpeech()
+            send("A", "Nytt samtal")
+            return
+        }
+        guard let id = watchID, watchTask == nil else { return }
+        guard trustedWatch == id else {
+            guard action == .first || action == .next else { return }
+            let digits = String(Int.random(in: 100000...999999))
+            challenge = (id, digits, Date().addingTimeInterval(90))
+            awaitingCode = true
+            status = "Skriv in koden från din klocka för att visa förslag."
+            send("V", digits)
+            return
+        }
+        guard let server = Keychain.load() else { return send("A", "Anslut Butlern i mobilen.") }
+        let shown = proposal
+        proposal = nil
+        watchTask = Task { [weak self] in
+            guard let self else { return }
+            let backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Klockans förslag", expirationHandler: nil)
+            defer {
+                if backgroundID != .invalid { UIApplication.shared.endBackgroundTask(backgroundID) }
+                if !Task.isCancelled { self.watchTask = nil }
+            }
+            do {
+                let snapshot = try await server.ongoing()
+                guard !Task.isCancelled, self.watchID == id, self.trustedWatch == id else { return }
+                let pending = (snapshot.cards ?? []).filter { $0.state == .waiting }
+                if case .decide(let tag, let yes) = action {
+                    guard let shown, shown.accepts(tag, current: pending.first(where: { $0.id == shown.card.id }), now: Date()) else {
+                        return self.send("A", "Förslaget har ändrats eller gått ut. Öppna det igen.")
+                    }
+                    let card = try await server.answer(shown.card.id, yes: yes, mail: yes ? shown.card.mail : nil)
+                    guard !Task.isCancelled, self.watchID == id, self.trustedWatch == id else { return }
+                    switch card.state {
+                    case .no: self.send("A", "Nekat")
+                    case .done, .running: self.send("A", "Godkänt")
+                    default: self.send("A", "Se resultatet i mobilen.")
+                    }
+                    return
+                }
+                guard !pending.isEmpty else { return self.send("A", "Inga väntande förslag") }
+                var index = 0
+                if action == .next, let last = self.lastCard, let pos = pending.firstIndex(where: { $0.id == last }) {
+                    index = (pos + 1) % pending.count
+                }
+                self.lastCard = pending[index].id
+                let limit = self.peripheral?.maximumWriteValueLength(for: .withResponse) ?? 512
+                guard let next = WatchProposal(pending[index], index: index, total: pending.count, limit: limit, now: Date()) else {
+                    return self.send("B", "\(index + 1)/\(pending.count) Öppna det här förslaget i mobilen.")
+                }
+                self.proposal = next
+                self.send("C", next.packet)
+            } catch {
+                if !Task.isCancelled && self.watchID == id { self.send("A", "Kontrollera förslaget i mobilen.") }
+            }
+        }
+    }
+
     // MARK: Ett tal
 
     private func begin() {
+        proposal = nil
+        watchTask?.cancel()
+        watchTask = nil
+        awaitingCode = false
+        challenge = nil
         finishing?.cancel()
         task?.cancel()
         task = nil
@@ -490,18 +605,19 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     }
 
     private func ask(_ text: String, turn current: Int) async {
+        guard current == turn else { return }
         guard let server = Keychain.load() else {
             return fail("Hittar inte servern (appen är inte parad, eller telefonen har inte låsts upp sedan omstart)")
         }
         let asked = Date()
         do {
             let voice = CallVoice(rawValue: UserDefaults.standard.string(forKey: "samtalRost") ?? "")?.serverName ?? "mattias"
-            let reply = try await server.call(text, history: [], localVoice: false, voice: voice)
+            let reply = try await server.call(text, history: conversation.recent(at: Date()), localVoice: false, voice: voice)
             guard current == turn else { return note("Kastade ett svar på en äldre fråga") }
             let total = released.map { Date().timeIntervalSince($0) } ?? 0
             note(String(format: "Svar efter %.1f s, totalt %.1f s", Date().timeIntervalSince(asked), total))
+            conversation.append(question: text, answer: reply.text, at: Date())
             send("S", reply.text)
-            await LocalAlerts.notify(title: "Charm", body: "Du: \(text)\nButlern: \(reply.text)", link: nil)
             play(reply)
         } catch {
             guard current == turn else { return }
@@ -574,7 +690,6 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     private func fail(_ message: String) {
         note("Fel: " + message)
         send("F", message)
-        Task { await LocalAlerts.notify(title: "Charm", body: message, link: nil) }
         release()
     }
 
@@ -622,6 +737,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 /// Klockan och charmen nås även via `butlern://charm`.
 struct CharmView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var approvalCode = ""
     private var charm: Charm { Charm.shared }
 
     var body: some View {
@@ -645,7 +761,26 @@ struct CharmView: View {
                         }
                     }
                 } footer: {
-                    Text("Öppna Butlern på klockan. Håll in skärmen eller övre knappen och släpp när du pratat klart. Svaret visas på klockan och läses upp i telefonen eller hörlurarna.")
+                    Text("Öppna Butlern på klockan. Håll in skärmen eller övre knappen och släpp när du pratat klart. Butlern minns de senaste sex frågorna i fem minuter. Svep nedåt för ett nytt samtal eller uppåt för förslag.")
+                }
+                if charm.enabled && (charm.awaitingCode || charm.trustedWatch != nil) {
+                    Section("Förslag på klockan") {
+                        if charm.awaitingCode {
+                            TextField("Sex siffror från klockan", text: $approvalCode)
+                                .keyboardType(.numberPad)
+                                .onChange(of: approvalCode) {
+                                    let clean = String(approvalCode.filter(\.isNumber).prefix(6))
+                                    if approvalCode != clean { approvalCode = clean }
+                                }
+                            Button("Tillåt förslag på den här klockan") {
+                                charm.authorizeWatch(approvalCode)
+                                approvalCode = ""
+                            }.disabled(approvalCode.count != 6)
+                        }
+                        if charm.trustedWatch != nil {
+                            Button("Ta bort klockans åtkomst", role: .destructive) { charm.revokeWatch() }
+                        }
+                    }
                 }
                 Section("Logg") {
                     if charm.log.isEmpty { Text("Inget ännu").foregroundStyle(.secondary) }
