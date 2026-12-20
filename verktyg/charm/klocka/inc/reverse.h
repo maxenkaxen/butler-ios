@@ -1,0 +1,15 @@
+#ifndef CHARM_REVERSE_H
+#define CHARM_REVERSE_H
+#include "link.h"
+
+bool reverse_active(void);
+void reverse_begin(LinkCallback cb);
+void reverse_connection(int result, bool connected, const char *addr);
+void reverse_stop(void);
+bool reverse_scanning(void);
+void reverse_try_connected(const char *addr);
+void reverse_tick(double now);
+bool reverse_send(const uint8_t *packet, size_t length);
+unsigned reverse_mtu(void);
+void reverse_accept(void);
+#endif

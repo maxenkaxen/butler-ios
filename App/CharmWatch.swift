@@ -19,9 +19,139 @@ struct CharmConversation {
     }
 }
 
+enum WatchVitalsRequest: String, Equatable {
+    case pulse = "P"
+    case stress = "S"
+    case both = "B"
+
+    var label: String {
+        switch self {
+        case .pulse: "puls"
+        case .stress: "stress"
+        case .both: "puls och stress"
+        }
+    }
+
+    /// Avgör om användaren ber Butlern kolla puls och/eller stress.
+    /// Kontrollerar ordgränser så ord som "impuls" och "adress" inte utlöser mätning.
+    static func detect(in text: String) -> WatchVitalsRequest? {
+        let lower = text.lowercased()
+        let words = lower.split { !($0.isLetter || $0.isNumber) }.map(String.init)
+        let wantsPulse = words.contains { w in
+            w == "puls" || w == "pulsen" || w == "vilopuls" || w == "vilopulsen" ||
+            w.hasPrefix("pulsmät") || w.hasPrefix("hjärtfrekvens") ||
+            w.hasPrefix("hjärtslag") || w == "bpm"
+        } || lower.contains("slag i minuten") || lower.contains("slag per minut")
+        let wantsStress = words.contains { w in
+            w == "stress" || w.hasPrefix("stress") || w == "hrv"
+        }
+        switch (wantsPulse, wantsStress) {
+        case (true, true): return .both
+        case (true, false): return .pulse
+        case (false, true): return .stress
+        case (false, false): return nil
+        }
+    }
+}
+
+enum WatchVitalsStatus: UInt8, Equatable {
+    case ok = 0
+    case noContact = 1
+    case denied = 2
+    case unsupported = 3
+    case cancelled = 4
+}
+
+struct WatchVitalsReading: Equatable {
+    let status: WatchVitalsStatus
+    let bpm: Int?
+    let stress: Int?
+    let stressFromHRV: Bool
+    let rmssdMs: Int?
+    let quality: Int
+
+    init?(_ bytes: Data) {
+        guard bytes.count == 8, bytes[bytes.startIndex] == 0x20 else { return nil }
+        let raw = [UInt8](bytes)
+        guard let status = WatchVitalsStatus(rawValue: raw[1]) else { return nil }
+        self.status = status
+        if status == .ok {
+            let flags = raw[2]
+            let bpmValue = Int(raw[3])
+            let stressValue = Int(raw[4])
+            let rmssdValue = Int(raw[5]) | (Int(raw[6]) << 8)
+            self.bpm = (flags & 0x01) != 0 && (35...220).contains(bpmValue) ? bpmValue : nil
+            self.stress = (flags & 0x02) != 0 && (0...100).contains(stressValue) ? stressValue : nil
+            self.stressFromHRV = (flags & 0x04) != 0
+            self.rmssdMs = (flags & 0x08) != 0 && rmssdValue > 0 ? rmssdValue : nil
+            self.quality = min(100, Int(raw[7]))
+        } else {
+            self.bpm = nil
+            self.stress = nil
+            self.stressFromHRV = false
+            self.rmssdMs = nil
+            self.quality = 0
+        }
+    }
+
+    var summary: String {
+        switch status {
+        case .ok:
+            var parts: [String] = []
+            if let bpm { parts.append("puls \(bpm)") }
+            if let stress { parts.append("stress \(stress)/100") }
+            if let rmssdMs { parts.append("HRV \(rmssdMs) ms") }
+            return parts.isEmpty ? "inga värden" : parts.joined(separator: ", ")
+        case .noContact: return "ingen pulskontakt"
+        case .denied: return "saknar hälsotillstånd"
+        case .unsupported: return "sensor saknas"
+        case .cancelled: return "avbruten"
+        }
+    }
+
+    static func stressLevel(_ score: Int) -> String {
+        switch score {
+        case ..<26: "låg"
+        case 26..<51: "måttlig"
+        case 51..<76: "förhöjd"
+        default: "hög"
+        }
+    }
+
+    func prompt(for question: String, requested: WatchVitalsRequest) -> String {
+        switch status {
+        case .ok:
+            var parts: [String] = []
+            if let bpm { parts.append("puls \(bpm) slag/min") }
+            if let stress {
+                let source = stressFromHRV ? "beräknad från HRV" : "från klockans stressmätare"
+                parts.append("stressnivå \(stress) av 100 (\(Self.stressLevel(stress)), \(source))")
+            }
+            if let rmssdMs { parts.append("HRV (RMSSD) \(rmssdMs) ms") }
+            guard !parts.isEmpty else {
+                return "\(question)\n\n[Mätning från klockan just nu gav inga tydliga värden för \(requested.label). Berätta det kort på svenska och föreslå att hålla armen stilla och prova igen.]"
+            }
+            return "\(question)\n\n[Mätning från klockan just nu: \(parts.joined(separator: ", ")). Svara kort, varmt och naturligt på svenska utifrån mätningen.]"
+        case .noContact:
+            return "\(question)\n\n[Mätning från klockan just nu misslyckades: klockan fick ingen tydlig pulskontakt mot handleden. Berätta det kort på svenska och föreslå att spänna klockan lite och hålla armen stilla.]"
+        case .denied:
+            return "\(question)\n\n[Mätning från klockan just nu misslyckades: Butlern saknar tillgång till hälsosensorerna på klockan. Berätta kort på svenska hur man godkänner sensortillstånd på klockan.]"
+        case .unsupported:
+            return "\(question)\n\n[Mätning från klockan just nu misslyckades: klockans puls- eller stressensor svarade inte. Berätta det kort på svenska.]"
+        case .cancelled:
+            return question
+        }
+    }
+
+    static func timedOutPrompt(for question: String) -> String {
+        "\(question)\n\n[Klockan hann inte skicka tillbaka någon puls- eller stressmätning i tid. Berätta det kort på svenska.]"
+    }
+}
+
 enum WatchCommand: Equatable {
     case first, next, reset
     case decide(String, Bool)
+    case vitals(WatchVitalsReading)
 
     init?(_ bytes: Data) {
         guard let op = bytes.first else { return nil }
@@ -33,6 +163,9 @@ enum WatchCommand: Equatable {
             self = .decide(tag, op == 0x11)
         case 0x13 where bytes.count == 1: self = .reset
         case 0x14 where bytes.count == 1: self = .next
+        case 0x20:
+            guard let reading = WatchVitalsReading(bytes) else { return nil }
+            self = .vitals(reading)
         default: return nil
         }
     }

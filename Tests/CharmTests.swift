@@ -86,4 +86,43 @@ import XCTest
         chat.follow(URL(string: "butlern://charm")!)
         XCTAssertTrue(chat.showCharm)
     }
+
+    func testVitalsRequestDetectionAvoidsFalsePositives() {
+        XCTAssertEqual(WatchVitalsRequest.detect(in: "Kolla min puls"), .pulse)
+        XCTAssertEqual(WatchVitalsRequest.detect(in: "Vad har jag för hjärtfrekvens just nu?"), .pulse)
+        XCTAssertEqual(WatchVitalsRequest.detect(in: "Hur är min stress?"), .stress)
+        XCTAssertEqual(WatchVitalsRequest.detect(in: "Är jag stressad?"), .stress)
+        XCTAssertEqual(WatchVitalsRequest.detect(in: "Kolla pulsen och stressen"), .both)
+        XCTAssertNil(WatchVitalsRequest.detect(in: "Det var en ren impuls"))
+        XCTAssertNil(WatchVitalsRequest.detect(in: "Vad är min adress?"))
+        XCTAssertNil(WatchVitalsRequest.detect(in: "Vad blir det för väder imorgon?"))
+    }
+
+    func testVitalsPacketDecodingAndPrompt() throws {
+        // OK: bpm=72, stress=28 (HRV), rmssd=54 ms, quality=92
+        let ok = Data([0x20, 0x00, 0x0F, 72, 28, 54, 0, 92])
+        guard case .vitals(let reading) = WatchCommand(ok) else {
+            return XCTFail("Förväntade vitals-kommando")
+        }
+        XCTAssertEqual(reading.status, .ok)
+        XCTAssertEqual(reading.bpm, 72)
+        XCTAssertEqual(reading.stress, 28)
+        XCTAssertTrue(reading.stressFromHRV)
+        XCTAssertEqual(reading.rmssdMs, 54)
+        XCTAssertEqual(reading.quality, 92)
+        let prompt = reading.prompt(for: "Kolla puls och stress", requested: .both)
+        XCTAssertTrue(prompt.contains("72 slag/min"))
+        XCTAssertTrue(prompt.contains("28 av 100"))
+        XCTAssertTrue(prompt.contains("måttlig"))
+
+        let noContact = try XCTUnwrap(WatchVitalsReading(Data([0x20, 0x01, 0, 0, 0, 0, 0, 0])))
+        XCTAssertEqual(noContact.status, .noContact)
+        XCTAssertNil(noContact.bpm)
+        XCTAssertTrue(noContact.prompt(for: "Kolla pulsen", requested: .pulse).contains("pulskontakt"))
+
+        let cancelled = try XCTUnwrap(WatchVitalsReading(Data([0x20, 0x04, 0, 0, 0, 0, 0, 0])))
+        XCTAssertEqual(cancelled.status, .cancelled)
+        XCTAssertNil(WatchVitalsReading(Data([0x20, 0x00, 0x01])))
+        XCTAssertNil(WatchVitalsReading(Data([0x20, 0x99, 0, 0, 0, 0, 0, 0])))
+    }
 }
