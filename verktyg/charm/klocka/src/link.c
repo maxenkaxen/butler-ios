@@ -150,7 +150,7 @@ static void connection(int result, bool connected, const char *addr, void *data)
     LOG("connection %d result %d",connected,result);
     if (!result && connected) {
         b.attach_gap=3;
-        b.attach_at=ecore_time_get()+1;
+        b.attach_at=ecore_time_get()+20;
     }
     if (reverse_active()) { reverse_connection(result,connected,addr); return; }
     if (!result && !connected && addr && b.peer[0] && !strcasecmp(b.peer,addr)) {
@@ -160,6 +160,7 @@ static void connection(int result, bool connected, const char *addr, void *data)
 }
 
 static void subscription(bool enabled, bt_gatt_server_h server, bt_gatt_h characteristic, void *data) {
+    if (enabled && reverse_quiet()) reverse_stop();
     if (!b.event || reverse_active() || server != b.server) return;
     LOG("subscription %d", enabled);
     reset_peer(SEARCHING);
@@ -319,7 +320,7 @@ void link_tick(double now) {
     if (!b.event) return;
     /* iPhone ser inte klockans tjänst, men telefonen håller ändå länken öppen.
        Använd då Butlerns tjänst i telefonen över samma länk, med glesare försök när den saknas. */
-    if (!b.subscribed && now>=b.attach_at) {
+    if (!b.subscribed && !b.pending && !b.probing && now>=b.attach_at) {
         if (b.attach_gap<3) b.attach_gap=3;
         /* Nästa försök räknas från när det här har gett upp (högst 12 s). */
         b.attach_at=now+12+b.attach_gap;

@@ -28,6 +28,7 @@ static uintptr_t transaction;
 
 bool reverse_active(void) { return r.event!=NULL; }
 /* En tyst koppling i bakgrunden räcker med den vanliga, glesa takten. */
+bool reverse_quiet(void) { return r.event!=NULL && r.quiet && !r.ready; }
 bool reverse_busy(void) { return r.event!=NULL && !r.ready && !r.quiet; }
 
 /* Telefonen som Max godkänt på klockan. Då behövs inga siffror nästa gång. */

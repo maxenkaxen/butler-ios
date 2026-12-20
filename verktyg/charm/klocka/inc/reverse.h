@@ -16,4 +16,6 @@ void reverse_accept(void);
 void reverse_attach(LinkCallback cb, const char *addr);
 /* Sant medan kopplingen sätts upp; inte när den är klar. */
 bool reverse_busy(void);
+/* Sant för en automatisk koppling som ännu inte är klar. */
+bool reverse_quiet(void);
 #endif
