@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest xmlns="http://tizen.org/ns/packages" api-version="5.5" package="se.butlern.charm" version="1.0.0">
+    <profile name="wearable"/>
+    <ui-application appid="se.butlern.charm" exec="butlercharm" type="capp" multiple="false" taskmanage="true" nodisplay="false" launch_mode="single">
+        <icon>butlercharm.png</icon>
+        <label>Butlern</label>
+    </ui-application>
+    <privileges>
+        <privilege>http://tizen.org/privilege/bluetooth</privilege>
+        <privilege>http://tizen.org/privilege/recorder</privilege>
+        <privilege>http://tizen.org/privilege/power</privilege>
+    </privileges>
+</manifest>
