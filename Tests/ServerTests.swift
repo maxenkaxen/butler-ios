@@ -757,4 +757,14 @@ final class ServerTests: XCTestCase {
         let without = try decoder.decode(Message.self, from: Data(#"{"id":1,"bot":"butlern","role":"user","text":"Hej"}"#.utf8))
         XCTAssertNil(without.source)
     }
+
+    func testWatchNoticesDecode() throws {
+        let json = #"{"notices":[{"id":1,"ts":1766200000000,"text":"Väderapp: klart"}]}"#
+        let decoded = try JSONDecoder().decode([String: [WatchNotice]].self, from: Data(json.utf8))
+        let notices = try XCTUnwrap(decoded["notices"])
+        XCTAssertEqual(notices.count, 1)
+        XCTAssertEqual(notices[0].id, 1)
+        XCTAssertEqual(notices[0].ts, 1766200000000)
+        XCTAssertEqual(notices[0].text, "Väderapp: klart")
+    }
 }

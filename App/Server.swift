@@ -148,6 +148,12 @@ struct PcTransfer: Decodable, Equatable {
     let files: Int
 }
 
+struct WatchNotice: Codable, Equatable {
+    let id: Int
+    let ts: Int
+    let text: String
+}
+
 enum ServerError: Error { case login, missing, refused(String), unreachable }
 
 /// Adressen och nyckeln ur länken som Butlern skickar på /app.
@@ -444,6 +450,17 @@ struct Server: Codable, Equatable {
     }
     func retry(job: Int) async throws -> OngoingSnapshot {
         try JSONDecoder().decode(OngoingSnapshot.self, from: await load("POST", "/api/ongoing/jobs/\(job)/retry"))
+    }
+
+    func watchNotices() async throws -> [WatchNotice] {
+        struct Reply: Decodable { let notices: [WatchNotice] }
+        let reply: Reply = try await get("/api/klocka/besked")
+        return reply.notices
+    }
+
+    func finishWatchNotices(_ ids: [Int]) async throws {
+        guard !ids.isEmpty else { return }
+        try await load("POST", "/api/klocka/besked/klar", ["ids": ids])
     }
 
     /// Så länge appen syns behöver servern inte skicka notiser.

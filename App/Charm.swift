@@ -31,6 +31,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     @ObservationIgnored private var proposal: WatchProposal?
     @ObservationIgnored private var lastCard: Int?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
+    @ObservationIgnored private var noticesTask: Task<Void, Never>?
     @ObservationIgnored private var pendingVitals: (turn: Int, question: String, request: WatchVitalsRequest)?
     @ObservationIgnored private var vitalsTimeout: Task<Void, Never>?
     private(set) var trustedWatch = UserDefaults.standard.string(forKey: Charm.approvalKey)
@@ -88,6 +89,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     private func stopSearch() {
         retrySearch?.cancel()
+        noticesTask?.cancel()
+        noticesTask = nil
         watchDigits = nil
         receiver?.close()
         receiver = nil
@@ -209,6 +212,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         if let old = peripheral, old.identifier != found.identifier {
             old.delegate = nil
             central?.cancelPeripheralConnection(old)
+            noticesTask?.cancel()
+            noticesTask = nil
             replyChar = nil
             cancelSpeech()
         }
@@ -241,6 +246,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     private func discover(_ connected: CBPeripheral) {
         retrySearch?.cancel()
+        noticesTask?.cancel()
+        noticesTask = nil
         attempts = 0
         replyChar = nil
         connected.delegate = self
@@ -278,6 +285,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         MainActor.assumeIsolated {
             guard central === self.central, gone === peripheral, gone.state == .disconnected else { return }
             note("Charmen kopplade ner")
+            noticesTask?.cancel()
+            noticesTask = nil
             replyChar = nil
             cancelSpeech()
             retry(gone)
@@ -331,6 +340,44 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         UserDefaults.standard.set(device.identifier.uuidString, forKey: Charm.peripheralKey)
         status = "Redo. Håll in på klockan och prata."
         note("Ljudet är anslutet")
+        fetchWatchNotices(for: device)
+    }
+
+    private func fetchWatchNotices(for device: CBPeripheral) {
+        noticesTask?.cancel()
+        noticesTask = Task { [weak self, weak device] in
+            guard let self else { return }
+            defer {
+                if !Task.isCancelled { self.noticesTask = nil }
+            }
+            guard let server = Keychain.load() else { return }
+            let backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Klockans besked", expirationHandler: nil)
+            defer {
+                if backgroundID != .invalid { UIApplication.shared.endBackgroundTask(backgroundID) }
+            }
+            do {
+                let notices = try await server.watchNotices()
+                guard !Task.isCancelled, !notices.isEmpty else { return }
+                var sent: [Int] = []
+                for (index, notice) in notices.enumerated() {
+                    if index > 0 {
+                        try await Task.sleep(for: .seconds(1.5))
+                    }
+                    guard !Task.isCancelled, let device, device === self.peripheral,
+                          self.replyChar != nil, device.state == .connected else { break }
+                    self.send("S", notice.text)
+                    sent.append(notice.id)
+                }
+                if !sent.isEmpty && !Task.isCancelled {
+                    try await server.finishWatchNotices(sent)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.note("Besked till klockan: " + error.localizedDescription)
+            }
+        }
     }
 
     nonisolated func peripheral(_ device: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
