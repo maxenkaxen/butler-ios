@@ -16,6 +16,7 @@
 static struct {
     LinkCallback event;
     bool scanning, listening, sent_code, approved, ready, writing, quiet;
+    unsigned tries;
     char address[32], digits[5];
     double expires, check;
     bt_gatt_client_h client;
@@ -26,10 +27,18 @@ static struct {
 static uintptr_t transaction;
 
 bool reverse_active(void) { return r.event!=NULL; }
-bool reverse_busy(void) { return r.event!=NULL && !r.ready; }
+/* En tyst koppling i bakgrunden räcker med den vanliga, glesa takten. */
+bool reverse_busy(void) { return r.event!=NULL && !r.ready && !r.quiet; }
 
 /* Telefonen som Max godkänt på klockan. Då behövs inga siffror nästa gång. */
 #define KNOWN_PHONE "telefon"
+static bool bonded(const char *addr) {
+    bt_device_info_s *info=NULL;
+    bool ok=addr && *addr && !bt_adapter_get_bonded_device_info(addr,&info) && info && info->is_bonded;
+    if (info) bt_adapter_free_device_info(info);
+    return ok;
+}
+
 static bool known_phone(const char *addr) {
     char *saved=NULL;
     bool same=addr && *addr && !preference_get_string(KNOWN_PHONE,&saved) && saved && !strcasecmp(saved,addr);
@@ -48,7 +57,7 @@ void reverse_stop(void) {
 
 static void failure(const char *msg) {
     LinkCallback cb=r.event;
-    bool quiet=r.quiet;
+    bool quiet=r.quiet && !r.writing;
     reverse_stop();
     /* En automatisk koppling som inte gick visar inget fel: klockan väntar och försöker igen. */
     if (cb) cb(quiet ? SEARCHING : REVERSE_ERROR,quiet ? NULL : msg);
@@ -136,7 +145,7 @@ static void received(bt_gatt_h characteristic, char *value, int len, void *data)
     if ((kind=='P' || kind=='K') && len==5 && !r.ready) {
         for (int i=1;i<5;++i) if (value[i]<'0' || value[i]>'9') return;
         /* K: telefonen känner igen klockan. Känner klockan också igen telefonen är de redan godkända. */
-        if (kind=='K' && known_phone(r.address)) {
+        if (kind=='K' && r.quiet && bonded(r.address) && known_phone(r.address)) {
             r.approved=true;
             LOG("known phone");
             reverse_accept();
@@ -179,7 +188,8 @@ void reverse_accept(void) {
     if (!r.event || !r.approved || r.ready) return;
     r.ready=true;
     r.expires=0;
-    if (preference_set_string(KNOWN_PHONE,r.address)) LOG("remember failed");
+    if (bonded(r.address) && !known_phone(r.address) && preference_set_string(KNOWN_PHONE,r.address))
+        LOG("remember failed");
     LOG("incoming ready");
     r.event(READY,NULL);
 }
@@ -195,8 +205,9 @@ static void resolve(void) {
     rc=bt_gatt_client_get_service(r.client,PHONE,&service);
     if (rc || !service) {
         LOG("service %d",rc);
-        /* Den gamla klienten kan ha läst telefonens tjänster innan Butlern hann starta dem. */
-        if (r.quiet) { bt_gatt_client_destroy(r.client); r.client=NULL; }
+        /* Den gamla klienten kan ha läst telefonens tjänster innan Butlern hann starta dem:
+           skapa en ny var fjärde gång, så att en pågående sökning hinner bli klar. */
+        if (r.quiet && ++r.tries%4==0) { bt_gatt_client_destroy(r.client); r.client=NULL; }
         return;
     }
     if (bt_gatt_service_get_characteristic(service,SPEECH,&r.audio) ||
@@ -207,6 +218,8 @@ static void resolve(void) {
     LOG("listen %d",rc);
     if (!rc) {
         r.listening=true;
+        /* Ge telefonen tid att skicka godkännandet när tjänsten hittas sent. */
+        if (!r.sent_code && r.expires) r.expires=ecore_time_get()+10;
         if (reverse_mtu()<185) bt_gatt_client_request_att_mtu_change(r.client,185);
     }
 }
@@ -228,6 +241,7 @@ static void written(int result, bt_gatt_h handle, void *data) {
     r.expires=0;
     if (result) {
         LOG("write %d",result);
+        r.quiet=false;
         failure("Kunde inte skicka ljudet. Prova att ansluta igen.");
     } else r.event(SENT,NULL);
 }

@@ -19,6 +19,9 @@ final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
     private var queue: [Data] = []
     private var timeout: Task<Void, Never>?
 
+    /// Nästa gång måste klockan godkännas med siffrorna igen.
+    static func forgetWatch() { UserDefaults.standard.removeObject(forKey: knownKey) }
+
     func open(_ charm: Charm, bridged: Bool = false) {
         owner = charm
         self.bridged = bridged
@@ -83,7 +86,10 @@ final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
     nonisolated func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral,
                                        didSubscribeTo characteristic: CBCharacteristic) {
         MainActor.assumeIsolated {
-            guard peripheral === radio, characteristic.uuid == Charm.reply, watch == nil else { return }
+            // Samma klocka kan prenumerera igen efter ett avbrott som iOS inte rapporterade.
+            guard peripheral === radio, characteristic.uuid == Charm.reply,
+                  watch == nil || watch?.identifier == central.identifier else { return }
+            if watch != nil { reset() }
             watch = central
             radio?.stopAdvertising()
             let digits = String(Int.random(in: 1000...9999))
@@ -91,19 +97,21 @@ final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
                 // Samma klocka som förut: inga siffror. Känner klockan inte igen mobilen
                 // visar den siffrorna och Max trycker en gång på klockan.
                 approved = true
-                owner?.watchState("Redo. Håll in på klockan och prata.")
+                owner?.watchState("Redo. Visar klockan \(digits), tryck på klockan en gång.")
                 send("K", digits)
                 send("R", "")
                 let id = central.identifier
                 timeout = Task { [weak self] in
-                    for round in 0..<3 {
+                    for _ in 0..<3 {
                         do { try await Task.sleep(for: .seconds(2)) } catch { return }
                         guard let self, self.watch?.identifier == id else { return }
                         self.send("K", digits)
                         self.send("R", "")
-                        // Besked väntar tills klockan hunnit ta emot godkännandet.
-                        if round == 0 { self.owner?.watchReady() }
                     }
+                    // Besked väntar tills klockan hunnit ta emot godkännandet.
+                    guard let self, self.watch?.identifier == id else { return }
+                    self.owner?.watchState("Redo. Håll in på klockan och prata.")
+                    self.owner?.watchReady()
                 }
                 return
             }

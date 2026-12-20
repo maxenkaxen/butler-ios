@@ -214,6 +214,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         if let old = peripheral, old.identifier != found.identifier {
             old.delegate = nil
             central?.cancelPeripheralConnection(old)
+            closeBridge()
             noticesTask?.cancel()
             noticesTask = nil
             replyChar = nil
@@ -285,6 +286,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         MainActor.assumeIsolated {
             guard central === self.central, gone === peripheral, gone.state == .disconnected else { return }
             note("Charmen kopplade ner")
+            closeBridge()
             noticesTask?.cancel()
             noticesTask = nil
             replyChar = nil
@@ -301,7 +303,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     nonisolated func peripheral(_ device: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
         MainActor.assumeIsolated {
-            guard device === self.peripheral, device.state == .connected else { return }
+            guard device === self.peripheral, device.state == .connected, receiver == nil else { return }
             if replyChar == nil || invalidatedServices.contains(where: { $0.uuid == Charm.service }) {
                 discover(device)
             }
@@ -310,7 +312,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     nonisolated func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
-            guard device === self.peripheral else { return }
+            guard device === self.peripheral, device.state == .connected else { return }
             if let error {
                 note("Tjänster: " + Charm.describe(error))
                 return bridge(device)
@@ -353,6 +355,14 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         receiver.open(self, bridged: true)
     }
 
+    /// Länken är borta eller klockans egen tjänst fungerar: då behövs inte mobilens tjänst.
+    private func closeBridge() {
+        guard !incoming, let receiver else { return }
+        receiver.close()
+        self.receiver = nil
+        watchDigits = nil
+    }
+
     /// Klockan och mobilen har godkänt varandra över mobilens tjänst.
     func watchReady() {
         fetchWatchNotices()
@@ -367,6 +377,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     private func ready(_ device: CBPeripheral) {
         retrySearch?.cancel()
+        closeBridge()
         UserDefaults.standard.set(device.identifier.uuidString, forKey: Charm.peripheralKey)
         status = "Redo. Håll in på klockan och prata."
         note("Ljudet är anslutet")
@@ -496,6 +507,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     func revokeWatch() {
         UserDefaults.standard.removeObject(forKey: Self.approvalKey)
+        CharmReceiver.forgetWatch()
         trustedWatch = nil
         clearWatchSession()
         status = "Förslag på klockan är avstängda"
@@ -582,7 +594,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                     index = (pos + 1) % pending.count
                 }
                 self.lastCard = pending[index].id
-                let limit = self.peripheral?.maximumWriteValueLength(for: .withResponse) ?? 512
+                let limit = self.receiver != nil ? 512 : self.peripheral?.maximumWriteValueLength(for: .withResponse) ?? 512
                 guard let next = WatchProposal(pending[index], index: index, total: pending.count, limit: limit, now: Date()) else {
                     return self.send("B", "\(index + 1)/\(pending.count) Öppna det här förslaget i mobilen.")
                 }

@@ -135,6 +135,17 @@ static void reset_peer(LinkEvent event) {
     if (b.event) b.event(event, NULL);
 }
 
+/* Händelser från en automatisk koppling: när den är klar behövs ingen annonsering och nästa
+   försök efter ett avbrott ska gå fort. */
+static void attached(LinkEvent event, const char *msg) {
+    if (event==READY) {
+        b.attach_gap=3;
+        if (b.advertising) bt_adapter_le_stop_advertising(b.adv);
+    }
+    if (event==SEARCHING) b.advertise_at=ecore_time_get()+0.6;
+    if (b.event) b.event(event,msg);
+}
+
 static void connection(int result, bool connected, const char *addr, void *data) {
     LOG("connection %d result %d",connected,result);
     if (!result && connected) {
@@ -310,14 +321,14 @@ void link_tick(double now) {
        Använd då Butlerns tjänst i telefonen över samma länk, med glesare försök när den saknas. */
     if (!b.subscribed && now>=b.attach_at) {
         if (b.attach_gap<3) b.attach_gap=3;
-        b.attach_at=now+b.attach_gap;
+        /* Nästa försök räknas från när det här har gett upp (högst 12 s). */
+        b.attach_at=now+12+b.attach_gap;
         b.attach_gap=b.attach_gap*2>30 ? 30 : b.attach_gap*2;
         Candidate c={0};
-        if (!bt_adapter_foreach_bonded_device(connected_bond,&c) && c.count==1) {
-            reverse_attach(b.event,c.addr);
-            return;
-        }
+        if (!bt_adapter_foreach_bonded_device(connected_bond,&c) && c.count==1)
+            reverse_attach(attached,c.addr);
     }
+    if (reverse_active()) return;
     if (b.pending && now>b.deadline) {
         LOG("notify timeout");
         reset_peer(LINK_FAILED);
