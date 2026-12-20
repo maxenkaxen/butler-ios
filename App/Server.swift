@@ -509,18 +509,18 @@ struct Server: Codable, Equatable {
     }
 
     func decideImport(_ id: Int, all: Bool) async throws {
-        try await loadImport("POST", "/api/minnen/import/\(id)/beslut", ["alla": all])
+        try await load("POST", "/api/minnen/import/\(id)/beslut", ["alla": all])
     }
 
     func decideImport(_ id: Int, items: [(id: Int, ja: Bool)]) async throws {
         let rows: [[String: Any]] = items.map { item -> [String: Any] in
             ["id": item.id, "ja": item.ja]
         }
-        try await loadImport("POST", "/api/minnen/import/\(id)/beslut", ["items": rows])
+        try await load("POST", "/api/minnen/import/\(id)/beslut", ["items": rows])
     }
 
     func discardImport(_ id: Int) async throws {
-        try await loadImport("DELETE", "/api/minnen/import/\(id)")
+        try await load("DELETE", "/api/minnen/import/\(id)")
     }
 
     /// Så länge appen syns behöver servern inte skicka notiser.

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 private enum MemoryImportFileError: Error {
     case notUTF8
+    case tooBig
 }
 
 /// Ark för att importera minnen från en annan AI och godkänna dem innan de sparas.
@@ -63,6 +64,11 @@ struct MemoryImportView: View {
 
     private func undecidedItems(in item: MemoryImport) -> [MemoryImportItem] {
         item.items.filter { $0.decision == nil }
+    }
+
+    /// Förvalt: bara nya fakta. Sådant som ersätter något Butlern vet, och önskemål om hur han ska bete sig, väljer Max själv.
+    private func preselected(_ row: MemoryImportItem) -> Bool {
+        row.kind == "ny" && row.topic != "önskemål"
     }
 
     var body: some View {
@@ -221,6 +227,14 @@ struct MemoryImportView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+                if !rows.isEmpty {
+                    let all = rows.allSatisfy { selected.contains($0.id) }
+                    Button(all ? "Välj inga" : "Välj alla") {
+                        selected = all ? [] : Set(rows.map(\.id))
+                    }
+                    .font(.subheadline)
+                    .disabled(busy)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal)
@@ -349,7 +363,7 @@ struct MemoryImportView: View {
         current = fetched
         if let fetched, fetched.status == "granska",
            previousId != fetched.id || previousStatus != "granska" {
-            selected = Set(undecidedItems(in: fetched).map(\.id))
+            selected = Set(undecidedItems(in: fetched).filter(preselected).map(\.id))
         } else if fetched == nil || fetched?.status != "granska" {
             selected = []
         }
@@ -436,6 +450,8 @@ struct MemoryImportView: View {
                     let loaded = try await Task.detached(priority: .userInitiated) {
                         let allowed = url.startAccessingSecurityScopedResource()
                         defer { if allowed { url.stopAccessingSecurityScopedResource() } }
+                        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                        if size > 1_000_000 { throw MemoryImportFileError.tooBig }
                         let data = try Data(contentsOf: url)
                         guard let content = String(data: data, encoding: .utf8) else {
                             throw MemoryImportFileError.notUTF8
@@ -444,6 +460,8 @@ struct MemoryImportView: View {
                     }.value
                     text = loaded
                     errorMessage = nil
+                } catch MemoryImportFileError.tooBig {
+                    errorMessage = "Filen är för stor. Kopiera bara minnesdelen och klistra in den."
                 } catch is MemoryImportFileError {
                     errorMessage = "Filen kunde inte läsas som text (UTF-8)."
                 } catch {
