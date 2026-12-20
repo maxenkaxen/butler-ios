@@ -4,6 +4,7 @@
 #include <bluetooth.h>
 #include <dlog.h>
 #include <Ecore.h>
+#include <pthread.h>
 #include <string.h>
 #include <strings.h>
 
@@ -23,10 +24,112 @@ static struct {
 } b;
 static uintptr_t generation;
 
+/* Sändningskön ligger skild från b så att memset i link_close aldrig nollar mutex. */
+static struct {
+    pthread_t thread;
+    pthread_mutex_t lock;
+    pthread_cond_t cond, done;
+    bool running, quit, has_job, in_flight;
+    bt_gatt_h speech;
+    uint8_t packet[VOICE_PACKET];
+    size_t length;
+    char peer[32];
+    uintptr_t session;
+} tx = {
+    .lock = PTHREAD_MUTEX_INITIALIZER,
+    .cond = PTHREAD_COND_INITIALIZER,
+    .done = PTHREAD_COND_INITIALIZER,
+};
+
+static void reset_peer(LinkEvent event);
+static void delivered(int result, const char *addr, bt_gatt_server_h server,
+                      bt_gatt_h characteristic, bool completed, void *data);
+
+static void tx_failed(void *data) {
+    if (!b.event || !b.pending || (uintptr_t)data != generation) return;
+    LOG("notify failed");
+    b.pending = false;
+    reset_peer(LINK_FAILED);
+}
+
+static void *tx_worker(void *arg) {
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&tx.lock);
+        while (!tx.has_job && !tx.quit) pthread_cond_wait(&tx.cond, &tx.lock);
+        if (tx.quit) {
+            pthread_mutex_unlock(&tx.lock);
+            break;
+        }
+        uint8_t packet[VOICE_PACKET];
+        size_t length = tx.length;
+        memcpy(packet, tx.packet, length);
+        char peer[32];
+        memcpy(peer, tx.peer, sizeof peer);
+        bt_gatt_h speech = tx.speech;
+        uintptr_t sess = tx.session;
+        tx.has_job = false;
+        tx.in_flight = true;
+        pthread_mutex_unlock(&tx.lock);
+
+        int result = bt_gatt_set_value(speech, (const char*)packet, (int)length);
+        if (!result)
+            result = bt_gatt_server_notify_characteristic_changed_value(
+                speech, delivered, peer, (void*)sess);
+
+        pthread_mutex_lock(&tx.lock);
+        tx.in_flight = false;
+        pthread_cond_broadcast(&tx.done);
+        bool quit = tx.quit;
+        pthread_mutex_unlock(&tx.lock);
+
+        if (result && !quit) {
+            LOG("notify %d", result);
+            ecore_main_loop_thread_safe_call_async(tx_failed, (void*)sess);
+        }
+    }
+    return NULL;
+}
+
+static bool tx_start(void) {
+    if (tx.running) return true;
+    tx.quit = tx.has_job = tx.in_flight = false;
+    if (pthread_create(&tx.thread, NULL, tx_worker, NULL) != 0) return false;
+    tx.running = true;
+    return true;
+}
+
+static void tx_clear(void) {
+    pthread_mutex_lock(&tx.lock);
+    tx.has_job = false;
+    pthread_mutex_unlock(&tx.lock);
+}
+
+static void tx_drain(void) {
+    if (!tx.running) return;
+    pthread_mutex_lock(&tx.lock);
+    tx.has_job = false;
+    while (tx.in_flight) pthread_cond_wait(&tx.done, &tx.lock);
+    pthread_mutex_unlock(&tx.lock);
+}
+
+static void tx_stop(void) {
+    if (!tx.running) return;
+    pthread_mutex_lock(&tx.lock);
+    tx.quit = true;
+    tx.has_job = false;
+    pthread_cond_signal(&tx.cond);
+    pthread_mutex_unlock(&tx.lock);
+    pthread_join(tx.thread, NULL);
+    tx.running = tx.quit = tx.has_job = tx.in_flight = false;
+}
+
 static void reset_peer(LinkEvent event) {
     ++generation;
+    tx_clear();
     b.pending = b.probing = b.subscribed = false;
     b.peer[0] = 0;
+    b.mtu = 0;
     b.probe_at = 0;
     b.advertise_at = ecore_time_get() + 0.6;
     if (b.event) b.event(event, NULL);
@@ -130,13 +233,33 @@ static void delivered(int result, const char *addr, bt_gatt_server_h server,
 
 static bool transmit(const uint8_t *packet, size_t length, bool probe) {
     if (b.pending || !b.subscribed || (!probe && !b.peer[0])) return false;
+    if (!probe) {
+        if (!tx.running) return false;
+        pthread_mutex_lock(&tx.lock);
+        if (tx.has_job) {
+            pthread_mutex_unlock(&tx.lock);
+            return false;
+        }
+        memcpy(tx.packet, packet, length);
+        tx.length = length;
+        memcpy(tx.peer, b.peer, sizeof tx.peer);
+        tx.speech = b.speech;
+        tx.session = generation;
+        tx.has_job = true;
+        pthread_cond_signal(&tx.cond);
+        pthread_mutex_unlock(&tx.lock);
+        b.probing = false;
+        b.pending = true;
+        b.deadline = ecore_time_get()+3;
+        return true;
+    }
     int result = bt_gatt_set_value(b.speech,(const char*)packet,(int)length);
     if (!result) {
-        b.probing = probe;
+        b.probing = true;
         b.pending = true;
         b.deadline = ecore_time_get()+3;
         result = bt_gatt_server_notify_characteristic_changed_value(b.speech,delivered,
-                        b.peer[0] ? b.peer : NULL,(void*)++generation);
+                        b.peer[0] ? b.peer : NULL,(void*)generation);
     }
     if (result) {
         LOG("notify %d",result);
@@ -152,7 +275,7 @@ bool link_send(const uint8_t *packet, size_t length) {
 
 unsigned link_mtu(void) {
     if (reverse_active()) return reverse_mtu();
-    if (*b.peer) bt_gatt_server_get_device_mtu(b.peer,&b.mtu);
+    if (b.mtu < 23 && *b.peer) bt_gatt_server_get_device_mtu(b.peer,&b.mtu);
     return b.mtu;
 }
 
@@ -160,6 +283,7 @@ void link_find_phone(void) {
     if (!b.event || b.peer[0]) return;
     if (reverse_active()) reverse_stop();
     reset_peer(SEARCHING);
+    tx_drain();
     if (b.advertising) bt_adapter_le_stop_advertising(b.adv);
     b.connected_at=ecore_time_get()+4;
     reverse_begin(b.event);
@@ -232,6 +356,7 @@ static void receive(const char *addr, int id, bt_gatt_server_h server, bt_gatt_h
 void link_close(void) {
     reverse_stop();
     ++generation;
+    tx_stop();
     b.event = NULL;
     if (b.adv) {
         if (b.advertising || b.starting) bt_adapter_le_stop_advertising(b.adv);
@@ -250,6 +375,7 @@ void link_close(void) {
 bool link_open(LinkCallback callback) {
     char zeros[2] = {0,0};
     bt_gatt_h cccd;
+    ++generation;
     b.event = callback;
     CHECK(bt_initialize());
     b.initialized = true;
@@ -271,6 +397,7 @@ bool link_open(LinkCallback callback) {
     CHECK(bt_gatt_server_set_write_value_requested_cb(b.reply,receive,NULL));
     CHECK(bt_gatt_server_register_service(b.server,b.service));
     CHECK(bt_gatt_server_start());
+    if (!tx_start()) { LOG("BLE tx thread failed"); goto fail; }
     CHECK(bt_adapter_le_create_advertiser(&b.adv));
     CHECK(bt_adapter_le_set_advertising_connectable(b.adv,true));
     CHECK(bt_adapter_le_set_advertising_mode(b.adv,BT_ADAPTER_LE_ADVERTISING_MODE_BALANCED));

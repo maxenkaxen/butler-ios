@@ -31,6 +31,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     @ObservationIgnored private var proposal: WatchProposal?
     @ObservationIgnored private var lastCard: Int?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingVitals: (turn: Int, question: String, request: WatchVitalsRequest)?
+    @ObservationIgnored private var vitalsTimeout: Task<Void, Never>?
     private(set) var trustedWatch = UserDefaults.standard.string(forKey: Charm.approvalKey)
     private(set) var awaitingCode = false
     private(set) var watchDigits: String?
@@ -399,6 +401,9 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         lastCard = nil
         watchTask?.cancel()
         watchTask = nil
+        vitalsTimeout?.cancel()
+        vitalsTimeout = nil
+        pendingVitals = nil
         conversation = CharmConversation()
     }
 
@@ -421,6 +426,10 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         if action == .reset {
             cancelSpeech()
             send("A", "Nytt samtal")
+            return
+        }
+        if case .vitals(let reading) = action {
+            handleVitals(reading)
             return
         }
         guard let id = watchID, watchTask == nil else { return }
@@ -484,6 +493,9 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         proposal = nil
         watchTask?.cancel()
         watchTask = nil
+        vitalsTimeout?.cancel()
+        vitalsTimeout = nil
+        pendingVitals = nil
         awaitingCode = false
         challenge = nil
         finishing?.cancel()
@@ -601,10 +613,42 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         note(String(format: "Talet uppfattat efter %.1f s", wait))
         send("T", words)
         let current = turn
+        if let vitals = WatchVitalsRequest.detect(in: words), watchID != nil {
+            pendingVitals = (current, words, vitals)
+            vitalsTimeout?.cancel()
+            note("Ber klockan mäta \(vitals.label)")
+            send("H", vitals.rawValue)
+            vitalsTimeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                guard let self, !Task.isCancelled, let pending = self.pendingVitals,
+                      pending.turn == current else { return }
+                self.pendingVitals = nil
+                self.vitalsTimeout = nil
+                self.note("Klockan svarade inte på mätningen i tid")
+                let fallback = WatchVitalsReading.timedOutPrompt(for: pending.question)
+                await self.ask(fallback, displayQuestion: pending.question, turn: current)
+            }
+            return
+        }
         Task { await ask(words, turn: current) }
     }
 
-    private func ask(_ text: String, turn current: Int) async {
+    private func handleVitals(_ reading: WatchVitalsReading) {
+        vitalsTimeout?.cancel()
+        vitalsTimeout = nil
+        guard let pending = pendingVitals, pending.turn == turn else { return }
+        pendingVitals = nil
+        if reading.status == .cancelled {
+            note("Mätningen avbröts på klockan")
+            release()
+            return
+        }
+        note("Klockan mätte: \(reading.summary)")
+        let prompt = reading.prompt(for: pending.question, requested: pending.request)
+        Task { await ask(prompt, displayQuestion: pending.question, turn: pending.turn) }
+    }
+
+    private func ask(_ text: String, displayQuestion: String? = nil, turn current: Int) async {
         guard current == turn else { return }
         guard let server = Keychain.load() else {
             return fail("Hittar inte servern (appen är inte parad, eller telefonen har inte låsts upp sedan omstart)")
@@ -616,7 +660,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
             guard current == turn else { return note("Kastade ett svar på en äldre fråga") }
             let total = released.map { Date().timeIntervalSince($0) } ?? 0
             note(String(format: "Svar efter %.1f s, totalt %.1f s", Date().timeIntervalSince(asked), total))
-            conversation.append(question: text, answer: reply.text, at: Date())
+            conversation.append(question: displayQuestion ?? text, answer: reply.text, at: Date())
             send("S", reply.text)
             play(reply)
         } catch {

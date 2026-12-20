@@ -14,7 +14,7 @@ typedef struct {
     uint8_t low, seq, bytes[VOICE_CAPACITY];
     bool odd, started, released, finished;
     size_t produced, sent;
-    float level;
+    float level, peak, crest;
 } Voice;
 
 void voice_reset(Voice *v);

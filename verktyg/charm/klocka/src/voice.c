@@ -36,19 +36,30 @@ static int encode(Voice *v, int sample) {
 
 void voice_push(Voice *v, const int16_t *pcm, size_t count) {
     if (!count || v->released) return;
-    double sum = 0;
+    double sum = 0, total = 0;
     size_t n = 0;
     for (; n<count && v->produced < VOICE_CAPACITY; ++n) {
         int sample = pcm[n], nibble = encode(v,sample);
         sum += (double)sample * sample;
+        total += sample;
         if (v->odd) v->bytes[v->produced++] = v->low | (nibble << 4);
         else v->low = nibble;
         v->odd = !v->odd;
     }
     if (n) {
-        float rms = sqrtf((float)(sum/n));
-        float target = fminf(1,log1pf(fmaxf(0,rms-75)*0.004f)/3.2f);
-        v->level += (target - v->level) * (target > v->level ? 0.72f : 0.17f);
+        /* Ta bort likspänning och normalisera mot nyligen uppmätt tal.
+           Mätaren påverkar aldrig ljudproven som skickas till telefonen. */
+        double mean = total / n;
+        float rms=sqrtf(fmaxf(0,(float)(sum/n - mean*mean)));
+        float duration=(float)n/VOICE_RATE;
+        float amplitude=fmaxf(0,rms-28.f);
+        v->peak=fmaxf(amplitude,v->peak*expf(-duration*.94f));
+        float relative=amplitude/fmaxf(250,v->peak);
+        float absolute=amplitude/(amplitude+650.f);
+        float target=.62f*sqrtf(relative)+.38f*absolute;
+        float blend=target>v->level ? .94f : 1-expf(-duration*18);
+        v->level+=(target-v->level)*blend;
+        v->crest=fmaxf(v->crest,v->level);
     }
 }
 
