@@ -130,7 +130,7 @@ static void received(bt_gatt_h characteristic, char *value, int len, void *data)
     if (!r.ready) return;
     bool more=(kind>='a' && kind<='z');
     if (more) kind-=32;
-    if (kind!='T' && kind!='S' && kind!='F') return;
+    if (!watch_message(kind)) return;
     if (r.kind!=kind) r.used=0;
     r.kind=kind;
     if ((size_t)(len-1)>sizeof r.bytes-r.used) { r.used=0; return; }
@@ -141,7 +141,7 @@ static void received(bt_gatt_h characteristic, char *value, int len, void *data)
         text_clean(msg,sizeof msg,r.bytes,r.used);
         r.used=0;
         LOG("reply %c",kind);
-        r.event(kind=='S' ? ANSWER : kind=='T' ? HEARD : PHONE_ERROR,msg);
+        r.event(watch_event(kind),msg);
     }
 }
 

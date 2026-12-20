@@ -71,7 +71,7 @@ static void utf8(void) {
 static void animation(void) {
     static uint32_t pixels[SIDE*(SIDE+2)];
     for (int i=0;i<30;++i) {
-        flock_draw(pixels,SIDE+2,1.37f*i,i%2,i%3*.5f,i%5*.25f,i/29.f);
+        flock_draw(pixels,SIDE+2,1.37f*i,i%2,i%3*.5f,i%5*.25f,i/29.f,i%4);
         int white=0;
         for (int j=0;j<SIDE;++j) {
             assert(!pixels[j*(SIDE+2)+SIDE] && !pixels[j*(SIDE+2)+SIDE+1]);

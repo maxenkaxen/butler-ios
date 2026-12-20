@@ -212,7 +212,7 @@ static void receive(const char *addr, int id, bt_gatt_server_h server, bt_gatt_h
                     bool response, int offset, const char *value, int length, void *data) {
     bool valid = current_phone(addr) && (server==b.server || handle==b.reply) &&
                  !offset && length>0 && length<=512 && value &&
-                 (value[0]=='T' || value[0]=='S' || value[0]=='F');
+                 watch_message(value[0]);
     char message[513], kind=0;
     if (valid) {
         kind=value[0];
@@ -226,7 +226,7 @@ static void receive(const char *addr, int id, bt_gatt_server_h server, bt_gatt_h
     }
     if (!valid) { LOG("invalid reply"); return; }
     LOG("phone %c",kind);
-    b.event(kind=='T' ? HEARD : kind=='S' ? ANSWER : PHONE_ERROR,message);
+    b.event(watch_event(kind),message);
 }
 
 void link_close(void) {

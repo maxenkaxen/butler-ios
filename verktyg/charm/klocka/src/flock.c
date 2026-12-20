@@ -48,11 +48,13 @@ static void streak(uint32_t *pixels, int stride, float x, float y, float vx, flo
 }
 
 void flock_draw(uint32_t *pixels, int stride, float t, float energy,
-                float gathering, float compact, float progress) {
+                float gathering, float compact, float progress, int period) {
     if (!birds[0].pace) init();
     float scale=1-.58f*compact;
     float center=159-95*compact;
-    float moon_x=180+scale*(9*sinf(.61f*t)-7);
+    float mood=period==0 ? .8f : period==2 ? -1.f : period==3 ? .45f : 0;
+    float wing=period==3 ? .69f : period==0 ? 1.17f : 1;
+    float moon_x=180+scale*(9*sinf(.61f*t)-7+24*mood);
     float moon_y=center+scale*(-27+6*cosf(.88f*t));
     float radius=scale*(12.5f+energy*6+1.2f*sinf(t*2.15f));
     float halo=scale*(73+energy*16);
@@ -76,12 +78,12 @@ void flock_draw(uint32_t *pixels, int stride, float t, float energy,
         float u=f-(int)f;
         float x=2*u-1;
         float taper=1-x*x;
-        float phase=3.85f*x-1.05f*t+.45f;
+        float phase=(3.85f+.46f*mood)*x-1.05f*t+.45f+mood;
         float flutter=sinf(t*(2+p.sparkle)+TAU*p.u);
         float width=16+28*taper+10*cosf(phase)+energy*46;
-        float y=(21+16*energy)*sinf(phase)+12*sinf(x*2.7f+t*.61f)-13*x+11;
+        float y=(21*wing+16*energy)*sinf(phase)+12*sinf(x*2.7f+t*.61f)-(13+10*mood)*x+11;
         y+=width*p.height+flutter*(3+energy*11)+p.depth*7;
-        float slope=((21+16*energy)*3.85f*cosf(phase)+32.4f*cosf(x*2.7f+t*.61f)-13)/147;
+        float slope=((21*wing+16*energy)*(3.85f+.46f*mood)*cosf(phase)+32.4f*cosf(x*2.7f+t*.61f)-13-10*mood)/147;
         float ax=x*147, ay=y;
         float angle=u*TAU+t*1.52f+p.depth*.32f;
         float r=67+32*p.height+8*flutter;

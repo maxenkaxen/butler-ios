@@ -16,6 +16,7 @@
 #include "link.h"
 #include "reverse.h"
 #include <stdlib.h>
+#include <time.h>
 
 #define LOG(...) dlog_print(DLOG_WARN, "ButlerCharm", __VA_ARGS__)
 #define MIC "http://tizen.org/privilege/recorder"
@@ -23,11 +24,18 @@
 #define LAST (ROWS+1)
 #define HOLD 0.26
 
-typedef enum { WAIT, SCAN, CODE, CONFIRM, IDLE, TALK, FLUSH, THINK, RESULT, PROBLEM } Phase;
+typedef enum { WAIT, SCAN, CODE, CONFIRM, IDLE, TALK, FLUSH, THINK, RESULT, PROBLEM, FETCH, VERIFY, CARD, MORE, DECIDE, INFO } Phase;
 typedef enum { FREE, TOUCH, BACK } Button;
 static struct {
     Evas_Object *win, *canvas, *label[ROWS+2];
-    Ecore_Timer *timer;
+    Ecore_Timer *timer, *pulses;
+    Ecore_Animator *animator;
+    int remaining, choice;
+    uint8_t action;
+    double card_until, lively_until;
+    char tag[17];
+    Phase pressed_phase;
+    int period;
     Ecore_Event_Handler *press, *release;
     bool active, locked, linked, opened, asked, pressed, moved, allow_hold, back_grabbed;
     Phase phase;
@@ -39,7 +47,7 @@ static struct {
     float energy, spin, compact;
     audio_in_h input;
     Voice voice;
-    char code[5];
+    char code[7];
     char message[513];
     unsigned short line[514];
     int lines, page;
@@ -91,6 +99,42 @@ static void wrap(void) {
     app.line[app.lines]=n;
 }
 
+/* Enstaka korta pulser vid start, två vid svar, tre när ett val krävs. */
+static Eina_Bool pulse(void *data) {
+    if (app.active && app.remaining>0) {
+        feedback_play_type(FEEDBACK_TYPE_VIBRATION,FEEDBACK_PATTERN_TAP);
+        if (--app.remaining>0) return ECORE_CALLBACK_RENEW;
+    }
+    app.pulses=NULL;
+    return ECORE_CALLBACK_CANCEL;
+}
+
+static void buzz(int count) {
+    if (app.pulses) { ecore_timer_del(app.pulses); app.pulses=NULL; }
+    if (!app.active || !count) return;
+    app.remaining=count;
+    if (pulse(NULL)) app.pulses=ecore_timer_add(.16,pulse,NULL);
+}
+
+static bool viewing(void) {
+    return app.phase==CARD || app.phase==DECIDE || app.phase==MORE ||
+           app.phase==INFO || app.phase==VERIFY || app.phase==FETCH;
+}
+
+static int choose(int x, int y) {
+    if (y<162 || y>251) return 0;
+    if (x>=61 && x<=151) return 0x12;
+    if (x>=209 && x<=299) return 0x11;
+    return 0;
+}
+
+static void option(int row, int x, const char *text, bool hot) {
+    label(row,text,hot ? 32 : 27,207,hot ? 255 : 220);
+    int w,h;
+    evas_object_geometry_get(app.label[row],NULL,NULL,&w,&h);
+    evas_object_move(app.label[row],x-w/2,207-h/2);
+}
+
 static void captions(void) {
     hide_labels();
     if (app.phase==WAIT) {
@@ -101,8 +145,20 @@ static void captions(void) {
     } else if (app.phase==CODE || app.phase==CONFIRM) {
         label(0,app.code,42,235,255);
         label(1,app.phase==CODE ? "Bekräfta på iPhone" : "Tryck om de stämmer",18,279,194);
+    } else if (app.phase==VERIFY) {
+        label(0,app.code,39,230,252);
+        label(1,"Skriv i Charm på mobilen",16,274,200);
+    } else if (app.phase==FETCH) {
+        label(0,app.action==0x13 ? "Nytt samtal" :
+                app.action==0x11 || app.action==0x12 ? "Skickar ditt val" : "Hämtar förslag",20,268,230);
+    } else if (app.phase==DECIDE) {
+        label(0,"Håll in ditt val",23,130,250);
+        option(1,106,"Nej",app.choice==0x12);
+        option(2,254,"Ja",app.choice==0x11);
+        label(3,"Tillbaka",17,286,174);
     } else if (app.phase==IDLE) {
-        label(0,"Håll in och prata",23,256,232);
+        label(0,"Håll in och prata",23,244,240);
+        label(1,"↑  Förslag",17,286,178);
     } else if (app.phase==TALK) {
         label(0,"Lyssnar",23,256,245);
     } else if (app.phase==FLUSH) {
@@ -111,7 +167,8 @@ static void captions(void) {
         label(0,"Tänker",21,264,224);
         if (!app.hint_at) label(1,"Tryck för att avbryta",16,291,164);
     } else {
-        const char *head=app.phase==RESULT ? "Butlern" : app.phase==THINK ? "Du" : "Prova igen";
+        const char *head=app.phase==CARD || app.phase==MORE ? "Förslag" :
+                         app.phase==INFO ? "Butlern" : app.phase==RESULT ? "Butlern" : app.phase==THINK ? "Du" : "Prova igen";
         label(0,head,17,100,170);
         int start=app.page*ROWS, rows=app.lines-start;
         if (rows>ROWS) rows=ROWS;
@@ -125,7 +182,11 @@ static void captions(void) {
             app.message[end]=keep;
         }
         char hint[48];
-        if (app.lines>ROWS)
+        if (app.phase==CARD && (app.page+1)*ROWS>=app.lines)
+            snprintf(hint,sizeof hint,"Välj svar");
+        else if (app.phase==MORE) snprintf(hint,sizeof hint,"Nästa förslag");
+        else if (app.phase==INFO && app.lines<=ROWS) snprintf(hint,sizeof hint,"Klar");
+        else if (app.lines>ROWS)
             snprintf(hint,sizeof hint,"‹    %d / %d    ›",app.page+1,(app.lines+ROWS-1)/ROWS);
         else snprintf(hint,sizeof hint,"%s",app.phase==THINK ? "Tänker" :
                       app.linked ? "Håll in och prata" : "Tryck för att söka");
@@ -135,6 +196,8 @@ static void captions(void) {
 
 static void show(Phase phase, const char *text) {
     app.phase=phase;
+    app.choice=0;
+    app.lively_until=ecore_time_get()+9;
     snprintf(app.message,sizeof app.message,"%s",text ? text : "");
     wrap();
     captions();
@@ -153,19 +216,37 @@ static void frame(double now) {
         progress=(now-app.start)/VOICE_SECONDS;
         if (progress>1) progress=1;
     }
-    float spin=app.phase==FLUSH || app.phase==THINK;
+    if (app.phase==DECIDE && app.choice && !app.moved && app.button==TOUCH)
+        progress=fminf(1,(now-app.down)/.85f);
+    float spin=app.phase==FLUSH || app.phase==THINK || app.phase==FETCH;
     float compact=app.lines>0;
     app.energy+=(target-app.energy)*fminf(1,dt*13);
     app.spin+=(spin-app.spin)*fminf(1,dt*7);
     app.compact+=(compact-app.compact)*fminf(1,dt*12);
-    app.clock+=dt*(app.phase==WAIT ? .55 : 1+app.energy*1.6);
+    const float speed[]={.78f,1.0f,1.12f,.62f};
+    app.clock+=dt*(app.phase==WAIT ? .55 : speed[app.period]+app.energy*1.65);
     uint32_t *pixels=evas_object_image_data_get(app.canvas,EINA_TRUE);
     if (!pixels) return;
     flock_draw(pixels,evas_object_image_stride_get(app.canvas)/4,app.clock,
-               app.energy,app.spin,app.compact,progress);
+               app.energy,app.spin,app.compact,progress,app.period);
     evas_object_image_data_set(app.canvas,pixels);
     evas_object_image_data_update_add(app.canvas,0,0,SIDE,SIDE);
-    app.next_frame=now+(app.phase==TALK ? .038 : spin ? .05 : compact ? .1 : .075);
+    bool live=app.phase==TALK || spin || app.button!=FREE || now<app.lively_until;
+    app.next_frame=now+(live ? .014 : .031);
+}
+
+static Eina_Bool animate(void *data) {
+    double now=ecore_time_get();
+    if (app.active && now>=app.next_frame) frame(now);
+    return ECORE_CALLBACK_RENEW;
+}
+
+static void daytime(void) {
+    time_t timestamp=time(NULL);
+    struct tm local;
+    if (!localtime_r(&timestamp,&local)) return;
+    int h=local.tm_hour;
+    app.period=h<6 ? 3 : h<11 ? 0 : h<17 ? 1 : h<21 ? 2 : 3;
 }
 
 static void display_lock(bool enabled) {
@@ -242,7 +323,7 @@ static void record(void) {
     app.deadline=app.start+VOICE_SECONDS;
     display_lock(true);
     show(TALK,NULL);
-    feedback_play_type(FEEDBACK_TYPE_VIBRATION,FEEDBACK_PATTERN_TAP);
+    buzz(1);
 }
 
 static void release(void) {
@@ -254,7 +335,6 @@ static void release(void) {
     }
     app.deadline=ecore_time_get()+20;
     show(FLUSH,NULL);
-    feedback_play_type(FEEDBACK_TYPE_VIBRATION,FEEDBACK_PATTERN_TAP);
 }
 
 static void pump(void) {
@@ -269,8 +349,60 @@ static void pump(void) {
     }
 }
 
+static void action(uint8_t kind) {
+    if (!app.linked) return;
+    uint8_t bytes[17]={kind};
+    bool deciding=kind==0x11 || kind==0x12;
+    if (deciding) {
+        if (app.phase!=DECIDE || !app.tag[0] || ecore_time_get()>=app.card_until) {
+            show(INFO,"Öppna förslaget igen.");
+            return;
+        }
+        memcpy(bytes+1,app.tag,16);
+    }
+    memset(app.tag,0,sizeof app.tag);
+    app.action=kind;
+    if (!link_send(bytes,deciding ? 17 : 1)) {
+        show(PROBLEM,"Kunde inte nå mobilen. Försök igen.");
+        return;
+    }
+    app.deadline=ecore_time_get()+15;
+    show(FETCH,NULL);
+    display_lock(true);
+}
+
+static void from_phone(LinkEvent event, const char *msg) {
+    if (!app.linked || !msg || (app.phase!=FETCH && app.phase!=VERIFY)) return;
+    double now=ecore_time_get();
+    if (event==ACCESS_CODE && strlen(msg)==6 && strspn(msg,"0123456789")==6) {
+        snprintf(app.code,sizeof app.code,"%s",msg);
+        show(VERIFY,NULL);
+        app.deadline=now+90;
+        display_lock(true);
+        buzz(3);
+    } else if (event==PROPOSAL && strlen(msg)>16 &&
+               strspn(msg,"0123456789abcdefABCDEF")>=16) {
+        memcpy(app.tag,msg,16);
+        app.tag[16]=0;
+        app.card_until=now+115;
+        show(CARD,msg+16);
+        display_lock(true);
+        buzz(3);
+    } else {
+        display_lock(false);
+        show(event==PHONE_ONLY ? MORE : INFO,event==PROPOSAL ? "Läs förslaget i mobilen." : msg);
+        buzz(2);
+    }
+}
+
 static void network(LinkEvent event, const char *msg) {
     switch (event) {
+    case ACCESS_CODE:
+    case NOTICE:
+    case PROPOSAL:
+    case PHONE_ONLY:
+        from_phone(event,msg);
+        break;
     case SCANNING_PHONE:
         app.linked=false;
         display_lock(true);
@@ -328,7 +460,7 @@ static void network(LinkEvent event, const char *msg) {
     case PHONE_ERROR:
         if (app.phase==THINK || app.phase==FLUSH || (event==PHONE_ERROR && app.phase==TALK)) {
             complete(event==ANSWER && *msg ? RESULT : PROBLEM,*msg ? msg : "Telefonen skickade ett tomt svar.");
-            if (app.active) feedback_play_type(FEEDBACK_TYPE_VIBRATION,FEEDBACK_PATTERN_TAP);
+            buzz(event==ANSWER ? 2 : 3);
         }
         break;
     }
@@ -352,6 +484,15 @@ static Eina_Bool tick(void *data) {
         app.pressed=true;
         if (app.allow_hold && (app.phase==IDLE || app.phase==RESULT || app.phase==PROBLEM)) record();
     }
+    if ((app.phase==FETCH || app.phase==VERIFY) && now>=app.deadline) {
+        display_lock(false);
+        show(INFO,"Öppna Charm i mobilen och försök igen.");
+    }
+    if ((app.phase==CARD || app.phase==DECIDE) && now>=app.card_until) {
+        display_lock(false);
+        memset(app.tag,0,sizeof app.tag);
+        show(INFO,"Tiden gick ut. Hämta förslaget igen.");
+    }
     if (app.phase==TALK && now>=app.deadline) release();
     if (app.phase==THINK && !app.lines && app.hint_at && now>app.hint_at) {
         app.hint_at=0;
@@ -360,7 +501,7 @@ static Eina_Bool tick(void *data) {
     if ((app.phase==FLUSH || app.phase==THINK) && now>=app.deadline)
         complete(PROBLEM,"Inget svar från telefonen. Försök igen.");
     if (app.phase==TALK || app.phase==FLUSH) pump();
-    if (app.active && now>=app.next_frame) frame(now);
+    if (!app.animator && app.active && now>=app.next_frame) frame(now);
     double delay=(app.phase==TALK || app.phase==FLUSH) ? .012 :
                  !app.active ? 1 : app.button!=FREE || app.phase==THINK ? .025 : .05;
     ecore_timer_interval_set(app.timer,delay);
@@ -371,7 +512,13 @@ static void down(Button button, int x, int y) {
     if (!app.active || app.button!=FREE || app.asked) return;
     app.allow_hold=app.linked && (app.phase==IDLE || app.phase==RESULT || app.phase==PROBLEM);
     app.button=button;
+    app.pressed_phase=app.phase;
     app.down=ecore_time_get();
+    app.lively_until=app.down+9;
+    if (app.phase==DECIDE && button==TOUCH) {
+        app.choice=choose(x,y);
+        captions();
+    }
     app.x=x; app.y=y;
     app.moved=app.pressed=false;
 }
@@ -380,6 +527,56 @@ static void up(Button button, int x, int y) {
     if (app.button!=button) return;
     app.button=FREE;
     if (app.phase==TALK) { release(); return; }
+    if (app.pressed_phase!=app.phase) return;
+    if (viewing()) {
+        int dx=x-app.x,dy=y-app.y;
+        if (button==BACK || (dy>55 && abs(dy)>abs(dx))) {
+            if (app.phase==DECIDE) { app.phase=CARD; captions(); }
+            else {
+                memset(app.tag,0,sizeof app.tag);
+                display_lock(false);
+                show(app.linked ? IDLE : WAIT,NULL);
+            }
+            return;
+        }
+        if (app.phase==DECIDE) {
+            int pick=app.choice;
+            app.choice=0;
+            if (pick && choose(x,y)==pick && !app.moved && ecore_time_get()-app.down>=.85)
+                action((uint8_t)pick);
+            else if (!app.moved && y>258) { app.phase=CARD; captions(); }
+            else captions();
+            return;
+        }
+        if (app.phase==FETCH || app.phase==VERIFY) return;
+        if (app.phase==INFO && app.lines<=ROWS) { show(IDLE,NULL); return; }
+        if (dx<-48 && abs(dx)>abs(dy) && (app.phase==CARD || app.phase==MORE)) {
+            action(0x14);
+            return;
+        }
+        bool last=(app.page+1)*ROWS>=app.lines;
+        if (app.phase==CARD && last && !app.moved && y>=261) {
+            app.phase=DECIDE;
+            app.choice=0;
+            captions();
+            return;
+        }
+        if (app.phase==MORE && !app.moved) { action(0x14); return; }
+        if (dx>45 || (!app.moved && x<120)) {
+            if (app.page>0) --app.page;
+        } else if (!last) ++app.page;
+        else if (app.phase==INFO) show(IDLE,NULL);
+        captions();
+        return;
+    }
+    if (button==TOUCH && app.linked && (app.phase==IDLE || app.phase==RESULT || app.phase==PROBLEM)) {
+        int dy=y-app.y;
+        if (abs(dy)>60 && abs(dy)>abs(x-app.x)) {
+            action(dy<0 ? 0x10 : 0x13);
+            return;
+        }
+        if (app.phase==IDLE && !app.moved && y>=269) { action(0x10); return; }
+    }
     if (app.pressed) return;
     if (button==BACK) {
         if (app.phase==RESULT && app.linked) show(IDLE,NULL);
@@ -462,6 +659,8 @@ static bool create(void *data) {
     evas_object_resize(app.win,SIDE,SIDE);
     evas_object_show(app.win);
     feedback_initialize();
+    daytime();
+    ecore_animator_frametime_set(1.0/60.0);
     show(WAIT,NULL);
     frame(ecore_time_get());
     app.timer=ecore_timer_add(.05,tick,NULL);
@@ -471,6 +670,9 @@ static bool create(void *data) {
 
 static void pause_app(void *data) {
     app.active=false;
+    buzz(0);
+    if (app.animator) { ecore_animator_del(app.animator); app.animator=NULL; }
+    if (app.phase==DECIDE) { app.phase=CARD; app.choice=0; captions(); }
     if (app.back_grabbed) eext_win_keygrab_unset(app.win,"XF86Back");
     app.back_grabbed=false;
     app.button=FREE;
@@ -480,6 +682,9 @@ static void pause_app(void *data) {
 
 static void resume_app(void *data) {
     app.active=true;
+    daytime();
+    app.lively_until=ecore_time_get()+9;
+    if (!app.animator) app.animator=ecore_animator_add(animate,NULL);
     if (!app.back_grabbed) app.back_grabbed=eext_win_keygrab_set(app.win,"XF86Back");
     LOG("back enabled %d",app.back_grabbed);
     evas_object_focus_set(app.canvas,EINA_TRUE);
@@ -488,6 +693,8 @@ static void resume_app(void *data) {
 }
 
 static void terminate(void *data) {
+    buzz(0);
+    if (app.animator) ecore_animator_del(app.animator);
     if (app.press) ecore_event_handler_del(app.press);
     if (app.release) ecore_event_handler_del(app.release);
     if (app.timer) ecore_timer_del(app.timer);

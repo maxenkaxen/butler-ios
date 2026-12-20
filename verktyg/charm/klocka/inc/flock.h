@@ -4,5 +4,5 @@
 #define SIDE 360
 /* Bild i ARGB. Alla övergångar utom förfluten tid är mellan noll och ett. */
 void flock_draw(uint32_t *pixels, int stride, float time, float energy,
-                float gathering, float compact, float progress);
+                float gathering, float compact, float progress, int period);
 #endif
