@@ -59,3 +59,24 @@ enum CharmPacket: Equatable {
         }
     }
 }
+
+/// Ett stort svar delas upp på reservvägen. Gemener betyder att mer text följer.
+/// Klockan sätter ihop byteföljden innan den läser UTF-8.
+enum CharmText {
+    static func frames(_ kind: Character, _ text: String, limit: Int) -> [Data] {
+        guard limit >= 2, let end = kind.asciiValue else { return [] }
+        var bytes = Array(text.utf8.prefix(511))
+        while String(bytes: bytes, encoding: .utf8) == nil { bytes.removeLast() }
+        var packets: [Data] = []
+        var offset = 0
+        repeat {
+            let count = min(limit - 1, bytes.count - offset)
+            let next = offset + count
+            var packet = Data([next == bytes.count ? end : end | 0x20])
+            packet.append(contentsOf: bytes[offset..<next])
+            packets.append(packet)
+            offset = next
+        } while offset < bytes.count
+        return packets
+    }
+}

@@ -26,7 +26,7 @@ targets:
         NSSupportsLiveActivities: true
         NSBluetoothAlwaysUsageDescription: Butlern pratar med din charm över Bluetooth när du slår på det.
         # bluetooth-central: charmen kan väcka appen när telefonen är låst. audio: svaret kan läsas upp då.
-        UIBackgroundModes: [bluetooth-central, audio]
+        UIBackgroundModes: [bluetooth-central, bluetooth-peripheral, audio]
         CFBundleURLTypes:
           - CFBundleURLName: se.butlern.app
             CFBundleURLSchemes: [butlern]

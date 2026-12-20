@@ -264,6 +264,14 @@ struct SideMenu: View {
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
                 .disabled(!chat.threadsReady)
                 .opacity(chat.threadsReady ? 1 : 0.5)
+                Button { chat.showCharm = true } label: {
+                    Image(systemName: "applewatch").font(.body.weight(.medium))
+                        .frame(width: 44, height: 48)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Klocka och charm")
                 if !chat.threads.isEmpty {
                     Button { searching = true } label: {
                         Image(systemName: "magnifyingglass").font(.body.weight(.medium))

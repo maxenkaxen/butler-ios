@@ -30,6 +30,25 @@ import XCTest
         XCTAssertEqual(CharmPacket(Data()), .unknown)
     }
 
+    func testWatchFramesPreserveSwedishTextAcrossPackets() {
+        let message = "Hur mår du? 🌊"
+        let packets = CharmText.frames("S", message, limit: 4)
+        XCTAssertTrue(packets.allSatisfy { $0.count <= 4 })
+        XCTAssertTrue(packets.dropLast().allSatisfy { $0.first == 0x73 })
+        XCTAssertEqual(packets.last?.first, 0x53)
+        let bytes = packets.flatMap { $0.dropFirst() }
+        XCTAssertEqual(String(bytes: bytes, encoding: .utf8), message)
+        XCTAssertEqual(CharmText.frames("R", "", limit: 20), [Data([0x52])])
+        XCTAssertTrue(CharmText.frames("T", message, limit: 1).isEmpty)
+    }
+
+    func testLongWatchReplyEndsAtWholeCharacter() {
+        let text = String(repeating: "å", count: 300)
+        let packets = CharmText.frames("S", text, limit: 185)
+        let bytes = packets.flatMap { $0.dropFirst() }
+        XCTAssertEqual(String(bytes: bytes, encoding: .utf8), String(text.prefix(255)))
+    }
+
     func testCharmLinkOpensTheTestScreen() {
         let chat = ChatModel(demo: true)
         chat.follow(URL(string: "butlern://charm")!)

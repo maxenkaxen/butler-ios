@@ -22,6 +22,11 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     nonisolated private static let logKey = "charm.logg"
 
     private(set) var enabled = UserDefaults.standard.bool(forKey: Charm.enabledKey)
+    @ObservationIgnored private var attempts = 0
+    @ObservationIgnored private var retrySearch: Task<Void, Never>?
+    @ObservationIgnored private var receiver: CharmReceiver?
+    private(set) var watchDigits: String?
+    private(set) var incoming = false
     private(set) var status = "Av"
     private(set) var log: [String] = UserDefaults.standard.stringArray(forKey: Charm.logKey) ?? []
 
@@ -39,6 +44,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     @ObservationIgnored private var bytes = 0
     @ObservationIgnored private var nextSeq: UInt8 = 0
     @ObservationIgnored private var lost = 0
+    @ObservationIgnored private var audioTimeout: Task<Void, Never>?
     @ObservationIgnored private var finishing: Task<Void, Never>?
     @ObservationIgnored private var background: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var player: AVAudioPlayer?
@@ -63,13 +69,66 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
             Task { await Self.askPermissions() }
             start()
         } else {
-            if let peripheral { central?.cancelPeripheralConnection(peripheral) }
-            central?.stopScan()
+            stopSearch()
+            central?.delegate = nil
             central = nil
-            peripheral = nil
-            replyChar = nil
             status = "Av"
         }
+    }
+
+    private func stopSearch() {
+        retrySearch?.cancel()
+        watchDigits = nil
+        receiver?.close()
+        receiver = nil
+        incoming = false
+        central?.stopScan()
+        if let peripheral {
+            peripheral.delegate = nil
+            central?.cancelPeripheralConnection(peripheral)
+        }
+        peripheral = nil
+        replyChar = nil
+        cancelSpeech()
+    }
+
+    func searchAgain() {
+        guard enabled else { return }
+        stopSearch()
+        UserDefaults.standard.removeObject(forKey: Charm.peripheralKey)
+        note("Ny sökning efter en aktiv charm")
+        status = "Letar efter charmen"
+        if let central, central.state == .poweredOn {
+            central.scanForPeripherals(withServices: [Charm.service])
+        } else { start() }
+    }
+
+    func listenForWatch() {
+        guard enabled else { return }
+        stopSearch()
+        incoming = true
+        status = "Öppnar för klockan"
+        let receiver = CharmReceiver()
+        self.receiver = receiver
+        receiver.open(self)
+    }
+
+    func confirmWatch() { receiver?.accept() }
+
+    func watchState(_ message: String, digits: String? = nil) {
+        guard incoming else { return }
+        watchDigits = digits
+        status = message
+        note(message)
+    }
+
+    func cancelSpeech() {
+        turn += 1
+        guard task != nil || player != nil || keepAlive != nil || background != .invalid else { return }
+        stopRecognition()
+        player?.stop()
+        player = nil
+        release()
     }
 
     nonisolated private static func askPermissions() async {
@@ -98,7 +157,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         let found = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first
         MainActor.assumeIsolated {
-            guard let found else { return }
+            guard central === self.central, enabled, !incoming, let found else { return }
             peripheral = found
             found.delegate = self
             note("Återställd koppling (\(found.state == .connected ? "ansluten" : "väntar"))")
@@ -108,6 +167,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
         let state = central.state
         MainActor.assumeIsolated {
+            guard central === self.central, enabled, !incoming else { return }
             switch state {
             case .poweredOn: find()
             case .unauthorized: status = "Butlern saknar lov för Bluetooth (Inställningar → Butlern)"
@@ -136,94 +196,176 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     /// Utan tidsgräns: iOS ansluter själv när charmen dyker upp, även med appen i bakgrunden.
     private func connect(_ found: CBPeripheral) {
-        if let old = peripheral, old.identifier != found.identifier { central?.cancelPeripheralConnection(old) }
+        if let old = peripheral, old.identifier != found.identifier {
+            old.delegate = nil
+            central?.cancelPeripheralConnection(old)
+            replyChar = nil
+            cancelSpeech()
+        }
+        retrySearch?.cancel()
         peripheral = found
         found.delegate = self
         status = "Väntar på charmen"
-        central?.connect(found)
+        if found.state == .connected { discover(found) }
+        else { central?.connect(found) }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDiscover found: CBPeripheral, advertisementData: [String: Any], rssi: NSNumber) {
         MainActor.assumeIsolated {
+            guard central === self.central, enabled, !incoming else { return }
             central.stopScan()
-            if peripheral?.identifier == found.identifier, found.state != .disconnected { return }
-            note("Hittade \(found.name ?? "charmen")")
+            if peripheral === found, found.state == .connecting { return }
+            note("Hittade en charm i närheten")
             connect(found)
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didConnect connected: CBPeripheral) {
         MainActor.assumeIsolated {
+            guard central === self.central, connected === peripheral, !incoming else { return }
             central.stopScan()
-            UserDefaults.standard.set(connected.identifier.uuidString, forKey: Charm.peripheralKey)
-            note("Ansluten")
+            note("Bluetooth anslutet")
             discover(connected)
         }
     }
 
     private func discover(_ connected: CBPeripheral) {
-        status = "Ansluten"
+        retrySearch?.cancel()
+        attempts = 0
+        replyChar = nil
+        connected.delegate = self
+        status = "Söker ljudfunktionen"
         connected.discoverServices([Charm.service])
     }
 
+    private func again(_ device: CBPeripheral, _ reason: String) {
+        note(reason)
+        retrySearch?.cancel()
+        guard attempts < 3 else {
+            status = reason + " Prova att ansluta från klockan."
+            return
+        }
+        attempts += 1
+        status = "Söker igen (\(attempts)/3)"
+        let delay = attempts
+        retrySearch = Task { [weak self, weak device] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, let device, device === self.peripheral, device.state == .connected else { return }
+            // Läs hela listan även när iOS bara hittat klockans inbyggda tjänster.
+            device.discoverServices(nil)
+        }
+    }
+
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect failed: CBPeripheral, error: Error?) {
-        let reason = error?.localizedDescription ?? "okänt"
         MainActor.assumeIsolated {
-            note("Kunde inte ansluta: \(reason)")
+            guard central === self.central, failed === peripheral else { return }
+            note("Kunde inte ansluta. " + (error?.localizedDescription ?? "Okänt fel"))
             retry(failed)
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral gone: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
+            guard central === self.central, gone === peripheral, gone.state == .disconnected else { return }
             note("Charmen kopplade ner")
             replyChar = nil
+            cancelSpeech()
             retry(gone)
         }
     }
 
-    /// Väntar på samma enhet och letar samtidigt, ifall den kommer tillbaka med ny adress.
     private func retry(_ device: CBPeripheral) {
-        guard enabled, let central, central.state == .poweredOn else { return }
+        guard enabled, !incoming, let central, central.state == .poweredOn else { return }
         connect(device)
         central.scanForPeripherals(withServices: [Charm.service])
     }
 
+    nonisolated func peripheral(_ device: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        MainActor.assumeIsolated {
+            guard device === self.peripheral, device.state == .connected else { return }
+            if replyChar == nil || invalidatedServices.contains(where: { $0.uuid == Charm.service }) {
+                discover(device)
+            }
+        }
+    }
+
     nonisolated func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
-            guard let found = device.services?.first(where: { $0.uuid == Charm.service }) else { return note("Charmens tjänst saknas") }
+            guard device === self.peripheral else { return }
+            if let error { return again(device, error.localizedDescription) }
+            guard let found = device.services?.first(where: { $0.uuid == Charm.service }) else {
+                return again(device, "Ljudfunktionen saknas bland \(device.services?.count ?? 0) tjänster.")
+            }
             device.discoverCharacteristics([Charm.speech, Charm.reply], for: found)
         }
     }
 
     nonisolated func peripheral(_ device: CBPeripheral, didDiscoverCharacteristicsFor found: CBService, error: Error?) {
         MainActor.assumeIsolated {
-            for char in found.characteristics ?? [] {
-                if char.uuid == Charm.speech { device.setNotifyValue(true, for: char) }
-                if char.uuid == Charm.reply { replyChar = char }
+            guard device === self.peripheral, found.uuid == Charm.service else { return }
+            if let error { return again(device, error.localizedDescription) }
+            let all = found.characteristics ?? []
+            guard let speech = all.first(where: { $0.uuid == Charm.speech && $0.properties.contains(.notify) }),
+                  let reply = all.first(where: { $0.uuid == Charm.reply && $0.properties.contains(.write) }) else {
+                return again(device, "Saknar ljud eller svar.")
             }
-            status = "Redo: håll in knappen och prata"
+            replyChar = reply
+            status = "Ansluter ljudet"
+            if speech.isNotifying { ready(device) }
+            else { device.setNotifyValue(true, for: speech) }
+        }
+    }
+
+    private func ready(_ device: CBPeripheral) {
+        retrySearch?.cancel()
+        UserDefaults.standard.set(device.identifier.uuidString, forKey: Charm.peripheralKey)
+        status = "Redo. Håll in på klockan och prata."
+        note("Ljudet är anslutet")
+    }
+
+    nonisolated func peripheral(_ device: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        MainActor.assumeIsolated {
+            guard device === self.peripheral, characteristic.uuid == Charm.speech else { return }
+            if let error { return again(device, error.localizedDescription) }
+            guard characteristic.isNotifying else { return again(device, "Ljudet kopplades från.") }
+            ready(device)
         }
     }
 
     nonisolated func peripheral(_ device: CBPeripheral, didUpdateValueFor char: CBCharacteristic, error: Error?) {
         MainActor.assumeIsolated {
-            guard char.uuid == Charm.speech, let data = char.value else { return }
-            switch CharmPacket(data) {
-            case .start: begin()
-            case .audio(let seq, let adpcm): hear(seq: seq, adpcm: adpcm)
-            case .end: end()
-            case .unknown: break
-            }
+            guard device === self.peripheral, char.uuid == Charm.speech, error == nil, let data = char.value else { return }
+            receive(data)
+        }
+    }
+
+    func receive(_ data: Data) {
+        guard enabled else { return }
+        switch CharmPacket(data) {
+        case .start: begin()
+        case .audio(let seq, let adpcm): hear(seq: seq, adpcm: adpcm)
+        case .end: end()
+        case .unknown: break
         }
     }
 
     private func send(_ kind: Character, _ text: String) {
+        if let receiver { return receiver.send(kind, text) }
         guard let peripheral, let replyChar, peripheral.state == .connected else { return }
-        var data = Data(String(kind).utf8) + Data(text.utf8)
         let room = peripheral.maximumWriteValueLength(for: .withResponse)
-        if data.count > room { data = data.prefix(room) }
+        var data = Data(String(kind).utf8) + Data(text.utf8)
+        if data.count > room {
+            data = Data(data.prefix(room))
+            while !data.isEmpty && String(data: data, encoding: .utf8) == nil { data.removeLast() }
+        }
         peripheral.writeValue(data, for: replyChar, type: .withResponse)
+    }
+
+    nonisolated func peripheral(_ device: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        MainActor.assumeIsolated {
+            guard device === self.peripheral, let error else { return }
+            note("Svaret nådde inte klockan. " + error.localizedDescription)
+        }
     }
 
     // MARK: Ett tal
@@ -258,6 +400,14 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         request.contextualStrings = ["Butlern", "Butler"]
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.request = request
+        audioTimeout?.cancel()
+        let current = turn
+        audioTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(48)) } catch { return }
+            guard let self, self.turn == current, self.released == nil, self.request != nil else { return }
+            self.stopRecognition()
+            self.fail("Ljudet avbröts. Prova igen.")
+        }
         task = recognizer.recognitionTask(with: request, resultHandler: Self.results(turn: turn))
     }
 
@@ -285,6 +435,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     }
 
     private func end() {
+        guard request != nil, released == nil else { return }
+        audioTimeout?.cancel()
         let now = Date()
         released = now
         let seconds = Double(bytes * 2) / 16_000
@@ -318,6 +470,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     }
 
     private func stopRecognition() {
+        audioTimeout?.cancel()
         finishing?.cancel()
         let running = task
         task = nil
@@ -330,7 +483,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return fail("Hörde inga ord") }
         let wait = released.map { Date().timeIntervalSince($0) } ?? 0
-        note(String(format: "Hörde efter %.1f s: ", wait) + words)
+        note(String(format: "Talet uppfattat efter %.1f s", wait))
         send("T", words)
         let current = turn
         Task { await ask(words, turn: current) }
@@ -346,7 +499,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
             let reply = try await server.call(text, history: [], localVoice: false, voice: voice)
             guard current == turn else { return note("Kastade ett svar på en äldre fråga") }
             let total = released.map { Date().timeIntervalSince($0) } ?? 0
-            note(String(format: "Svar (servern %.1f s, totalt %.1f s): ", Date().timeIntervalSince(asked), total) + reply.text)
+            note(String(format: "Svar efter %.1f s, totalt %.1f s", Date().timeIntervalSince(asked), total))
             send("S", reply.text)
             await LocalAlerts.notify(title: "Charm", body: "Du: \(text)\nButlern: \(reply.text)", link: nil)
             play(reply)
@@ -466,7 +619,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     }
 }
 
-/// Provskärmen för charmen. Ingen knapp i appen leder hit; den öppnas med `butlern://charm`.
+/// Klockan och charmen nås även via `butlern://charm`.
 struct CharmView: View {
     @Environment(\.dismiss) private var dismiss
     private var charm: Charm { Charm.shared }
@@ -477,8 +630,22 @@ struct CharmView: View {
                 Section {
                     Toggle("Lyssna efter charmen", isOn: Binding(get: { charm.enabled }, set: { charm.setEnabled($0) }))
                     Text(charm.status).foregroundStyle(.secondary)
+                    if charm.enabled {
+                        if let digits = charm.watchDigits {
+                            Text(digits)
+                                .font(.largeTitle.monospacedDigit().weight(.medium))
+                                .frame(maxWidth: .infinity)
+                            Button("Siffrorna stämmer") { charm.confirmWatch() }
+                        }
+                        Button("Sök på nytt", systemImage: "arrow.clockwise") { charm.searchAgain() }
+                        if !charm.incoming {
+                            Button("Anslut från klockan", systemImage: "applewatch.radiowaves.left.and.right") {
+                                charm.listenForWatch()
+                            }
+                        }
+                    }
                 } footer: {
-                    Text("Prov: datorn eller en ESP32 låtsas vara charmen. Lås telefonen och håll in knappen; svaret kommer som ljud och notis.")
+                    Text("Öppna Butlern på klockan. Håll in skärmen eller övre knappen och släpp när du pratat klart. Svaret visas på klockan och läses upp i telefonen eller hörlurarna.")
                 }
                 Section("Logg") {
                     if charm.log.isEmpty { Text("Inget ännu").foregroundStyle(.secondary) }
