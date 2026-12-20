@@ -49,6 +49,38 @@ import XCTest
         XCTAssertEqual(String(bytes: bytes, encoding: .utf8), String(text.prefix(255)))
     }
 
+    func testFollowupExpiresAndKeepsOnlySixTurns() {
+        var history = CharmConversation()
+        let date = Date(timeIntervalSince1970: 1000)
+        for i in 1...8 { history.append(question: "\(i)", answer: "Svar", at: date) }
+        XCTAssertEqual(history.recent(at: date).map(\.question), ["3", "4", "5", "6", "7", "8"])
+        XCTAssertTrue(history.recent(at: date.addingTimeInterval(300)).isEmpty)
+        history.append(question: "Ny", answer: "Start", at: date.addingTimeInterval(301))
+        XCTAssertEqual(history.recent(at: date.addingTimeInterval(302)).count, 1)
+    }
+
+    func testApprovalNeedsCompleteUnchangedAndUnexpiredCard() throws {
+        let now = Date()
+        let card = Card(id: 5, title: "Möte", text: "Flytta mötet en timme?", state: .waiting)
+        let item = try XCTUnwrap(WatchProposal(card, index: 0, total: 1, limit: 512, now: now))
+        XCTAssertTrue(item.packet.hasPrefix(item.tag))
+        XCTAssertTrue(item.accepts(item.tag, current: card, now: now))
+        XCTAssertFalse(item.accepts(item.tag, current: card, now: now.addingTimeInterval(120)))
+        XCTAssertFalse(item.accepts("okänt", current: card, now: now))
+        XCTAssertFalse(item.accepts(item.tag, current: nil, now: now))
+        var changed = card
+        changed.instruction = "Ändrat uppdrag"
+        XCTAssertFalse(item.accepts(item.tag, current: changed, now: now))
+        XCTAssertNil(WatchProposal(card, index: 0, total: 1, limit: 20, now: now))
+        changed.blocked = "Vänta"
+        XCTAssertNil(WatchProposal(changed, index: 0, total: 1, limit: 512, now: now))
+        XCTAssertEqual(WatchCommand(Data([0x11]) + Data(item.tag.utf8)), .decide(item.tag, true))
+        XCTAssertEqual(WatchCommand(Data([0x12]) + Data(item.tag.utf8)), .decide(item.tag, false))
+        XCTAssertNil(WatchCommand(Data([0x11])))
+        XCTAssertNil(WatchCommand(Data([0x10, 0x11])))
+        XCTAssertNil(WatchCommand(Data([0x01])))
+    }
+
     func testCharmLinkOpensTheTestScreen() {
         let chat = ChatModel(demo: true)
         chat.follow(URL(string: "butlern://charm")!)
