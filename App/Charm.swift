@@ -258,15 +258,13 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     }
 
     private func again(_ device: CBPeripheral, _ reason: String) {
-        note(reason)
+        if attempts < 3 || attempts % 10 == 0 { note(reason) }
         retrySearch?.cancel()
-        guard attempts < 3 else {
-            status = reason + " Prova att ansluta från klockan."
-            return
-        }
         attempts += 1
-        status = "Söker igen (\(attempts)/3)"
-        let delay = attempts
+        // Klockan kan vara ansluten innan Butlern på klockan har startat sin ljudtjänst.
+        // Vänta då i stället för att ge upp: först snabbt, sedan var 20:e sekund.
+        status = attempts <= 3 ? "Söker igen (\(attempts)/3)" : "Väntar på Butlern på klockan. Öppna den en gång."
+        let delay = attempts <= 3 ? attempts : 20
         retrySearch = Task { [weak self, weak device] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self, let device, device === self.peripheral, device.state == .connected else { return }

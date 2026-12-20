@@ -986,7 +986,8 @@ static void open_link(void) {
 static Eina_Bool tick(void *data) {
     double now=ecore_time_get();
     if (app.active && !app.opened && now>=app.retry) open_link();
-    if (app.opened && (app.active || app.phase==FLUSH || app.phase==THINK || app.phase==MEASURING || reverse_active())) link_tick(now);
+    /* Bluetooth sköts även när appen ligger i bakgrunden, så att telefonen kan hålla kopplingen. */
+    if (app.opened) link_tick(now);
     double hold=app.button==BACK ? HOLD_BACK : HOLD_TOUCH;
     if (app.active && app.button!=FREE && !app.pressed && !app.moved && now-app.down>=hold) {
         app.pressed=true;
@@ -1109,7 +1110,8 @@ static void up(Button button, int x, int y) {
     if (app.pressed) return;
     if (button==BACK) {
         if (app.phase==RESULT && app.linked) show(IDLE,NULL);
-        else ui_app_exit();
+        /* Lägg appen i bakgrunden i stället för att stänga den: då håller kopplingen till telefonen. */
+        else elm_win_lower(app.win);
         return;
     }
     if (app.phase==THINK && !app.moved && (!app.lines || y>268)) {

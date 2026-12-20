@@ -8,7 +8,7 @@ För SM-R500 med Tizen 5.5 och rund skärm på 360 × 360. Appen använder klock
 2. Slå på **Lyssna efter charmen**. Tillåt Bluetooth och taligenkänning om du vill använda dem.
 3. När klockan visar **Håll in och prata**, håll in skärmen eller den övre bakåtknappen. Tillåt mikrofonen första gången och håll sedan in igen.
 4. Prata efter vibrationen. Släpp när du är klar. En fråga kan vara högst 24 sekunder.
-5. Texten visas på klockan. Du kan bläddra med svep eller tryck. Ljudet spelas i telefonen eller hörlurarna. Ett kort tryck på bakåtknappen går tillbaka.
+5. Texten visas på klockan. Du kan bläddra med svep eller tryck. Ljudet spelas i telefonen eller hörlurarna. Ett kort tryck på bakåtknappen går tillbaka. Från startvyn lägger bakåtknappen Butlern i bakgrunden i stället för att stänga den, så att kopplingen till mobilen håller. Mobilen ansluter igen av sig själv när klockan kommer tillbaka i närheten.
 
 ## Stararna
 
@@ -26,6 +26,8 @@ Flocken formar timmar och minuter. Dygnet påverkar rörelse, ljus och färg. Vi
 - Klockan behöver fortfarande en ansluten iPhone med Butlern och tillgång till servern. Wifi utan mobil är inte aktiverat.
 
 ## Om klockan inte hittas
+
+Öppna Butlern på klockan en gång efter att klockan har startats om. Visar mobilen **Väntar på Butlern på klockan**, är klockan ansluten men Butlern på klockan är inte igång.
 
 Prova **Sök på nytt** i telefonen med klockappen öppen. Om telefonen läser upp svaret och klockan står kvar på **Tänker**, tryck på texten för att sluta vänta. Efter en installation kan du behöva stänga och öppna Butlern på klockan en gång och sedan välja **Sök på nytt** i mobilen. Om ljudfunktionen fortfarande saknas kan du vända på anslutningen.
 

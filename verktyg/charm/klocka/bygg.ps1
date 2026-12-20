@@ -5,6 +5,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $tool = Join-Path $TizenStudio 'tools\ide\bin\tizen.bat'
+# Tizen Studios make finns i msys2 och ligger inte alltid i PATH.
+$env:PATH = (Join-Path $TizenStudio 'tools\msys2\usr\bin') + ';' + $env:PATH
 if (!(Test-Path -LiteralPath $tool -PathType Leaf)) { throw 'Tizen Studio saknas' }
 if ($Profil -notmatch '^[\w.-]+$') { throw 'Kontrollera namnet på signeringsprofilen' }
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..\..").Path
