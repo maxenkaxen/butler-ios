@@ -311,7 +311,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     nonisolated func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
             guard device === self.peripheral else { return }
-            if let error { return again(device, error.localizedDescription) }
+            if let error { return again(device, "Tjänster: " + Charm.describe(error)) }
+            note("Tjänster: " + (device.services ?? []).map { $0.uuid.uuidString.prefix(8) }.joined(separator: ", "))
             guard let found = device.services?.first(where: { $0.uuid == Charm.service }) else {
                 return again(device, "Ljudfunktionen saknas bland \(device.services?.count ?? 0) tjänster.")
             }
@@ -322,14 +323,16 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     nonisolated func peripheral(_ device: CBPeripheral, didDiscoverCharacteristicsFor found: CBService, error: Error?) {
         MainActor.assumeIsolated {
             guard device === self.peripheral, found.uuid == Charm.service else { return }
-            if let error { return again(device, error.localizedDescription) }
+            if let error { return again(device, "Egenskaper: " + Charm.describe(error)) }
             let all = found.characteristics ?? []
+            note("Egenskaper: " + all.map { "\($0.uuid.uuidString.prefix(8)) \($0.properties.rawValue)" }.joined(separator: ", "))
             guard let speech = all.first(where: { $0.uuid == Charm.speech && $0.properties.contains(.notify) }),
                   let reply = all.first(where: { $0.uuid == Charm.reply && $0.properties.contains(.write) }) else {
                 return again(device, "Saknar ljud eller svar.")
             }
             replyChar = reply
             status = "Ansluter ljudet"
+            note("Slår på ljudet (lyssnar redan: \(speech.isNotifying))")
             if speech.isNotifying { ready(device) }
             else { device.setNotifyValue(true, for: speech) }
         }
@@ -395,10 +398,29 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     nonisolated func peripheral(_ device: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         MainActor.assumeIsolated {
             guard device === self.peripheral, characteristic.uuid == Charm.speech else { return }
-            if let error { return again(device, error.localizedDescription) }
+            if let error {
+                // Visa vad klockan har under ljudet, så att det syns i loggen varför det inte gick att slå på.
+                device.discoverDescriptors(for: characteristic)
+                return again(device, "Slå på ljudet: " + Charm.describe(error))
+            }
             guard characteristic.isNotifying else { return again(device, "Ljudet kopplades från.") }
             ready(device)
         }
+    }
+
+    nonisolated func peripheral(_ device: CBPeripheral, didDiscoverDescriptorsFor characteristic: CBCharacteristic, error: Error?) {
+        MainActor.assumeIsolated {
+            guard device === self.peripheral else { return }
+            if let error { return note("Beskrivningar: " + Charm.describe(error)) }
+            note("Beskrivningar: " + (characteristic.descriptors ?? []).map { $0.uuid.uuidString }.joined(separator: ", "))
+        }
+    }
+
+    /// Felet med domän och kod, så att loggen säger exakt vad Bluetooth svarade.
+    nonisolated static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        let domain = ns.domain.replacingOccurrences(of: "CBATTErrorDomain", with: "ATT").replacingOccurrences(of: "CBErrorDomain", with: "CB")
+        return "\(ns.localizedDescription) (\(domain) \(ns.code))"
     }
 
     nonisolated func peripheral(_ device: CBPeripheral, didUpdateValueFor char: CBCharacteristic, error: Error?) {
