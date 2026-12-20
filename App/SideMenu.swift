@@ -73,6 +73,7 @@ struct RootView: View {
         .task { await Task.detached(priority: .utility) { _ = FigureKit.shared }.value }
         .onOpenURL { chat.follow($0) }
         .sheet(isPresented: Binding(get: { chat.showCharm }, set: { chat.showCharm = $0 })) { CharmView() }
+        .sheet(isPresented: Binding(get: { chat.showMemoryImport }, set: { chat.showMemoryImport = $0 })) { MemoryImportView() }
         .onAppear { if let url = LocalAlerts.takeLink() { chat.follow(url) } }
         .onReceive(NotificationCenter.default.publisher(for: .butlerOpenLink)) { _ in
             if let url = LocalAlerts.takeLink() { chat.follow(url) }
@@ -272,6 +273,14 @@ struct SideMenu: View {
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Klocka och charm")
+                Button { chat.showMemoryImport = true } label: {
+                    Image(systemName: "brain").font(.body.weight(.medium))
+                        .frame(width: 44, height: 48)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Importera minnen")
                 if !chat.threads.isEmpty {
                     Button { searching = true } label: {
                         Image(systemName: "magnifyingglass").font(.body.weight(.medium))
