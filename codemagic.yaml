@@ -1,3 +1,4 @@
+# Reserv: byggen sker på GitHub (repot är publikt). Här startas de bara för hand.
 # Gratis: 500 minuter i månaden på mac_mini_m2, bara på personligt konto. Byt inte maskin.
 definitions:
   maskin: &maskin
@@ -10,10 +11,6 @@ workflows:
     name: Snabbt (varje push)
     <<: *maskin
     max_build_duration: 20
-    triggering:
-      events: [push]
-      branch_patterns: [{ pattern: main, include: true, source: true }]
-      cancel_previous_builds: true
     scripts:
       - name: Testa och bygg
         script: bash verktyg/bygg.sh snabbt
