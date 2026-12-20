@@ -131,7 +131,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     func confirmWatch() { receiver?.accept() }
 
     func watchState(_ message: String, digits: String? = nil) {
-        guard incoming else { return }
+        guard receiver != nil else { return }
         watchDigits = digits
         status = message
         note(message)
@@ -311,10 +311,12 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     nonisolated func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
             guard device === self.peripheral else { return }
-            if let error { return again(device, "Tjänster: " + Charm.describe(error)) }
-            note("Tjänster: " + (device.services ?? []).map { $0.uuid.uuidString.prefix(8) }.joined(separator: ", "))
+            if let error {
+                note("Tjänster: " + Charm.describe(error))
+                return bridge(device)
+            }
             guard let found = device.services?.first(where: { $0.uuid == Charm.service }) else {
-                return again(device, "Ljudfunktionen saknas bland \(device.services?.count ?? 0) tjänster.")
+                return bridge(device)
             }
             device.discoverCharacteristics([Charm.speech, Charm.reply], for: found)
         }
@@ -338,12 +340,37 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         }
     }
 
+    /// iPhone ser inte klockans tjänst (klockan är känd som ett annat tillbehör), men länken står.
+    /// Då öppnar mobilen Butlerns tjänst, och klockan använder den över samma länk.
+    private func bridge(_ device: CBPeripheral) {
+        retrySearch?.cancel()
+        UserDefaults.standard.set(device.identifier.uuidString, forKey: Charm.peripheralKey)
+        guard receiver == nil else { return }
+        note("Ansluten. Klockan använder mobilens tjänst.")
+        status = "Ansluten. Väntar på Butlern på klockan."
+        let receiver = CharmReceiver()
+        self.receiver = receiver
+        receiver.open(self, bridged: true)
+    }
+
+    /// Klockan och mobilen har godkänt varandra över mobilens tjänst.
+    func watchReady() {
+        fetchWatchNotices()
+    }
+
+    /// Sant när ett meddelande kan nå klockan, oavsett väg.
+    private var linkReady: Bool {
+        if let receiver { return receiver.approvedWatch != nil }
+        guard let peripheral, replyChar != nil else { return false }
+        return peripheral.state == .connected
+    }
+
     private func ready(_ device: CBPeripheral) {
         retrySearch?.cancel()
         UserDefaults.standard.set(device.identifier.uuidString, forKey: Charm.peripheralKey)
         status = "Redo. Håll in på klockan och prata."
         note("Ljudet är anslutet")
-        fetchWatchNotices(for: device)
+        fetchWatchNotices()
     }
 
     /// Max håller in knappen, väntar på ett svar eller lyssnar på det.
@@ -351,9 +378,9 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         request != nil || asking || pendingVitals != nil || player?.isPlaying == true
     }
 
-    private func fetchWatchNotices(for device: CBPeripheral) {
+    private func fetchWatchNotices() {
         noticesTask?.cancel()
-        noticesTask = Task { [weak self, weak device] in
+        noticesTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 if !Task.isCancelled { self.noticesTask = nil }
@@ -378,8 +405,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                         waited += 1
                     }
                     guard !self.talking else { break }
-                    guard !Task.isCancelled, let device, device === self.peripheral,
-                          self.replyChar != nil, device.state == .connected else { break }
+                    guard !Task.isCancelled, self.linkReady else { break }
                     self.send("S", notice.text)
                     sent.append(notice.id)
                 }
@@ -463,7 +489,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     // MARK: Förslag på handleden
 
     private var watchID: String? {
-        if incoming { return receiver?.approvedWatch?.uuidString }
+        if let receiver { return receiver.approvedWatch?.uuidString }
         guard let peripheral, peripheral.state == .connected, replyChar != nil else { return nil }
         return peripheral.identifier.uuidString
     }

@@ -20,7 +20,7 @@ static struct {
     char peer[32];
     unsigned mtu;
     bool initialized, gatt, advertising, starting, subscribed, pending, probing;
-    double deadline, probe_at, advertise_at, connected_at;
+    double deadline, probe_at, advertise_at, connected_at, attach_at, attach_gap;
 } b;
 static uintptr_t generation;
 
@@ -136,6 +136,11 @@ static void reset_peer(LinkEvent event) {
 }
 
 static void connection(int result, bool connected, const char *addr, void *data) {
+    LOG("connection %d result %d",connected,result);
+    if (!result && connected) {
+        b.attach_gap=3;
+        b.attach_at=ecore_time_get()+1;
+    }
     if (reverse_active()) { reverse_connection(result,connected,addr); return; }
     if (!result && !connected && addr && b.peer[0] && !strcasecmp(b.peer,addr)) {
         LOG("disconnected");
@@ -301,6 +306,18 @@ void link_tick(double now) {
         return;
     }
     if (!b.event) return;
+    /* iPhone ser inte klockans tjänst, men telefonen håller ändå länken öppen.
+       Använd då Butlerns tjänst i telefonen över samma länk, med glesare försök när den saknas. */
+    if (!b.subscribed && now>=b.attach_at) {
+        if (b.attach_gap<3) b.attach_gap=3;
+        b.attach_at=now+b.attach_gap;
+        b.attach_gap=b.attach_gap*2>30 ? 30 : b.attach_gap*2;
+        Candidate c={0};
+        if (!bt_adapter_foreach_bonded_device(connected_bond,&c) && c.count==1) {
+            reverse_attach(b.event,c.addr);
+            return;
+        }
+    }
     if (b.pending && now>b.deadline) {
         LOG("notify timeout");
         reset_peer(LINK_FAILED);

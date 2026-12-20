@@ -1013,7 +1013,7 @@ static Eina_Bool tick(void *data) {
         complete(PROBLEM,"Inget svar från telefonen. Försök igen.");
     if (app.phase==TALK || app.phase==FLUSH) pump();
     if (!app.animator && app.active && now>=app.next_frame) frame(now);
-    bool bg_busy=app.phase==FLUSH || app.phase==THINK || app.phase==MEASURING || reverse_active();
+    bool bg_busy=app.phase==FLUSH || app.phase==THINK || app.phase==MEASURING || reverse_busy();
     double delay=(app.phase==TALK || app.phase==FLUSH || app.button!=FREE) ? .012 :
                  !app.active ? (bg_busy ? 1.0 : 5.0) : app.phase==THINK ? .025 : .05;
     ecore_timer_interval_set(app.timer,delay);

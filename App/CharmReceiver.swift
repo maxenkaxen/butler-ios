@@ -6,6 +6,10 @@ import Foundation
 @MainActor
 final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
     private static let service = CBUUID(string: "8F743F55-8695-4698-B618-BA8D8E96F153")
+    /// Klockan som Max har godkänt med siffrorna. Den behöver inte godkännas igen.
+    private static let knownKey = "charm.kandKlocka"
+    /// Mobilen har själv anslutit till klockan och håller länken; klockan använder tjänsten över den.
+    private var bridged = false
     private weak var owner: Charm?
     private var radio: CBPeripheralManager?
     private var output: CBMutableCharacteristic?
@@ -15,8 +19,9 @@ final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
     private var queue: [Data] = []
     private var timeout: Task<Void, Never>?
 
-    func open(_ charm: Charm) {
+    func open(_ charm: Charm, bridged: Bool = false) {
         owner = charm
+        self.bridged = bridged
         radio = CBPeripheralManager(delegate: self, queue: nil)
     }
 
@@ -65,7 +70,7 @@ final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
     private func advertise() {
         guard let radio, radio.state == .poweredOn, !radio.isAdvertising else { return }
         radio.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Self.service]])
-        owner?.watchState("Tryck på Sök iPhone på klockan. Ha den här sidan öppen.")
+        owner?.watchState(bridged ? "Ansluten. Väntar på Butlern på klockan." : "Tryck på Sök iPhone på klockan. Ha den här sidan öppen.")
     }
 
     nonisolated func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
@@ -82,6 +87,26 @@ final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
             watch = central
             radio?.stopAdvertising()
             let digits = String(Int.random(in: 1000...9999))
+            if UserDefaults.standard.string(forKey: Self.knownKey) == central.identifier.uuidString {
+                // Samma klocka som förut: inga siffror. Känner klockan inte igen mobilen
+                // visar den siffrorna och Max trycker en gång på klockan.
+                approved = true
+                owner?.watchState("Redo. Håll in på klockan och prata.")
+                send("K", digits)
+                send("R", "")
+                let id = central.identifier
+                timeout = Task { [weak self] in
+                    for round in 0..<3 {
+                        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                        guard let self, self.watch?.identifier == id else { return }
+                        self.send("K", digits)
+                        self.send("R", "")
+                        // Besked väntar tills klockan hunnit ta emot godkännandet.
+                        if round == 0 { self.owner?.watchReady() }
+                    }
+                }
+                return
+            }
             owner?.watchState("Jämför siffrorna med klockan", digits: digits)
             send("P", digits)
             timeout = Task { [weak self] in
@@ -103,8 +128,10 @@ final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
         guard watch != nil, !approved, owner?.watchDigits != nil else { return }
         timeout?.cancel()
         approved = true
+        if let watch { UserDefaults.standard.set(watch.identifier.uuidString, forKey: Self.knownKey) }
         send("R", "")
         owner?.watchState("Redo. Håll in på klockan och prata.")
+        owner?.watchReady()
     }
 
     private func reset() {
@@ -145,7 +172,7 @@ final class CharmReceiver: NSObject, CBPeripheralManagerDelegate {
     }
 
     func send(_ kind: Character, _ text: String) {
-        guard let watch, approved || kind == "P" else { return }
+        guard let watch, approved || kind == "P" || kind == "K" else { return }
         queue.append(contentsOf: CharmText.frames(kind, text, limit: watch.maximumUpdateValueLength))
         drain()
     }
