@@ -154,6 +154,25 @@ struct WatchNotice: Codable, Equatable {
     let text: String
 }
 
+struct MemoryImportItem: Decodable, Identifiable, Equatable {
+    let id: Int
+    let text: String
+    let topic: String
+    let kind: String
+    let factText: String?
+    let decision: String?
+}
+
+struct MemoryImport: Decodable, Identifiable, Equatable {
+    let id: Int
+    let ts: Int
+    let source: String
+    let status: String
+    let error: String?
+    let known: Int
+    let items: [MemoryImportItem]
+}
+
 enum ServerError: Error { case login, missing, refused(String), unreachable }
 
 /// Adressen och nyckeln ur länken som Butlern skickar på /app.
@@ -461,6 +480,47 @@ struct Server: Codable, Equatable {
     func finishWatchNotices(_ ids: [Int]) async throws {
         guard !ids.isEmpty else { return }
         try await load("POST", "/api/klocka/besked/klar", ["ids": ids])
+    }
+
+    private static let importUnavailable = "Butlern kan inte importera minnen än. Han behöver uppdateras först."
+
+    @discardableResult
+    private func loadImport(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> Data {
+        do {
+            return try await load(method, path, body)
+        } catch ServerError.missing {
+            throw ServerError.refused(Self.importUnavailable)
+        }
+    }
+
+    func startImport(source: String, text: String) async throws -> Int {
+        struct Reply: Decodable { let id: Int }
+        let data = try await loadImport("POST", "/api/minnen/import", ["source": source, "text": text])
+        return try JSONDecoder().decode(Reply.self, from: data).id
+    }
+
+    func memoryImport() async throws -> MemoryImport? {
+        struct Reply: Decodable {
+            let current: MemoryImport?
+            enum CodingKeys: String, CodingKey { case current = "import" }
+        }
+        let data = try await loadImport("GET", "/api/minnen/import")
+        return try JSONDecoder().decode(Reply.self, from: data).current
+    }
+
+    func decideImport(_ id: Int, all: Bool) async throws {
+        try await loadImport("POST", "/api/minnen/import/\(id)/beslut", ["alla": all])
+    }
+
+    func decideImport(_ id: Int, items: [(id: Int, ja: Bool)]) async throws {
+        let rows: [[String: Any]] = items.map { item -> [String: Any] in
+            ["id": item.id, "ja": item.ja]
+        }
+        try await loadImport("POST", "/api/minnen/import/\(id)/beslut", ["items": rows])
+    }
+
+    func discardImport(_ id: Int) async throws {
+        try await loadImport("DELETE", "/api/minnen/import/\(id)")
     }
 
     /// Så länge appen syns behöver servern inte skicka notiser.

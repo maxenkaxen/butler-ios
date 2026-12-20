@@ -115,6 +115,7 @@ final class ChatModel {
     var showOngoing = false
     /// Provskärmen för Bluetooth-charmen (`butlern://charm`).
     var showCharm = false
+    var showMemoryImport = false
     let code = CodeWorkspace()
 
     // Chatten som är öppen
@@ -1244,6 +1245,7 @@ final class ChatModel {
         routines.clear()
         ongoing.clear()
         showOngoing = false
+        showMemoryImport = false
         code.clear()
         chosenOutlook = false
         nextBackdrop = .sky
