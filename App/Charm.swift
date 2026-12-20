@@ -32,6 +32,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     @ObservationIgnored private var lastCard: Int?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var noticesTask: Task<Void, Never>?
+    /// Sant medan Butlern tar fram ett svar åt klockan, så att besked inte hamnar mitt i svaret.
+    @ObservationIgnored private var asking = false
     @ObservationIgnored private var pendingVitals: (turn: Int, question: String, request: WatchVitalsRequest)?
     @ObservationIgnored private var vitalsTimeout: Task<Void, Never>?
     private(set) var trustedWatch = UserDefaults.standard.string(forKey: Charm.approvalKey)
@@ -343,6 +345,11 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         fetchWatchNotices(for: device)
     }
 
+    /// Max håller in knappen, väntar på ett svar eller lyssnar på det.
+    private var talking: Bool {
+        request != nil || asking || pendingVitals != nil || player?.isPlaying == true
+    }
+
     private func fetchWatchNotices(for device: CBPeripheral) {
         noticesTask?.cancel()
         noticesTask = Task { [weak self, weak device] in
@@ -363,6 +370,13 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                     if index > 0 {
                         try await Task.sleep(for: .seconds(1.5))
                     }
+                    // Vänta medan Max pratar med klockan eller väntar på ett svar, högst en minut.
+                    var waited = 0
+                    while self.talking, waited < 60 {
+                        try await Task.sleep(for: .seconds(1))
+                        waited += 1
+                    }
+                    guard !self.talking else { break }
                     guard !Task.isCancelled, let device, device === self.peripheral,
                           self.replyChar != nil, device.state == .connected else { break }
                     self.send("S", notice.text)
@@ -697,6 +711,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     private func ask(_ text: String, displayQuestion: String? = nil, turn current: Int) async {
         guard current == turn else { return }
+        asking = true
+        defer { asking = false }
         guard let server = Keychain.load() else {
             return fail("Hittar inte servern (appen är inte parad, eller telefonen har inte låsts upp sedan omstart)")
         }
