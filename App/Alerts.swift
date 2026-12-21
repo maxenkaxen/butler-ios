@@ -35,14 +35,15 @@ enum LocalAlerts {
         return pendingLink
     }
 
-    static func notify(title: String, body: String, link: String?) async {
+    /// Samma `id` ersätter en tidigare notis i stället för att lägga till en ny.
+    static func notify(title: String, body: String, link: String?, id: String? = nil) async {
         guard UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = title.isEmpty ? "Butlern" : title
         content.body = body.count > 180 ? String(body.prefix(177)).trimmingCharacters(in: .whitespacesAndNewlines) + "…" : body
         content.sound = .default
         if let link { content.userInfo = ["link": link] }
-        let request = UNNotificationRequest(identifier: "butlern-\(UUID().uuidString)", content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: id ?? "butlern-\(UUID().uuidString)", content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(request)
     }
 

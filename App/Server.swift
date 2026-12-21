@@ -154,6 +154,16 @@ struct WatchNotice: Codable, Equatable {
     let text: String
 }
 
+/// En notis som servern har sparat åt mobilen, eftersom appen inte kan få pushnotiser.
+struct PhoneNotice: Codable, Equatable {
+    let id: Int
+    let ts: Int
+    let title: String
+    let body: String
+    let link: String
+    let tag: String
+}
+
 struct MemoryImportItem: Decodable, Identifiable, Equatable {
     let id: Int
     let text: String
@@ -480,6 +490,17 @@ struct Server: Codable, Equatable {
     func finishWatchNotices(_ ids: [Int]) async throws {
         guard !ids.isEmpty else { return }
         try await load("POST", "/api/klocka/besked/klar", ["ids": ids])
+    }
+
+    func phoneNotices() async throws -> [PhoneNotice] {
+        struct Reply: Decodable { let notices: [PhoneNotice] }
+        let reply: Reply = try await get("/api/mobil/notiser")
+        return reply.notices
+    }
+
+    func finishPhoneNotices(_ ids: [Int]) async throws {
+        guard !ids.isEmpty else { return }
+        try await load("POST", "/api/mobil/notiser/klar", ["ids": ids])
     }
 
     private static let importUnavailable = "Butlern kan inte importera minnen än. Han behöver uppdateras först."

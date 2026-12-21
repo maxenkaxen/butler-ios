@@ -150,6 +150,10 @@ struct WatchVitalsReading: Equatable {
 
 enum WatchCommand: Equatable {
     case first, next, reset
+    /// Klockan väcker mobilen så att den kan hämta notiser.
+    case ping
+    /// Max tryckte på en notis på klockan och vill öppna den i mobilen.
+    case openNotice(Int)
     case decide(String, Bool)
     case vitals(WatchVitalsReading)
 
@@ -163,6 +167,11 @@ enum WatchCommand: Equatable {
             self = .decide(tag, op == 0x11)
         case 0x13 where bytes.count == 1: self = .reset
         case 0x14 where bytes.count == 1: self = .next
+        case 0x15 where bytes.count == 1: self = .ping
+        case 0x16 where (2...10).contains(bytes.count):
+            guard let text = String(bytes: bytes.dropFirst(), encoding: .ascii),
+                  text.allSatisfy(\.isASCII), text.allSatisfy(\.isNumber), let id = Int(text) else { return nil }
+            self = .openNotice(id)
         case 0x20:
             guard let reading = WatchVitalsReading(bytes) else { return nil }
             self = .vitals(reading)

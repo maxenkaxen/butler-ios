@@ -32,6 +32,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     @ObservationIgnored private var lastCard: Int?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var noticesTask: Task<Void, Never>?
+    @ObservationIgnored private var lastWake = Date.distantPast
+    nonisolated private static let noticeKey = "charm.notiser"
     /// Sant medan Butlern tar fram ett svar åt klockan, så att besked inte hamnar mitt i svaret.
     @ObservationIgnored private var asking = false
     @ObservationIgnored private var pendingVitals: (turn: Int, question: String, request: WatchVitalsRequest)?
@@ -389,7 +391,44 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         request != nil || asking || pendingVitals != nil || player?.isPlaying == true
     }
 
+    /// Klockan väcker mobilen med jämna mellanrum. Då hämtas det som är nytt, högst var 30:e sekund.
+    private func wake() {
+        guard Date().timeIntervalSince(lastWake) >= 30 else { return }
+        note("Klockan väckte mobilen")
+        fetchWatchNotices()
+    }
+
+    /// Notiserna sparas en stund, så att en notis som Max trycker på i klockan kan öppnas i mobilen.
+    private func remember(_ notices: [PhoneNotice]) {
+        var saved = UserDefaults.standard.dictionary(forKey: Self.noticeKey) as? [String: [String]] ?? [:]
+        for notice in notices { saved[String(notice.id)] = [notice.title, notice.body, notice.link] }
+        let keep = saved.keys.compactMap(Int.init).sorted().suffix(30).map(String.init)
+        saved = saved.filter { keep.contains($0.key) }
+        UserDefaults.standard.set(saved, forKey: Self.noticeKey)
+    }
+
+    private func openNotice(_ id: Int) {
+        let saved = (UserDefaults.standard.dictionary(forKey: Self.noticeKey) as? [String: [String]])?[String(id)]
+        let link = saved.flatMap { $0.count == 3 ? $0[2] : nil } ?? "butlern://open"
+        note("Klockan öppnar en notis i mobilen")
+        if UIApplication.shared.applicationState == .active {
+            if let url = URL(string: link) { LocalAlerts.open(url) }
+            return
+        }
+        // En app kan inte öppna sig själv. Mobilen plingar i stället, och ett tryck öppnar rätt ställe.
+        let title = saved?.first ?? "Butlern"
+        let body = saved.flatMap { $0.count == 3 ? $0[1] : nil } ?? "Tryck för att öppna Butlern."
+        Task { await LocalAlerts.notify(title: title, body: body, link: link, id: "butlern-oppna-\(id)") }
+    }
+
+    /// Klockan delar texten vid `|`, så titeln får inte innehålla något.
+    private static func watchText(id: Int, title: String, body: String) -> String {
+        let flat = { (text: String) in text.replacingOccurrences(of: "\n", with: " ") }
+        return "\(id)|\(flat(title).replacingOccurrences(of: "|", with: "/"))|\(flat(body))"
+    }
+
     private func fetchWatchNotices() {
+        lastWake = Date()
         noticesTask?.cancel()
         noticesTask = Task { [weak self] in
             guard let self else { return }
@@ -402,10 +441,23 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                 if backgroundID != .invalid { UIApplication.shared.endBackgroundTask(backgroundID) }
             }
             do {
+                // Notiser åt mobilen. En äldre server saknar dem, och då hoppas de över.
+                let phone = (try? await server.phoneNotices()) ?? []
+                if !phone.isEmpty {
+                    for notice in phone {
+                        await LocalAlerts.notify(title: notice.title, body: notice.body, link: notice.link, id: "butlern-notis-\(notice.tag)")
+                    }
+                    self.remember(phone)
+                    try await server.finishPhoneNotices(phone.map(\.id))
+                    self.note("\(phone.count) \(phone.count == 1 ? "notis" : "notiser") från servern")
+                }
                 let notices = try await server.watchNotices()
-                guard !Task.isCancelled, !notices.isEmpty else { return }
+                let outgoing: [(text: String, watchID: Int?)] =
+                    phone.map { (Self.watchText(id: $0.id, title: $0.title, body: $0.body), nil) }
+                    + notices.map { (Self.watchText(id: 0, title: "Butlern", body: $0.text), $0.id) }
+                guard !Task.isCancelled, !outgoing.isEmpty else { return }
                 var sent: [Int] = []
-                for (index, notice) in notices.enumerated() {
+                for (index, notice) in outgoing.enumerated() {
                     if index > 0 {
                         try await Task.sleep(for: .seconds(1.5))
                     }
@@ -417,8 +469,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                     }
                     guard !self.talking else { break }
                     guard !Task.isCancelled, self.linkReady else { break }
-                    self.send("S", notice.text)
-                    sent.append(notice.id)
+                    self.send("N", notice.text)
+                    if let id = notice.watchID { sent.append(id) }
                 }
                 if !sent.isEmpty && !Task.isCancelled {
                     try await server.finishWatchNotices(sent)
@@ -551,6 +603,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
             handleVitals(reading)
             return
         }
+        if action == .ping { return wake() }
+        if case .openNotice(let id) = action { return openNotice(id) }
         guard let id = watchID, watchTask == nil else { return }
         guard trustedWatch == id else {
             guard action == .first || action == .next else { return }

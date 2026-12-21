@@ -10,6 +10,7 @@
 #include <device/haptic.h>
 #include <power.h>
 #include <privacy_privilege_manager.h>
+#include <notification.h>
 #include <sensor.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -31,6 +32,10 @@
 #define LAST (ROWS+1)
 #define HOLD_BACK 0.14
 #define HOLD_TOUCH 0.18
+/* Så ofta klockan väcker mobilen, så att mobilen hinner hämta notiser från servern. */
+#define PING_EVERY 300
+#define PING_AFTER_SLEEP 60
+#define NOTICE_EXTRA "notis"
 
 typedef enum { WAIT, SCAN, CODE, CONFIRM, IDLE, TALK, FLUSH, THINK, MEASURING, RESULT, PROBLEM, FETCH, VERIFY, CARD, MORE, DECIDE, INFO } Phase;
 typedef enum { FREE, TOUCH, BACK } Button;
@@ -76,6 +81,8 @@ static struct {
     char message[513];
     unsigned short line[514];
     int lines, page;
+    double pinged, last_seen;
+    char open_notice[24];
 } app;
 static pthread_mutex_t audio_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -426,9 +433,89 @@ static void display_state_cb(device_callback_e type, void *value, void *user_dat
     }
 }
 
+static bool notice_id(const char *msg, char *id, size_t size) {
+    size_t n=strspn(msg,"0123456789");
+    if (!n || n>=size || msg[n]!='|') return false;
+    memcpy(id,msg,n);
+    id[n]=0;
+    return true;
+}
+
+/* Max tryckte på en notis på klockan: be mobilen visa den, så att den öppnas där. */
+static void open_on_phone(void) {
+    if (!*app.open_notice || !app.linked) return;
+    uint8_t packet[24]={0x16};
+    size_t n=strlen(app.open_notice);
+    memcpy(packet+1,app.open_notice,n);
+    if (link_send(packet,n+1)) {
+        LOG("open notice %s",app.open_notice);
+        app.open_notice[0]=0;
+    }
+}
+
 static void control_app(app_control_h req, void *data) {
-    (void)req; (void)data;
+    (void)data;
+    char *extra=NULL;
+    if (req && app_control_get_extra_data(req,NOTICE_EXTRA,&extra)==APP_CONTROL_ERROR_NONE && extra) {
+        char id[sizeof app.open_notice];
+        if (notice_id(extra,id,sizeof id)) {
+            snprintf(app.open_notice,sizeof app.open_notice,"%s",id);
+            const char *title=strchr(extra,'|')+1;
+            const char *body=strchr(title,'|');
+            show(INFO,body ? body+1 : title);
+            open_on_phone();
+        }
+        free(extra);
+    }
     if (app.win) elm_win_raise(app.win);
+}
+
+/* Ett besked från mobilen blir en vanlig notis på klockan: den vibrerar och syns i notislistan. */
+static void post_notice(const char *msg) {
+    char id[sizeof app.open_notice];
+    if (!msg || !notice_id(msg,id,sizeof id)) return;
+    const char *title=strchr(msg,'|')+1;
+    const char *sep=strchr(title,'|');
+    if (!sep) return;
+    char head[96];
+    size_t len=(size_t)(sep-title);
+    if (len>=sizeof head) len=sizeof head-1;
+    memcpy(head,title,len);
+    head[len]=0;
+    notification_h n=notification_create(NOTIFICATION_TYPE_NOTI);
+    if (!n) return;
+    app_control_h open=NULL;
+    notification_set_text(n,NOTIFICATION_TEXT_TYPE_TITLE,*head ? head : "Butlern",NULL,NOTIFICATION_VARIABLE_TYPE_NONE);
+    notification_set_text(n,NOTIFICATION_TEXT_TYPE_CONTENT,sep+1,NULL,NOTIFICATION_VARIABLE_TYPE_NONE);
+    notification_set_vibration(n,NOTIFICATION_VIBRATION_TYPE_DEFAULT,NULL);
+    notification_set_display_applist(n,NOTIFICATION_DISPLAY_APP_ALL|NOTIFICATION_DISPLAY_APP_ACTIVE);
+    if (app_control_create(&open)==APP_CONTROL_ERROR_NONE) {
+        app_control_set_app_id(open,"se.butlern.charm");
+        app_control_add_extra_data(open,NOTICE_EXTRA,msg);
+        notification_set_launch_option(n,NOTIFICATION_LAUNCH_OPTION_APP_CONTROL,open);
+    }
+    int rc=notification_post(n);
+    if (rc) LOG("notice post %d",rc);
+    if (open) app_control_destroy(open);
+    notification_free(n);
+}
+
+/* Väggklockans tid räknar även när klockan sover, till skillnad från ecore_time_get. */
+static double awake_time(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_BOOTTIME,&ts)) return ecore_time_get();
+    return ts.tv_sec+ts.tv_nsec/1e9;
+}
+
+/* Varje paket väcker Butlern i mobilen en stund, och då hämtar den det som är nytt. */
+static void ping_phone(void) {
+    double now=awake_time();
+    bool slept=app.last_seen>0 && now-app.last_seen>30;
+    app.last_seen=now;
+    if (!app.linked || app.phase==TALK || app.phase==FLUSH) return;
+    if (now-app.pinged<PING_EVERY && !(slept && now-app.pinged>=PING_AFTER_SLEEP)) return;
+    uint8_t ping=0x15;
+    if (link_send(&ping,1)) app.pinged=now;
 }
 
 static void daytime(void) {
@@ -929,6 +1016,7 @@ static void network(LinkEvent event, const char *msg) {
         display_lock(false);
         app.linked=true;
         mic_warm();
+        open_on_phone();
         if (app.phase!=RESULT) show(IDLE,NULL);
         else captions();
         break;
@@ -962,6 +1050,9 @@ static void network(LinkEvent event, const char *msg) {
             request_vitals(msg);
         }
         break;
+    case PHONE_NOTICE:
+        post_notice(msg);
+        break;
     case ANSWER:
     case PHONE_ERROR:
         if (app.phase==THINK || app.phase==FLUSH || app.phase==MEASURING ||
@@ -988,6 +1079,7 @@ static Eina_Bool tick(void *data) {
     if (app.active && !app.opened && now>=app.retry) open_link();
     /* Bluetooth sköts även när appen ligger i bakgrunden, så att telefonen kan hålla kopplingen. */
     if (app.opened) link_tick(now);
+    ping_phone();
     double hold=app.button==BACK ? HOLD_BACK : HOLD_TOUCH;
     if (app.active && app.button!=FREE && !app.pressed && !app.moved && now-app.down>=hold) {
         app.pressed=true;
