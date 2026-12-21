@@ -52,111 +52,7 @@ struct CodeView: View {
 
     var body: some View {
         ScrollViewReader { reader in
-            ScrollView {
-                if let project = workspace.selected {
-                    thread(project)
-                } else {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let problem = workspace.problem {
-                            Text(problem).font(.subheadline)
-                        }
-                        if !workspace.ready {
-                            heading("Kod")
-                            Text("Butlern behöver uppdateras innan du kan öppna projekt.")
-                        } else if let projects = workspace.projects {
-                            index(projects)
-                        } else if workspace.loading {
-                            ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 70)
-                        }
-                        if !workspace.ready || workspace.problem != nil {
-                            Button("Försök igen") { Task { await workspace.load(from: chat.server) } }
-                                .buttonStyle(CardButton())
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 22)
-                    .padding(.top, 20)
-                    .padding(.bottom, 48)
-                }
-            }
-            .background {
-                if let p = workspace.selected, p.running, !p.helpers.isEmpty {
-                    let lights = p.stage == .consulting ? p.helpers : (p.contributors ?? [])
-                    CouncilStars(count: 1 + lights.count, handoff: p.stage == .writing && !lights.isEmpty)
-                        .frame(maxWidth: 350, maxHeight: 230)
-                        .blendMode(.plusLighter)
-                        .allowsHitTesting(false)
-                }
-            }
-            .defaultScrollAnchor(workspace.selected == nil ? .top : .bottom)
-            .scrollDismissesKeyboard(.interactively)
-            .simultaneousGesture(TapGesture().onEnded { writing = false })
-            .modifier(ChatEdges(newest: $newest, composerHeight: workspace.selected == nil ? 0 : composerHeight,
-                                fieldHeight: workspace.selected == nil ? 0 : fieldHeight,
-                                keyboard: keyboard,
-                                top: workspace.selected == nil ? 118 : 156))
-            .safeAreaBar(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: 50)
-                    if let project = workspace.selected { projectMenu(project) }
-                }
-            }
-            .safeAreaBar(edge: .bottom, spacing: 0) {
-                if let project = workspace.selected {
-                    composer(project)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
-                }
-            }
-            .id(workspace.selected?.id)
-            .onChange(of: workspace.selected?.id) {
-                writing = false
-                newest = true
-                rising = false
-                confirm = nil
-                if workspace.selected == nil { fieldHeight = 80; composerHeight = 80 }
-            }
-            .onChange(of: workspace.selected.map(CodeReading.init)) { before, now in
-                guard let target = now?.target(after: before, newest: newest) else { return }
-                switch target {
-                case .end: toEnd(reader)
-                case .answer(let index):
-                    withAnimation(still ? nil : .smooth) { reader.scrollTo("answer-\(index)", anchor: .top) }
-                }
-            }
-            .onChange(of: writing) {
-                rising = writing
-                if writing { toEnd(reader) }
-            }
-            .onChange(of: keyboard) {
-                if keyboard && writing {
-                    newest = true
-                    withAnimation(still ? nil : .spring(duration: 0.32, bounce: 0)) {
-                        reader.scrollTo("end", anchor: .bottom)
-                    }
-                } else if !keyboard && newest {
-                    withAnimation(still ? nil : .spring(duration: 0.32, bounce: 0)) {
-                        reader.scrollTo("end", anchor: .bottom)
-                    }
-                }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { before, height in
-                if abs(height - before) > 1, rising || newest {
-                    newest = true
-                    if rising {
-                        reader.scrollTo("end", anchor: .bottom)
-                    } else {
-                        withAnimation(still ? nil : .spring(duration: 0.32, bounce: 0)) {
-                            reader.scrollTo("end", anchor: .bottom)
-                        }
-                    }
-                }
-            }
-            .task(id: rising) {
-                guard rising else { return }
-                do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
-                rising = false
-            }
-            .refreshable { await workspace.load(from: chat.server) }
+            following(reader)
         }
         .foregroundStyle(.white)
         .animation(still ? nil : .smooth(duration: 0.25), value: workspace.selected?.id)
@@ -203,6 +99,119 @@ struct CodeView: View {
             else if choice.decision == .undo { Text("Projektet får tillbaka filerna som de var före den senaste ändringen.") }
             else { Text("Sparade filer lämnas orörda.") }
         }
+    }
+
+    // Kroppen är delad i två delar, så att Xcode på Intel-Mac hinner typkontrollera den.
+    private func scroller() -> some View {
+        ScrollView {
+            if let project = workspace.selected {
+                thread(project)
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let problem = workspace.problem {
+                        Text(problem).font(.subheadline)
+                    }
+                    if !workspace.ready {
+                        heading("Kod")
+                        Text("Butlern behöver uppdateras innan du kan öppna projekt.")
+                    } else if let projects = workspace.projects {
+                        index(projects)
+                    } else if workspace.loading {
+                        ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 70)
+                    }
+                    if !workspace.ready || workspace.problem != nil {
+                        Button("Försök igen") { Task { await workspace.load(from: chat.server) } }
+                            .buttonStyle(CardButton())
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 22)
+                .padding(.top, 20)
+                .padding(.bottom, 48)
+            }
+        }
+        .background {
+            if let p = workspace.selected, p.running, !p.helpers.isEmpty {
+                let lights = p.stage == .consulting ? p.helpers : (p.contributors ?? [])
+                CouncilStars(count: 1 + lights.count, handoff: p.stage == .writing && !lights.isEmpty)
+                    .frame(maxWidth: 350, maxHeight: 230)
+                    .blendMode(.plusLighter)
+                    .allowsHitTesting(false)
+            }
+        }
+        .defaultScrollAnchor(workspace.selected == nil ? .top : .bottom)
+        .scrollDismissesKeyboard(.interactively)
+        .simultaneousGesture(TapGesture().onEnded { writing = false })
+        .modifier(ChatEdges(newest: $newest, composerHeight: workspace.selected == nil ? 0 : composerHeight,
+                            fieldHeight: workspace.selected == nil ? 0 : fieldHeight,
+                            keyboard: keyboard,
+                            top: workspace.selected == nil ? 118 : 156))
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 50)
+                if let project = workspace.selected { projectMenu(project) }
+            }
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            if let project = workspace.selected {
+                composer(project)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+            }
+        }
+        .id(workspace.selected?.id)
+    }
+
+    private func following(_ reader: ScrollViewProxy) -> some View {
+        scroller()
+        .onChange(of: workspace.selected?.id) {
+            writing = false
+            newest = true
+            rising = false
+            confirm = nil
+            if workspace.selected == nil { fieldHeight = 80; composerHeight = 80 }
+        }
+        .onChange(of: workspace.selected.map(CodeReading.init)) { before, now in
+            guard let target = now?.target(after: before, newest: newest) else { return }
+            switch target {
+            case .end: toEnd(reader)
+            case .answer(let index):
+                withAnimation(still ? nil : .smooth) { reader.scrollTo("answer-\(index)", anchor: .top) }
+            }
+        }
+        .onChange(of: writing) {
+            rising = writing
+            if writing { toEnd(reader) }
+        }
+        .onChange(of: keyboard) {
+            if keyboard && writing {
+                newest = true
+                withAnimation(still ? nil : .spring(duration: 0.32, bounce: 0)) {
+                    reader.scrollTo("end", anchor: .bottom)
+                }
+            } else if !keyboard && newest {
+                withAnimation(still ? nil : .spring(duration: 0.32, bounce: 0)) {
+                    reader.scrollTo("end", anchor: .bottom)
+                }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { before, height in
+            if abs(height - before) > 1, rising || newest {
+                newest = true
+                if rising {
+                    reader.scrollTo("end", anchor: .bottom)
+                } else {
+                    withAnimation(still ? nil : .spring(duration: 0.32, bounce: 0)) {
+                        reader.scrollTo("end", anchor: .bottom)
+                    }
+                }
+            }
+        }
+        .task(id: rising) {
+            guard rising else { return }
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            rising = false
+        }
+        .refreshable { await workspace.load(from: chat.server) }
     }
 
     private func toEnd(_ reader: ScrollViewProxy) {
