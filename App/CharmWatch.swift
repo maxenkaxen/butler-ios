@@ -154,6 +154,8 @@ enum WatchCommand: Equatable {
     case ping
     /// Max tryckte på en notis på klockan och vill öppna den i mobilen.
     case openNotice(Int)
+    /// Klockan har försökt visa en notis. 0 betyder att den visades, annars Tizens felkod.
+    case noticeShown(Int)
     case decide(String, Bool)
     case vitals(WatchVitalsReading)
 
@@ -172,6 +174,10 @@ enum WatchCommand: Equatable {
             guard let text = String(bytes: bytes.dropFirst(), encoding: .ascii),
                   text.allSatisfy(\.isASCII), text.allSatisfy(\.isNumber), let id = Int(text) else { return nil }
             self = .openNotice(id)
+        case 0x17 where (2...12).contains(bytes.count):
+            guard let text = String(bytes: bytes.dropFirst(), encoding: .ascii),
+                  text.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == "-") }), let code = Int(text) else { return nil }
+            self = .noticeShown(code)
         case 0x20:
             guard let reading = WatchVitalsReading(bytes) else { return nil }
             self = .vitals(reading)

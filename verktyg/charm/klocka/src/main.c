@@ -84,6 +84,9 @@ static struct {
     double pinged, last_seen, ping_at, open_until, action_at;
     uint8_t action_retry;
     char open_notice[24];
+    /* Resultatet av senaste notisen, som klockan berättar för telefonen. */
+    int notice_rc;
+    bool notice_report;
 } app;
 static pthread_mutex_t audio_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -479,6 +482,9 @@ static void control_app(app_control_h req, void *data) {
 /* Ett besked från mobilen blir en vanlig notis på klockan: den vibrerar och syns i notislistan. */
 static void post_notice(const char *msg) {
     char id[sizeof app.open_notice];
+    /* Telefonen får veta även när notisen inte gick att läsa, så att felet syns i dess logg. */
+    app.notice_rc=-1000;
+    app.notice_report=true;
     if (!msg || !notice_id(msg,id,sizeof id)) return;
     const char *title=strchr(msg,'|')+1;
     const char *sep=strchr(title,'|');
@@ -486,7 +492,7 @@ static void post_notice(const char *msg) {
     char head[96];
     text_clean(head,sizeof head,(const uint8_t*)title,(size_t)(sep-title));
     notification_h n=notification_create(NOTIFICATION_TYPE_NOTI);
-    if (!n) return;
+    if (!n) { app.notice_rc=get_last_result(); return; }
     /* Notisen tänder skärmen. Butlern ska inte lägga sig ovanpå den då. */
     app.reopen_on_wake=false;
     if (app.wake_timer) { ecore_timer_del(app.wake_timer); app.wake_timer=NULL; }
@@ -502,6 +508,7 @@ static void post_notice(const char *msg) {
     }
     int rc=notification_post(n);
     if (rc) LOG("notice post %d",rc);
+    app.notice_rc=rc;
     if (open) app_control_destroy(open);
     notification_free(n);
 }
@@ -1105,6 +1112,11 @@ static Eina_Bool tick(void *data) {
     if (app.opened) link_tick(now);
     ping_phone();
     if (*app.open_notice) open_on_phone();
+    if (app.notice_report && app.linked && !app.outstanding && app.button==FREE) {
+        uint8_t report[16]={0x17};
+        int n=snprintf((char*)report+1,sizeof report-1,"%d",app.notice_rc);
+        if (n>0 && link_soft(report,(size_t)n+1)) app.notice_report=false;
+    }
     if (app.action_retry && now>=app.action_at) {
         uint8_t kind=app.action_retry;
         app.action_retry=0;

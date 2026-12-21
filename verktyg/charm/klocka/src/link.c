@@ -295,11 +295,15 @@ bool link_busy(void) {
     return b.pending;
 }
 
+bool link_soft(const uint8_t *packet, size_t length) {
+    if (link_busy() || !length || length>VOICE_PACKET) return false;
+    if (reverse_active()) return reverse_soft(packet,length);
+    return transmit(packet,length,false);
+}
+
 bool link_ping(void) {
-    if (link_busy()) return false;
-    if (reverse_active()) return reverse_ping();
     static const uint8_t ping=0x15;
-    return transmit(&ping,1,false);
+    return link_soft(&ping,1);
 }
 
 unsigned link_mtu(void) {

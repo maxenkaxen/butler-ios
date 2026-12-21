@@ -35,6 +35,8 @@ bool link_send(const uint8_t *packet, size_t length);
 bool link_busy(void);
 /* Väcker telefonen. Ett misslyckat försök visas aldrig för Max. */
 bool link_ping(void);
+/* Som link_ping, men med valfritt innehåll. */
+bool link_soft(const uint8_t *packet, size_t length);
 unsigned link_mtu(void);
 void link_tick(double now);
 #endif

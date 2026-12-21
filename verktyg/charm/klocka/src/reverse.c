@@ -256,9 +256,8 @@ static void written(int result, bt_gatt_h handle, void *data) {
 
 bool reverse_writing(void) { return r.writing; }
 
-bool reverse_ping(void) {
-    static const uint8_t ping=0x15;
-    if (!reverse_send(&ping,1)) return false;
+bool reverse_soft(const uint8_t *packet, size_t length) {
+    if (!reverse_send(packet,length)) return false;
     r.soft=true;
     return true;
 }
