@@ -576,7 +576,7 @@ static void daytime(void) {
 
 static void display_lock(bool enabled) {
     if (app.locked) device_power_release_lock(POWER_LOCK_DISPLAY);
-    app.locked=enabled && device_power_request_lock(POWER_LOCK_DISPLAY,48000)==0;
+    app.locked=enabled && device_power_request_lock(POWER_LOCK_DISPLAY,(VOICE_SECONDS+50)*1000)==0;
 }
 
 static void complete(Phase phase, const char *msg);
@@ -965,7 +965,7 @@ static void release(void) {
         complete(PROBLEM,"Jag hörde inget. Håll in lite längre.");
         return;
     }
-    app.deadline=ecore_time_get()+20;
+    app.deadline=ecore_time_get()+40;
     show(FLUSH,NULL);
 }
 

@@ -39,14 +39,15 @@ static void stream(unsigned mtu) {
     voice_ack(&voice,1);
     assert(!voice_packet(&voice,mtu,packet));
     size_t position=0, seq=0;
-    for (int j=0;j<=800;++j) {
-        if (j==800) voice_finish(&voice);
+    const int rounds=(int)(VOICE_CAPACITY*2/513+20);
+    for (int j=0;j<=rounds;++j) {
+        if (j==rounds) voice_finish(&voice);
         else voice_push(&voice,data,513);
         size_t len;
         while ((len=voice_packet(&voice,mtu,packet))) {
             assert(len<=VOICE_PACKET && len<=mtu-3);
             assert(voice_packet(&voice,mtu,second)==len && !memcmp(second,packet,len));
-            if (packet[0]==3) assert(len==1 && j==800 && position==VOICE_CAPACITY);
+            if (packet[0]==3) assert(len==1 && j==rounds && position==VOICE_CAPACITY);
             else {
                 assert(len>2 && packet[0]==2 && packet[1]==(uint8_t)seq);
                 assert(!memcmp(voice.bytes+position,packet+2,len-2));
@@ -264,6 +265,6 @@ int main(void) {
     stream(23); stream(185); stream(247); stream(517);
     utf8();
     animation();
-    puts("OK: IMA ADPCM, 24 s, fyra paketstorlekar, sekvensbyte, UTF-8, puls/HRV-stress samt talstyrning, skärmkanter och gester");
+    puts("OK: IMA ADPCM, 60 s, fyra paketstorlekar, sekvensbyte, UTF-8, puls/HRV-stress samt talstyrning, skärmkanter och gester");
     return 0;
 }

@@ -7,7 +7,7 @@ För SM-R500 med Tizen 5.5 och rund skärm på 360 × 360. Appen använder klock
 1. Öppna Butlern på klockan. Tryck på klockikonen i sidomenyn på iPhone eller öppna `butlern://charm` i Safari.
 2. Slå på **Lyssna efter charmen**. Tillåt Bluetooth och taligenkänning om du vill använda dem.
 3. När klockan visar **Håll in och prata**, håll in skärmen eller den övre bakåtknappen. Tillåt mikrofonen första gången och håll sedan in igen.
-4. Prata efter vibrationen. Släpp när du är klar. En fråga kan vara högst 24 sekunder.
+4. Prata efter vibrationen. Släpp när du är klar. En fråga eller anteckning kan vara högst 60 sekunder.
 5. Texten visas på klockan. Du kan bläddra med svep eller tryck. Ljudet spelas i telefonen eller hörlurarna. Ett kort tryck på bakåtknappen går tillbaka. Från startvyn lägger bakåtknappen Butlern i bakgrunden i stället för att stänga den, så att kopplingen till mobilen håller. Mobilen ansluter igen av sig själv när klockan kommer tillbaka i närheten.
 
 ## Stararna

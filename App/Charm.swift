@@ -484,9 +484,9 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                 var busy = false
                 for (index, notice) in outgoing.enumerated() {
                     if index > 0 && (try? await Task.sleep(for: .seconds(1.5))) == nil { break }
-                    // Vänta medan Max pratar med klockan eller väntar på ett svar, högst en minut.
+                    // Vänta medan Max pratar med klockan eller väntar på ett svar, högst två minuter.
                     var waited = 0
-                    while self.talking, waited < 60, !Task.isCancelled {
+                    while self.talking, waited < 120, !Task.isCancelled {
                         if (try? await Task.sleep(for: .seconds(1))) == nil { break }
                         waited += 1
                     }
@@ -741,7 +741,8 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         audioTimeout?.cancel()
         let current = turn
         audioTimeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(48)) } catch { return }
+            // Klockan spelar in högst 60 s och tömmer sedan sin kö, så ge marginal för båda.
+            do { try await Task.sleep(for: .seconds(110)) } catch { return }
             guard let self, self.turn == current, self.released == nil, self.request != nil else { return }
             self.stopRecognition()
             self.fail("Ljudet avbröts. Prova igen.")
@@ -798,10 +799,16 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     private func recognized(turn: Int, final: Bool, text: String?, error: String?) {
         guard turn == self.turn, task != nil else { return }
         if let text, !text.isEmpty { partial = text }
+        // Taligenkänningen på Apples server slutar efter ungefär en minut. Kommer slutet innan knappen
+        // släppts behålls det som hörts, och end() lämnar det när Max släpper.
         if final {
+            if released == nil, !partial.isEmpty { return }
             finish(partial)
         } else if let error {
-            if released != nil, !partial.isEmpty { return finish(partial) }
+            if !partial.isEmpty {
+                if released != nil { finish(partial) }
+                return
+            }
             stopRecognition()
             fail("Taligenkänningen: " + error)
         }
