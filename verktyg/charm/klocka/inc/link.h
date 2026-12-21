@@ -8,9 +8,9 @@
 #define REPLY   "35b18649-1a6e-40f6-823c-3f0c66019835"
 
 typedef enum { ACCESS_CODE, NOTICE, PROPOSAL, PHONE_ONLY, SCANNING_PHONE, COMPARE_CODE, TAP_CODE, REVERSE_ERROR,
-               SEARCHING, READY, PAIR_PHONE, LINK_FAILED, SENT, HEARD, ANSWER, PHONE_ERROR, MEASURE, PHONE_NOTICE } LinkEvent;
+               SEARCHING, READY, PAIR_PHONE, LINK_FAILED, SENT, HEARD, ANSWER, PHONE_ERROR, MEASURE, PHONE_NOTICE, BOT_LIST } LinkEvent;
 static inline bool watch_message(char c) {
-    return c=='T' || c=='S' || c=='F' || c=='A' || c=='B' || c=='C' || c=='V' || c=='H' || c=='N';
+    return c=='T' || c=='S' || c=='F' || c=='A' || c=='B' || c=='C' || c=='V' || c=='H' || c=='N' || c=='L';
 }
 static inline LinkEvent watch_event(char c) {
     switch (c) {
@@ -22,6 +22,7 @@ static inline LinkEvent watch_event(char c) {
         case 'C': return PROPOSAL;
         case 'H': return MEASURE;
         case 'N': return PHONE_NOTICE;
+        case 'L': return BOT_LIST;
         default: return PHONE_ERROR;
     }
 }

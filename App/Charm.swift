@@ -33,11 +33,29 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var noticesTask: Task<Void, Never>?
     @ObservationIgnored private var lastWake = Date.distantPast
+    /// Bottarna som klockan senast fick, och när listan hämtades.
+    @ObservationIgnored private var watchBots: WatchBotList? = {
+        guard let data = UserDefaults.standard.data(forKey: Charm.botsKey) else { return nil }
+        return try? JSONDecoder().decode(WatchBotList.self, from: data)
+    }() {
+        didSet { UserDefaults.standard.set(watchBots.flatMap { try? JSONEncoder().encode($0) }, forKey: Charm.botsKey) }
+    }
+    nonisolated private static let botsKey = "charm.bottar"
+    /// Max valde en bot på klockan men mobilen kände inte igen listan.
+    @ObservationIgnored private var unknownBot = false
+    /// Sant när klockan har fått listan över den här kopplingen.
+    @ObservationIgnored private var botsDelivered = false
+    /// Väntan på en bots svar, så att den kan avbrytas när Max avbryter på klockan.
+    @ObservationIgnored private var botFetch: Task<(Data, URLResponse), Error>?
+    @ObservationIgnored private var botsFetched = Date.distantPast
+    @ObservationIgnored private var botsTask: Task<Void, Never>?
+    /// Boten som Max pratar med just nu, eller nil för Butlern.
+    @ObservationIgnored private var chosenBot: (id: String, name: String)?
     /// Notiser som ska till klockan men inte har kommit fram. Skickas nästa gång kopplingen är uppe.
     @ObservationIgnored private var watchOutbox: [OutgoingNotice] = []
     nonisolated private static let noticeKey = "charm.notiser"
-    /// Sant medan Butlern tar fram ett svar åt klockan, så att besked inte hamnar mitt i svaret.
-    @ObservationIgnored private var asking = false
+    /// Turen som väntar på ett svar åt klockan, så att en äldre fråga inte nollställer en nyare.
+    @ObservationIgnored private var askingTurn: Int?
     @ObservationIgnored private var pendingVitals: (turn: Int, question: String, request: WatchVitalsRequest)?
     @ObservationIgnored private var vitalsTimeout: Task<Void, Never>?
     private(set) var trustedWatch = UserDefaults.standard.string(forKey: Charm.approvalKey)
@@ -97,6 +115,9 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         retrySearch?.cancel()
         noticesTask?.cancel()
         noticesTask = nil
+        botsTask?.cancel()
+        botsTask = nil
+        botsDelivered = false
         watchDigits = nil
         receiver?.close()
         receiver = nil
@@ -144,6 +165,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     func cancelSpeech() {
         clearWatchSession()
         turn += 1
+        stopBotFetch()
         guard task != nil || player != nil || keepAlive != nil || background != .invalid else { return }
         stopRecognition()
         player?.stop()
@@ -221,6 +243,9 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
             closeBridge()
             noticesTask?.cancel()
             noticesTask = nil
+            botsTask?.cancel()
+            botsTask = nil
+            botsDelivered = false
             replyChar = nil
             cancelSpeech()
         }
@@ -255,6 +280,9 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         retrySearch?.cancel()
         noticesTask?.cancel()
         noticesTask = nil
+        botsTask?.cancel()
+        botsTask = nil
+        botsDelivered = false
         attempts = 0
         replyChar = nil
         connected.delegate = self
@@ -293,6 +321,9 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
             closeBridge()
             noticesTask?.cancel()
             noticesTask = nil
+            botsTask?.cancel()
+            botsTask = nil
+            botsDelivered = false
             replyChar = nil
             cancelSpeech()
             retry(gone)
@@ -370,6 +401,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     /// Klockan och mobilen har godkänt varandra över mobilens tjänst.
     func watchReady() {
         fetchWatchNotices()
+        refreshWatchBots(force: true)
     }
 
     /// Sant när ett meddelande kan nå klockan, oavsett väg.
@@ -386,11 +418,12 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         status = "Redo. Håll in på klockan och prata."
         note("Ljudet är anslutet")
         fetchWatchNotices()
+        refreshWatchBots(force: true)
     }
 
     /// Max håller in knappen, väntar på ett svar eller lyssnar på det.
     private var talking: Bool {
-        request != nil || asking || pendingVitals != nil || player?.isPlaying == true
+        request != nil || askingTurn != nil || pendingVitals != nil || player?.isPlaying == true
     }
 
     /// Klockan väcker mobilen med jämna mellanrum. Då hämtas det som är nytt, högst var 30:e sekund.
@@ -398,6 +431,33 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         guard Date().timeIntervalSince(lastWake) >= 30 else { return }
         note("Klockan väckte mobilen")
         fetchWatchNotices()
+        refreshWatchBots(force: false)
+    }
+
+    /// Skickar bottarnas namn till klockan. När kopplingen nyss kom upp alltid, annars högst var tionde minut.
+    private func refreshWatchBots(force: Bool) {
+        if force { botsTask?.cancel(); botsTask = nil }
+        guard botsTask == nil, force || !botsDelivered || Date().timeIntervalSince(botsFetched) >= 600 else { return }
+        botsTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { self.botsTask = nil } }
+            let errand = Errand()
+            defer { errand.end() }
+            guard let server = Keychain.load(), let bots = try? await server.bots(), !Task.isCancelled else { return }
+            let list = WatchBotList(bots.filter { !$0.isMainButler }.map { ($0.id, $0.name) }, main: Server.main)
+            // Vänta tills Max är klar med det han gör på klockan, högst en minut.
+            var waited = 0
+            while self.talking, waited < 60 {
+                if (try? await Task.sleep(for: .seconds(1))) == nil { return }
+                waited += 1
+            }
+            guard !Task.isCancelled, self.linkReady, !self.talking else { return }
+            self.botsFetched = Date()
+            if !force && self.botsDelivered && list == self.watchBots { return }
+            self.watchBots = list
+            self.send("L", list.message)
+            self.botsDelivered = true
+        }
     }
 
     /// Notiserna sparas en stund, så att en notis som Max trycker på i klockan kan öppnas i mobilen.
@@ -558,7 +618,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         guard enabled else { return }
         if let action = WatchCommand(data) { return command(action) }
         switch CharmPacket(data) {
-        case .start: begin()
+        case .start(let bot): begin(bot: bot)
         case .audio(let seq, let adpcm): hear(seq: seq, adpcm: adpcm)
         case .end: end()
         case .unknown: break
@@ -640,6 +700,11 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         }
         if action == .ping { return wake() }
         if case .openNotice(let id) = action { return openNotice(id) }
+        if action == .stop {
+            guard talking else { return }
+            note("Max avbröt på klockan")
+            return cancelSpeech()
+        }
         if case .noticeShown(let code) = action {
             return note(code == 0 ? "Klockan visade notisen" : "Klockan kunde inte visa notisen (fel \(code))")
         }
@@ -700,7 +765,16 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     // MARK: Ett tal
 
-    private func begin() {
+    private func stopBotFetch() {
+        botFetch?.cancel()
+        botFetch = nil
+        askingTurn = nil
+    }
+
+    private func begin(bot: WatchBotChoice? = nil) {
+        stopBotFetch()
+        chosenBot = watchBots?.bot(for: bot)
+        unknownBot = bot != nil && chosenBot == nil
         proposal = nil
         watchTask?.cancel()
         watchTask = nil
@@ -824,6 +898,11 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
         note(String(format: "Talet uppfattat efter %.1f s", wait))
         send("T", words)
         let current = turn
+        if unknownBot {
+            // Klockan visar en bot som mobilen inte känner igen. Hellre ett besked än att fel bot svarar.
+            refreshWatchBots(force: true)
+            return fail("Botlistan har ändrats. Välj bot igen på klockan.")
+        }
         if let vitals = WatchVitalsRequest.detect(in: words), watchID != nil {
             pendingVitals = (current, words, vitals)
             vitalsTimeout?.cancel()
@@ -861,12 +940,15 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     private func ask(_ text: String, displayQuestion: String? = nil, turn current: Int) async {
         guard current == turn else { return }
-        asking = true
-        defer { asking = false }
+        askingTurn = current
+        defer { if askingTurn == current { askingTurn = nil } }
         guard let server = Keychain.load() else {
             return fail("Hittar inte servern (appen är inte parad, eller telefonen har inte låsts upp sedan omstart)")
         }
         let asked = Date()
+        if let bot = chosenBot {
+            return await askBot(bot, text: text, turn: current, server: server, asked: asked)
+        }
         do {
             let voice = CallVoice(rawValue: UserDefaults.standard.string(forKey: "samtalRost") ?? "")?.serverName ?? "mattias"
             let reply = try await server.call(
@@ -889,6 +971,48 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
             fail(String(format: "Servern efter %.1f s: ", Date().timeIntervalSince(asked)) + error.localizedDescription)
         }
     }
+
+    /// Frågan går till boten som Max valde på klockan och hamnar i botens chatt, precis som från appen.
+    private func askBot(_ bot: (id: String, name: String), text: String, turn current: Int, server: Server, asked: Date) async {
+        struct Reply: Decodable { let id: Int?; let text: String? }
+        do {
+            // Hela texten följer med, så att boten också ser en mätning från klockan.
+            try await server.send(text, key: UUID().uuidString, to: bot.id)
+            guard current == turn else { return note("Max avbröt innan \(bot.name) svarade") }
+            var request = server.answerRequest(bot.id)
+            // Förfrågans egen gräns gäller före sessionens, så båda sätts.
+            request.timeoutInterval = 180
+            let fetch = Task { try await Self.botSession.data(for: request) }
+            botFetch = fetch
+            defer { if botFetch == fetch { botFetch = nil } }
+            let (data, response) = try await fetch.value
+            guard current == turn else { return note("Kastade ett svar på en äldre fråga") }
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let reply = try? JSONDecoder().decode(Reply.self, from: data),
+                  let answer = reply.text?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty else {
+                return fail("\(bot.name) svarade inte. Se chatten i appen.")
+            }
+            note(String(format: "Svar från %@ efter %.1f s", bot.name, Date().timeIntervalSince(asked)))
+            let plain = RichText.plain(answer).trimmingCharacters(in: .whitespacesAndNewlines)
+            send("S", plain.isEmpty ? "\(bot.name) svarade med något som inte går att visa här. Se chatten i appen." : plain)
+            release()
+        } catch {
+            guard current == turn, !(error is CancellationError) else { return }
+            if case ServerError.missing = error {
+                refreshWatchBots(force: true)
+                return fail("\(bot.name) finns inte längre. Välj en annan bot på klockan.")
+            }
+            fail(String(format: "%@ efter %.1f s: ", bot.name, Date().timeIntervalSince(asked)) + error.localizedDescription)
+        }
+    }
+
+    /// Bottarna kan tänka längre än en minut, som är vad den vanliga sessionen väntar.
+    nonisolated private static let botSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 180
+        config.timeoutIntervalForResource = 190
+        return URLSession(configuration: config)
+    }()
 
     /// Tyst ljud medan telefonen tolkar och väntar på Butlern. Utan det fryser iOS appen efter ungefär 30 s i bakgrunden.
     private func stayAwake() {
