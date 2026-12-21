@@ -1033,11 +1033,28 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
 
     /// En halv sekund tystnad som WAV (8 kHz, 16 bit, mono).
     nonisolated private static let silence: Data = {
-        let samples = 4_000, size = samples * 2
-        func le32(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v >> 16 & 0xFF), UInt8(v >> 24 & 0xFF)] }
-        var d = Data("RIFF".utf8) + le32(36 + size) + Data("WAVEfmt ".utf8)
-        d += le32(16) + [1, 0, 1, 0] + le32(8_000) + le32(16_000) + [2, 0, 16, 0]
-        d += Data("data".utf8) + le32(size) + Data(count: size)
+        let samples: Int = 4_000
+        let size: Int = samples * 2
+        func le32(_ v: Int) -> [UInt8] {
+            let b0 = UInt8(v & 0xFF)
+            let b1 = UInt8((v >> 8) & 0xFF)
+            let b2 = UInt8((v >> 16) & 0xFF)
+            let b3 = UInt8((v >> 24) & 0xFF)
+            return [b0, b1, b2, b3]
+        }
+        // Delarna läggs till en i taget: ett långt uttryck tar för lång tid att typkontrollera på en långsam Mac.
+        var d = Data()
+        d.append(contentsOf: Array("RIFF".utf8))
+        d.append(contentsOf: le32(36 + size))
+        d.append(contentsOf: Array("WAVEfmt ".utf8))
+        d.append(contentsOf: le32(16))
+        d.append(contentsOf: [UInt8(1), 0, 1, 0])
+        d.append(contentsOf: le32(8_000))
+        d.append(contentsOf: le32(16_000))
+        d.append(contentsOf: [UInt8(2), 0, 16, 0])
+        d.append(contentsOf: Array("data".utf8))
+        d.append(contentsOf: le32(size))
+        d.append(Data(count: size))
         return d
     }()
 
