@@ -483,7 +483,10 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                 var delivered = 0
                 var busy = false
                 for (index, notice) in outgoing.enumerated() {
-                    if index > 0 && (try? await Task.sleep(for: .seconds(1.5))) == nil { break }
+                    if index > 0 {
+                        // await får inte stå på högersidan av &&, så pausen ligger i ett eget block.
+                        if (try? await Task.sleep(for: .seconds(1.5))) == nil { break }
+                    }
                     // Vänta medan Max pratar med klockan eller väntar på ett svar, högst två minuter.
                     var waited = 0
                     while self.talking, waited < 120, !Task.isCancelled {
