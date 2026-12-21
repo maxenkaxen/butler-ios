@@ -11,12 +11,19 @@ concurrency:
   cancel-in-progress: true
 jobs:
   bygg:
-    runs-on: macos-26
-    timeout-minutes: 15
+    # Mac med Apple-chip hade ingen ledig kapacitet i december 2026. Intel-Mac med Xcode 26 går lika bra för bygget.
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - name: Välj Xcode 26
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$X" ]; then ls -d /Applications/Xcode*; exit 1; fi
+          sudo xcode-select -s "$X"
+          xcodebuild -version
       - run: brew install xcodegen && xcodegen generate
       - name: Kör enhetstester i simulatorn
         run: |
