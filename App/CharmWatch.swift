@@ -148,64 +148,6 @@ struct WatchVitalsReading: Equatable {
     }
 }
 
-/// Vilken bot Max valde på klockan: listans märke och platsen i den, där 1 är första boten.
-struct WatchBotChoice: Equatable {
-    let list: UInt8
-    let index: Int
-}
-
-/// Bottarna som klockan kan välja mellan. Butlern själv är alltid förvald och finns inte i listan.
-struct WatchBotList: Equatable, Codable {
-    let ids: [String]
-    let names: [String]
-
-    static let limit = 12
-    /// Hela listan ska rymmas i ett enda Bluetooth-paket, så att märket alltid stämmer med det klockan fick.
-    static let bytes = 180
-
-    init(_ bots: [(id: String, name: String)], main: String) {
-        var ids: [String] = [], names: [String] = []
-        for bot in bots where bot.id != main && ids.count < Self.limit {
-            let name = Self.clean(bot.name)
-            guard !name.isEmpty else { continue }
-            let length = 4 + (names + [name]).map { $0.utf8.count + 1 }.reduce(0, +)
-            guard length <= Self.bytes else { break }
-            ids.append(bot.id)
-            names.append(name)
-        }
-        self.ids = ids
-        self.names = names
-    }
-
-    /// En rad utan styrtecken och |, högst 15 tecken och 23 byte, så att den ryms på klockans rad.
-    static func clean(_ raw: String) -> String {
-        let flat = raw.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : String($0) }
-            .joined()
-            .replacingOccurrences(of: "|", with: "/")
-            .split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
-        var name = String(flat.prefix(15))
-        while name.utf8.count > 23 { name.removeLast() }
-        return name.trimmingCharacters(in: .whitespaces)
-    }
-
-    /// Märket räknas fram ur innehållet, så att klockan och mobilen är överens även efter en omstart. Aldrig 0.
-    var tag: UInt8 {
-        var hash: UInt32 = 2166136261
-        for byte in (ids + names).joined(separator: "|").utf8 {
-            hash = (hash ^ UInt32(byte)) &* 16777619
-        }
-        return UInt8(hash % 255) + 1
-    }
-
-    /// "L"-meddelandets text: märket och sedan namnen, åtskilda med |.
-    var message: String { ([String(tag)] + names).joined(separator: "|") }
-
-    func bot(for choice: WatchBotChoice?) -> (id: String, name: String)? {
-        guard let choice, choice.list == tag, choice.index >= 1, choice.index <= ids.count else { return nil }
-        return (ids[choice.index - 1], names[choice.index - 1])
-    }
-}
-
 enum WatchCommand: Equatable {
     case first, next, reset
     /// Klockan väcker mobilen så att den kan hämta notiser.
@@ -214,8 +156,6 @@ enum WatchCommand: Equatable {
     case openNotice(Int)
     /// Klockan har försökt visa en notis. 0 betyder att den visades, annars Tizens felkod.
     case noticeShown(Int)
-    /// Max avbröt väntan på ett svar på klockan.
-    case stop
     case decide(String, Bool)
     case vitals(WatchVitalsReading)
 
@@ -234,7 +174,6 @@ enum WatchCommand: Equatable {
             guard let text = String(bytes: bytes.dropFirst(), encoding: .ascii),
                   text.allSatisfy(\.isASCII), text.allSatisfy(\.isNumber), let id = Int(text) else { return nil }
             self = .openNotice(id)
-        case 0x19 where bytes.count == 1: self = .stop
         case 0x17 where (2...12).contains(bytes.count):
             guard let text = String(bytes: bytes.dropFirst(), encoding: .ascii),
                   text.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == "-") }), let code = Int(text) else { return nil }

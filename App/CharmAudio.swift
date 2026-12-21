@@ -41,8 +41,8 @@ struct CharmADPCM {
 
 /// Ett paket från charmen. Första byten säger vad det är.
 enum CharmPacket: Equatable {
-    /// Knappen trycktes in: nytt tal börjar. `bot` är listans märke och platsen i den, när Max valt en bot.
-    case start(bot: WatchBotChoice?)
+    /// Knappen trycktes in: nytt tal börjar.
+    case start
     /// Ljud medan knappen hålls in. `seq` räknar 0–255 och visar om något paket tappats.
     case audio(seq: UInt8, adpcm: Data)
     /// Knappen släpptes.
@@ -52,7 +52,7 @@ enum CharmPacket: Equatable {
     init(_ data: Data) {
         let bytes = [UInt8](data)
         switch bytes.first {
-        case 0x01: self = .start(bot: bytes.count == 3 && bytes[2] > 0 ? WatchBotChoice(list: bytes[1], index: Int(bytes[2])) : nil)
+        case 0x01: self = .start
         case 0x02 where bytes.count >= 2: self = .audio(seq: bytes[1], adpcm: Data(bytes.dropFirst(2)))
         case 0x03: self = .end
         default: self = .unknown

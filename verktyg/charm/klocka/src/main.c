@@ -85,15 +85,6 @@ static struct {
     double pinged, last_seen, ping_at, open_until, action_at;
     uint8_t action_retry;
     char open_notice[24];
-    /* Bottarna som telefonen skickat, listans märke och vem Max pratar med. 0 är Butlern. */
-    char bots[12][24];
-    int bot_count;
-    uint8_t bot_list;
-    int target;
-    /* Målet för den pågående frågan, låst när inspelningen börjar. */
-    uint8_t turn_list;
-    int turn_target;
-    char turn_name[24];
     /* Resultat av notiser som klockan ska berätta för telefonen, äldst först. */
     int reports[4];
     int report_count;
@@ -237,11 +228,6 @@ static void captions(void) {
     } else if (app.phase==IDLE) {
         label(0,"Håll in och prata",23,244,240);
         label(1,"↑  Förslag",17,286,178);
-        if (app.bot_count) {
-            char who[48];
-            snprintf(who,sizeof who,"‹  %s  ›",app.target ? app.bots[app.target-1] : "Butlern");
-            label(2,who,17,72,app.target ? 240 : 200);
-        }
     } else if (app.phase==TALK) {
         label(0,"Lyssnar",23,256,245);
     } else if (app.phase==FLUSH) {
@@ -263,9 +249,7 @@ static void captions(void) {
         if (!app.hint_at) label(1,"Tryck för att avbryta",16,291,164);
     } else {
         const char *head=app.phase==CARD || app.phase==MORE ? "Förslag" :
-                         app.phase==INFO ? "Butlern" :
-                         app.phase==RESULT ? (app.turn_target ? app.turn_name : "Butlern") :
-                         app.phase==THINK ? "Du" : "Prova igen";
+                         app.phase==INFO ? "Butlern" : app.phase==RESULT ? "Butlern" : app.phase==THINK ? "Du" : "Prova igen";
         label(0,head,17,100,170);
         int start=app.page*ROWS, rows=app.lines-start;
         if (rows>ROWS) rows=ROWS;
@@ -497,37 +481,6 @@ static void control_app(app_control_h req, void *data) {
 }
 
 /* Ett besked från mobilen blir en vanlig notis på klockan: den vibrerar och syns i notislistan. */
-/* Bottarna kan behöva längre tid än Butlern. */
-static double wait_for(double butler) { return app.turn_target ? 190 : butler; }
-
-/* Raden överst i startvyn där Max byter bot. */
-static bool chooser(int y) { return app.phase==IDLE && app.bot_count>0 && y<115; }
-
-/* "L": listans märke och sedan bottarnas namn, åtskilda med |. En ny lista väljer Butlern igen. */
-static void receive_bots(const char *msg) {
-    if (!msg) return;
-    char *end=NULL;
-    long tag=strtol(msg,&end,10);
-    if (end==msg || (*end!='|' && *end) || tag<1 || tag>255) return;
-    const char *at=*end ? end : NULL;
-    int count=0;
-    while (at && count<(int)(sizeof app.bots/sizeof app.bots[0])) {
-        const char *name=at+1;
-        at=strchr(name,'|');
-        size_t length=at ? (size_t)(at-name) : strlen(name);
-        /* Ett tomt namn behåller sin plats, så att numren stämmer med telefonens lista. */
-        if (!length || !text_clean(app.bots[count],sizeof app.bots[count],(const uint8_t*)name,length) ||
-            !app.bots[count][strspn(app.bots[count]," ")])
-            snprintf(app.bots[count],sizeof app.bots[count],"Bot %d",count+1);
-        ++count;
-    }
-    if ((uint8_t)tag!=app.bot_list || count!=app.bot_count) app.target=0;
-    app.bot_list=(uint8_t)tag;
-    app.bot_count=count;
-    if (app.target>app.bot_count) app.target=0;
-    if (app.phase==IDLE) captions();
-}
-
 /* Sant när inget annat använder länken: inget ljud, inga förslag, ingen mätning. */
 static bool link_quiet(void) {
     return app.linked && app.button==FREE && !app.outstanding && !app.action_retry &&
@@ -553,24 +506,6 @@ static void report_notice(int rc) {
     }
     app.reports[app.report_count++]=rc;
     send_reports();
-}
-
-static void answer_notice(const char *title, const char *body) {
-    notification_h n=notification_create(NOTIFICATION_TYPE_NOTI);
-    if (!n) return;
-    app_control_h open=NULL;
-    notification_set_text(n,NOTIFICATION_TEXT_TYPE_TITLE,title,NULL,NOTIFICATION_VARIABLE_TYPE_NONE);
-    notification_set_text(n,NOTIFICATION_TEXT_TYPE_CONTENT,body,NULL,NOTIFICATION_VARIABLE_TYPE_NONE);
-    notification_set_vibration(n,NOTIFICATION_VIBRATION_TYPE_DEFAULT,NULL);
-    notification_set_display_applist(n,NOTIFICATION_DISPLAY_APP_ALL|NOTIFICATION_DISPLAY_APP_ACTIVE);
-    if (app_control_create(&open)==APP_CONTROL_ERROR_NONE) {
-        app_control_set_app_id(open,"se.butlern.charm");
-        notification_set_launch_option(n,NOTIFICATION_LAUNCH_OPTION_APP_CONTROL,open);
-    }
-    int rc=notification_post(n);
-    if (rc) LOG("answer notice %d",rc);
-    if (open) app_control_destroy(open);
-    notification_free(n);
 }
 
 static void post_notice(const char *msg) {
@@ -892,7 +827,7 @@ static void vitals_begin(VitalsMode mode) {
     LOG("vitals start mode=%d hrm=%d stress=%d ppg=%d",(int)mode,got_hrm,got_stress,got_ppg);
     if (!got_hrm && !got_stress && !got_ppg) {
         send_vitals(VITALS_UNSUPPORTED,NULL);
-        app.deadline=ecore_time_get()+wait_for(30);
+        app.deadline=ecore_time_get()+30;
         show(THINK,NULL);
         return;
     }
@@ -917,7 +852,7 @@ static void finish_vitals(bool cancelled) {
         (int)st,r.has_bpm ? r.bpm : -1,r.has_stress ? r.stress : -1,r.stress_from_hrv,r.rmssd_ms);
     send_vitals(st,&r);
     buzz(1);
-    app.deadline=ecore_time_get()+wait_for(45);
+    app.deadline=ecore_time_get()+45;
     app.hint_at=ecore_time_get()+5;
     show(THINK,NULL);
 }
@@ -933,7 +868,7 @@ static void health_permitted(ppm_call_cause_e cause, ppm_request_result_e result
         vitals_begin(mode);
     } else if (app.linked) {
         send_vitals(VITALS_DENIED,NULL);
-        app.deadline=ecore_time_get()+wait_for(30);
+        app.deadline=ecore_time_get()+30;
         show(THINK,NULL);
     }
 }
@@ -950,14 +885,14 @@ static void request_vitals(const char *msg) {
         if (state==PRIVACY_PRIVILEGE_MANAGER_CHECK_RESULT_ASK && !app.health_asked) {
             app.health_asked=true;
             app.pending_vitals=mode;
-            app.deadline=ecore_time_get()+wait_for(45);
+            app.deadline=ecore_time_get()+45;
             if (!ppm_request_permission(HEALTH,health_permitted,NULL)) return;
             app.health_asked=false;
             app.pending_vitals=0;
         }
     }
     send_vitals(VITALS_DENIED,NULL);
-    app.deadline=ecore_time_get()+wait_for(30);
+    app.deadline=ecore_time_get()+30;
     show(THINK,NULL);
 }
 
@@ -1008,9 +943,6 @@ static void record(void) {
     pthread_mutex_unlock(&audio_lock);
     app.measured=0;
     app.live_audio=0;
-    app.turn_target=app.bot_list ? app.target : 0;
-    app.turn_list=app.bot_list;
-    snprintf(app.turn_name,sizeof app.turn_name,"%s",app.turn_target ? app.bots[app.turn_target-1] : "Butlern");
     app.mtu=link_mtu();
     app.start=ecore_time_get();
     app.deadline=app.start+VOICE_SECONDS;
@@ -1045,14 +977,7 @@ static void pump(void) {
     pthread_mutex_unlock(&audio_lock);
     if (n) {
         app.outstanding=n;
-        /* Startpaketet säger vilken bot frågan gäller. Kvittensen räknas ändå som för startpaketet. */
-        size_t length=n;
-        if (n==1 && packet[0]==1 && app.turn_target && app.turn_list) {
-            packet[1]=app.turn_list;
-            packet[2]=(uint8_t)app.turn_target;
-            length=3;
-        }
-        if (!link_send(packet,length)) complete(PROBLEM,"Ljudet kom inte fram. Försök igen.");
+        if (!link_send(packet,n)) complete(PROBLEM,"Ljudet kom inte fram. Försök igen.");
     }
 }
 
@@ -1173,8 +1098,7 @@ static void network(LinkEvent event, const char *msg) {
         if (app.phase==THINK || app.phase==FLUSH) {
             app.outstanding=0;
             voice_reset(&app.voice);
-            /* Bottarna kan behöva längre tid än Butlern. */
-            app.deadline=ecore_time_get()+wait_for(60);
+            app.deadline=ecore_time_get()+60;
             show(THINK,msg);
         }
         break;
@@ -1188,17 +1112,12 @@ static void network(LinkEvent event, const char *msg) {
     case PHONE_NOTICE:
         post_notice(msg);
         break;
-    case BOT_LIST:
-        receive_bots(msg);
-        break;
     case ANSWER:
     case PHONE_ERROR:
         if (app.phase==THINK || app.phase==FLUSH || app.phase==MEASURING ||
             (event==PHONE_ERROR && app.phase==TALK)) {
             complete(event==ANSWER && *msg ? RESULT : PROBLEM,*msg ? msg : "Telefonen skickade ett tomt svar.");
             buzz(event==ANSWER ? 2 : 3);
-            /* Ett botsvar kan dröja så länge att skärmen hunnit slockna. Då blir det en notis som vibrerar. */
-            if (!app.active && event==ANSWER && *msg && app.turn_target) answer_notice(app.turn_name,msg);
         }
         break;
     }
@@ -1247,12 +1166,8 @@ static Eina_Bool tick(void *data) {
         app.hint_at=0;
         captions();
     }
-    if ((app.phase==FLUSH || app.phase==THINK) && now>=app.deadline) {
-        /* Mobilen slutar också vänta, så att ett sent svar inte hamnar på nästa fråga. */
-        static const uint8_t stop=0x19;
-        link_soft(&stop,1);
+    if ((app.phase==FLUSH || app.phase==THINK) && now>=app.deadline)
         complete(PROBLEM,"Inget svar från telefonen. Försök igen.");
-    }
     if (app.phase==TALK || app.phase==FLUSH) pump();
     if (app.report_count) send_reports();
     if (!app.animator && app.active && now>=app.next_frame) frame(now);
@@ -1266,8 +1181,7 @@ static Eina_Bool tick(void *data) {
 
 static void down(Button button, int x, int y) {
     if (!app.active || app.button!=FREE || app.asked || app.health_asked) return;
-    app.allow_hold=app.linked && (app.phase==IDLE || app.phase==RESULT || app.phase==PROBLEM) &&
-                   !(button==TOUCH && chooser(y));
+    app.allow_hold=app.linked && (app.phase==IDLE || app.phase==RESULT || app.phase==PROBLEM);
     app.button=button;
     app.pressed_phase=app.phase;
     app.down=ecore_time_get();
@@ -1283,7 +1197,7 @@ static void down(Button button, int x, int y) {
         app.finger_x=x; app.finger_y=y;
         app.motion.x=x; app.motion.y=y;
         app.motion.vx=0; app.motion.vy=0;
-        if (y<224 && !chooser(y)) ripple(x,y);
+        if (y<224) ripple(x,y);
     }
     app.moved=app.pressed=false;
     if (app.allow_hold && app.timer) ecore_timer_interval_set(app.timer,.012);
@@ -1352,15 +1266,6 @@ static void up(Button button, int x, int y) {
         }
         if (app.phase==IDLE && !app.moved && y>=269) { action(0x10); return; }
     }
-    /* Tryck överst i startvyn: byt mellan Butlern och bottarna. Ett långt tryck räknas också,
-       eftersom inspelning är avstängd där. */
-    if (button==TOUCH && chooser(app.y) && !app.moved && y<115) {
-        /* Vänster halva bakåt, höger halva framåt. */
-        app.target=(app.target+(x<180 ? app.bot_count : 1))%(app.bot_count+1);
-        tap_click();
-        captions();
-        return;
-    }
     if (app.pressed) return;
     if (button==BACK) {
         if (app.phase==RESULT && app.linked) show(IDLE,NULL);
@@ -1370,9 +1275,6 @@ static void up(Button button, int x, int y) {
     }
     if (app.phase==THINK && !app.moved && (!app.lines || y>268)) {
         tap_click();
-        /* Mobilen slutar vänta på svaret. Kommer paketet inte fram kastas svaret ändå av nästa fråga. */
-        static const uint8_t stop=0x19;
-        link_soft(&stop,1);
         complete(app.linked ? IDLE : WAIT,NULL);
         return;
     }
@@ -1408,7 +1310,7 @@ static void touch_move(void *data, Evas *e, Evas_Object *o, void *event) {
         app.moved=true;
         /* Lås rörelsens riktning innan den kan starta en inspelning.
            Lodräta svep i startvyn är fortfarande förslag och nytt samtal. */
-        if (app.phase==TALK || app.phase==WAIT || (app.phase==IDLE && dx>=dy && !chooser(app.y)))
+        if (app.phase==TALK || app.phase==WAIT || (app.phase==IDLE && dx>=dy))
             app.steering=true;
     }
 }
