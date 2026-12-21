@@ -15,7 +15,7 @@
    Inga mikrofondata före bekräftelse på båda enheterna. */
 static struct {
     LinkCallback event;
-    bool scanning, listening, sent_code, approved, ready, writing, quiet;
+    bool scanning, listening, sent_code, approved, ready, writing, quiet, soft;
     unsigned tries;
     char address[32], digits[5];
     double expires, check;
@@ -240,6 +240,13 @@ static void written(int result, bt_gatt_h handle, void *data) {
     if ((uintptr_t)data!=transaction || !r.writing || !r.event) return;
     r.writing=false;
     r.expires=0;
+    bool soft=r.soft;
+    r.soft=false;
+    if (result && soft) {
+        /* En väckning som inte kom fram: nästa försök kommer om en stund. */
+        LOG("ping %d",result);
+        return;
+    }
     if (result) {
         LOG("write %d",result);
         r.quiet=false;
@@ -247,8 +254,18 @@ static void written(int result, bt_gatt_h handle, void *data) {
     } else r.event(SENT,NULL);
 }
 
+bool reverse_writing(void) { return r.writing; }
+
+bool reverse_ping(void) {
+    static const uint8_t ping=0x15;
+    if (!reverse_send(&ping,1)) return false;
+    r.soft=true;
+    return true;
+}
+
 bool reverse_send(const uint8_t *packet, size_t length) {
     if (!r.ready || r.writing || !length || length>VOICE_PACKET) return false;
+    r.soft=false;
     int rc=bt_gatt_set_value(r.audio,(const char*)packet,(int)length);
     if (!rc) {
         r.writing=true;

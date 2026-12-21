@@ -31,6 +31,10 @@ bool link_open(LinkCallback callback);
 void link_find_phone(void);
 void link_close(void);
 bool link_send(const uint8_t *packet, size_t length);
+/* Sant medan ett paket väntar på kvittens. Då får inget annat skickas. */
+bool link_busy(void);
+/* Väcker telefonen. Ett misslyckat försök visas aldrig för Max. */
+bool link_ping(void);
 unsigned link_mtu(void);
 void link_tick(double now);
 #endif

@@ -10,6 +10,8 @@ bool reverse_scanning(void);
 void reverse_try_connected(const char *addr);
 void reverse_tick(double now);
 bool reverse_send(const uint8_t *packet, size_t length);
+bool reverse_writing(void);
+bool reverse_ping(void);
 unsigned reverse_mtu(void);
 void reverse_accept(void);
 /* Telefonen har redan anslutit: använd Butlerns tjänst i telefonen över samma länk. */

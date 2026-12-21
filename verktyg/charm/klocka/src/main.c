@@ -81,7 +81,8 @@ static struct {
     char message[513];
     unsigned short line[514];
     int lines, page;
-    double pinged, last_seen;
+    double pinged, last_seen, ping_at, open_until, action_at;
+    uint8_t action_retry;
     char open_notice[24];
 } app;
 static pthread_mutex_t audio_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -433,6 +434,8 @@ static void display_state_cb(device_callback_e type, void *value, void *user_dat
     }
 }
 
+static void complete(Phase phase, const char *msg);
+
 static bool notice_id(const char *msg, char *id, size_t size) {
     size_t n=strspn(msg,"0123456789");
     if (!n || n>=size || msg[n]!='|') return false;
@@ -443,7 +446,9 @@ static bool notice_id(const char *msg, char *id, size_t size) {
 
 /* Max tryckte på en notis på klockan: be mobilen visa den, så att den öppnas där. */
 static void open_on_phone(void) {
-    if (!*app.open_notice || !app.linked) return;
+    if (!*app.open_notice) return;
+    if (ecore_time_get()>app.open_until) { app.open_notice[0]=0; return; }
+    if (!app.linked || link_busy()) return;
     uint8_t packet[24]={0x16};
     size_t n=strlen(app.open_notice);
     memcpy(packet+1,app.open_notice,n);
@@ -460,9 +465,10 @@ static void control_app(app_control_h req, void *data) {
         char id[sizeof app.open_notice];
         if (notice_id(extra,id,sizeof id)) {
             snprintf(app.open_notice,sizeof app.open_notice,"%s",id);
+            app.open_until=ecore_time_get()+30;
             const char *title=strchr(extra,'|')+1;
             const char *body=strchr(title,'|');
-            show(INFO,body ? body+1 : title);
+            complete(INFO,body ? body+1 : title);
             open_on_phone();
         }
         free(extra);
@@ -478,12 +484,12 @@ static void post_notice(const char *msg) {
     const char *sep=strchr(title,'|');
     if (!sep) return;
     char head[96];
-    size_t len=(size_t)(sep-title);
-    if (len>=sizeof head) len=sizeof head-1;
-    memcpy(head,title,len);
-    head[len]=0;
+    text_clean(head,sizeof head,(const uint8_t*)title,(size_t)(sep-title));
     notification_h n=notification_create(NOTIFICATION_TYPE_NOTI);
     if (!n) return;
+    /* Notisen tänder skärmen. Butlern ska inte lägga sig ovanpå den då. */
+    app.reopen_on_wake=false;
+    if (app.wake_timer) { ecore_timer_del(app.wake_timer); app.wake_timer=NULL; }
     app_control_h open=NULL;
     notification_set_text(n,NOTIFICATION_TEXT_TYPE_TITLE,*head ? head : "Butlern",NULL,NOTIFICATION_VARIABLE_TYPE_NONE);
     notification_set_text(n,NOTIFICATION_TEXT_TYPE_CONTENT,sep+1,NULL,NOTIFICATION_VARIABLE_TYPE_NONE);
@@ -512,10 +518,17 @@ static void ping_phone(void) {
     double now=awake_time();
     bool slept=app.last_seen>0 && now-app.last_seen>30;
     app.last_seen=now;
-    if (!app.linked || app.phase==TALK || app.phase==FLUSH) return;
-    if (now-app.pinged<PING_EVERY && !(slept && now-app.pinged>=PING_AFTER_SLEEP)) return;
-    uint8_t ping=0x15;
-    if (link_send(&ping,1)) app.pinged=now;
+    /* Efter sömn väntar klockan två sekunder, så att Max hinner börja prata först om han vill. */
+    if (slept && now-app.pinged>=PING_AFTER_SLEEP) app.ping_at=now+2;
+    else if (!app.ping_at && now-app.pinged>=PING_EVERY) app.ping_at=now;
+    if (!app.ping_at || now<app.ping_at) return;
+    if (!app.linked || app.button!=FREE || app.outstanding || app.action_retry ||
+        app.phase==TALK || app.phase==FLUSH || app.phase==MEASURING ||
+        app.phase==FETCH || app.phase==VERIFY || app.phase==DECIDE) return;
+    if (link_ping()) {
+        app.pinged=now;
+        app.ping_at=0;
+    }
 }
 
 static void daytime(void) {
@@ -922,7 +935,7 @@ static void release(void) {
 }
 
 static void pump(void) {
-    if (app.outstanding || !app.linked) return;
+    if (app.outstanding || !app.linked || link_busy()) return;
     uint8_t packet[VOICE_PACKET];
     pthread_mutex_lock(&audio_lock);
     size_t n=app.voice.produced ? voice_packet(&app.voice,app.mtu,packet) : 0;
@@ -943,6 +956,12 @@ static void action(uint8_t kind) {
             return;
         }
         memcpy(bytes+1,app.tag,16);
+    }
+    if (link_busy()) {
+        /* En väckning är på väg till mobilen. Försök igen strax. */
+        app.action_retry=kind;
+        app.action_at=ecore_time_get()+.3;
+        return;
     }
     memset(app.tag,0,sizeof app.tag);
     app.action=kind;
@@ -1016,8 +1035,13 @@ static void network(LinkEvent event, const char *msg) {
         display_lock(false);
         app.linked=true;
         mic_warm();
-        open_on_phone();
-        if (app.phase!=RESULT) show(IDLE,NULL);
+        /* Mobilen hämtar notiser själv när klockan ansluter. Nästa väckning kommer om fem minuter. */
+        app.pinged=awake_time();
+        app.ping_at=0;
+        if (*app.open_notice) {
+            open_on_phone();
+            show(INFO,"Öppnas i mobilen.");
+        } else if (app.phase!=RESULT && app.phase!=INFO) show(IDLE,NULL);
         else captions();
         break;
     case SENT:
@@ -1080,6 +1104,12 @@ static Eina_Bool tick(void *data) {
     /* Bluetooth sköts även när appen ligger i bakgrunden, så att telefonen kan hålla kopplingen. */
     if (app.opened) link_tick(now);
     ping_phone();
+    if (*app.open_notice) open_on_phone();
+    if (app.action_retry && now>=app.action_at) {
+        uint8_t kind=app.action_retry;
+        app.action_retry=0;
+        action(kind);
+    }
     double hold=app.button==BACK ? HOLD_BACK : HOLD_TOUCH;
     if (app.active && app.button!=FREE && !app.pressed && !app.moved && now-app.down>=hold) {
         app.pressed=true;

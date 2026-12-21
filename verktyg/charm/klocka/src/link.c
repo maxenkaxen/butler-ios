@@ -290,6 +290,18 @@ bool link_send(const uint8_t *packet, size_t length) {
     return length && length<=VOICE_PACKET && transmit(packet,length,false);
 }
 
+bool link_busy(void) {
+    if (reverse_active()) return reverse_writing();
+    return b.pending;
+}
+
+bool link_ping(void) {
+    if (link_busy()) return false;
+    if (reverse_active()) return reverse_ping();
+    static const uint8_t ping=0x15;
+    return transmit(&ping,1,false);
+}
+
 unsigned link_mtu(void) {
     if (reverse_active()) return reverse_mtu();
     if (b.mtu < 23 && *b.peer) bt_gatt_server_get_device_mtu(b.peer,&b.mtu);

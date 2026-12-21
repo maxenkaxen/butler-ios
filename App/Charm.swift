@@ -424,34 +424,38 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
     /// Klockan delar texten vid `|`, så titeln får inte innehålla något.
     private static func watchText(id: Int, title: String, body: String) -> String {
         let flat = { (text: String) in text.replacingOccurrences(of: "\n", with: " ") }
-        return "\(id)|\(flat(title).replacingOccurrences(of: "|", with: "/"))|\(flat(body))"
+        let head = String(flat(title).replacingOccurrences(of: "|", with: "/").prefix(60))
+        return "\(id)|\(head)|\(flat(body))"
     }
 
     private func fetchWatchNotices() {
         lastWake = Date()
-        noticesTask?.cancel()
+        // En hämtning som redan pågår får göra klart, annars kan notiser kvitteras utan att nå klockan.
+        guard noticesTask == nil else { return }
         noticesTask = Task { [weak self] in
             guard let self else { return }
             defer {
                 if !Task.isCancelled { self.noticesTask = nil }
             }
             guard let server = Keychain.load() else { return }
-            let backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Klockans besked", expirationHandler: nil)
-            defer {
-                if backgroundID != .invalid { UIApplication.shared.endBackgroundTask(backgroundID) }
-            }
+            // Avslutas i tid även om iOS tar slut på bakgrundstid, så att appen inte stängs.
+            let errand = Errand()
+            defer { errand.end() }
             do {
                 // Notiser åt mobilen. En äldre server saknar dem, och då hoppas de över.
                 let phone = (try? await server.phoneNotices()) ?? []
                 if !phone.isEmpty {
                     for notice in phone {
-                        await LocalAlerts.notify(title: notice.title, body: notice.body, link: notice.link, id: "butlern-notis-\(notice.tag)")
+                        let key = notice.tag.isEmpty ? String(notice.id) : notice.tag
+                        await LocalAlerts.notify(title: notice.title, body: notice.body, link: notice.link, id: "butlern-notis-\(key)")
                     }
                     self.remember(phone)
                     try await server.finishPhoneNotices(phone.map(\.id))
                     self.note("\(phone.count) \(phone.count == 1 ? "notis" : "notiser") från servern")
                 }
-                let notices = try await server.watchNotices()
+                guard !Task.isCancelled else { return }
+                // Ett fel i klockans egen kö får inte stoppa notiserna som redan hämtats.
+                let notices = (try? await server.watchNotices()) ?? []
                 let outgoing: [(text: String, watchID: Int?)] =
                     phone.map { (Self.watchText(id: $0.id, title: $0.title, body: $0.body), nil) }
                     + notices.map { (Self.watchText(id: 0, title: "Butlern", body: $0.text), $0.id) }

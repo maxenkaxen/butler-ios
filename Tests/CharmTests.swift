@@ -85,7 +85,8 @@ import XCTest
         XCTAssertNil(WatchCommand(Data([0x16])))
         XCTAssertNil(WatchCommand(Data([0x16]) + Data("4a".utf8)))
         XCTAssertNil(WatchCommand(Data([0x16]) + Data("１２".utf8)))
-        XCTAssertNil(WatchCommand(Data([0x16]) + Data("1234567890".utf8)))
+        XCTAssertEqual(WatchCommand(Data([0x16]) + Data("1234567890".utf8)), .openNotice(1234567890))
+        XCTAssertNil(WatchCommand(Data([0x16]) + Data("12345678901234567890".utf8)))
     }
 
     func testCharmLinkOpensTheTestScreen() {

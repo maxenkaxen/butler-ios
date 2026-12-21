@@ -168,7 +168,7 @@ enum WatchCommand: Equatable {
         case 0x13 where bytes.count == 1: self = .reset
         case 0x14 where bytes.count == 1: self = .next
         case 0x15 where bytes.count == 1: self = .ping
-        case 0x16 where (2...10).contains(bytes.count):
+        case 0x16 where (2...19).contains(bytes.count):
             guard let text = String(bytes: bytes.dropFirst(), encoding: .ascii),
                   text.allSatisfy(\.isASCII), text.allSatisfy(\.isNumber), let id = Int(text) else { return nil }
             self = .openNotice(id)
