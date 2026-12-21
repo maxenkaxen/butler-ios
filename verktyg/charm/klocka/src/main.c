@@ -11,6 +11,7 @@
 #include <power.h>
 #include <privacy_privilege_manager.h>
 #include <notification.h>
+#include <tizen_error.h>
 #include <sensor.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -84,9 +85,9 @@ static struct {
     double pinged, last_seen, ping_at, open_until, action_at;
     uint8_t action_retry;
     char open_notice[24];
-    /* Resultatet av senaste notisen, som klockan berättar för telefonen. */
-    int notice_rc;
-    bool notice_report;
+    /* Resultat av notiser som klockan ska berätta för telefonen, äldst först. */
+    int reports[4];
+    int report_count;
 } app;
 static pthread_mutex_t audio_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -480,19 +481,48 @@ static void control_app(app_control_h req, void *data) {
 }
 
 /* Ett besked från mobilen blir en vanlig notis på klockan: den vibrerar och syns i notislistan. */
+/* Sant när inget annat använder länken: inget ljud, inga förslag, ingen mätning. */
+static bool link_quiet(void) {
+    return app.linked && app.button==FREE && !app.outstanding && !app.action_retry &&
+           app.phase!=TALK && app.phase!=FLUSH && app.phase!=MEASURING &&
+           app.phase!=FETCH && app.phase!=VERIFY && app.phase!=DECIDE;
+}
+
+/* Ett kvitto i taget. Nästa går när länken är ledig igen. */
+static void send_reports(void) {
+    if (!app.report_count || !link_quiet()) return;
+    uint8_t report[16]={0x17};
+    int n=snprintf((char*)report+1,sizeof report-1,"%d",app.reports[0]);
+    bool valid=n>0 && (size_t)n<sizeof report-1;
+    if (valid && !link_soft(report,(size_t)n+1)) return;
+    --app.report_count;
+    memmove(app.reports,app.reports+1,sizeof app.reports[0]*(size_t)app.report_count);
+}
+
+static void report_notice(int rc) {
+    if (app.report_count==(int)(sizeof app.reports/sizeof app.reports[0])) {
+        memmove(app.reports,app.reports+1,sizeof app.reports-sizeof app.reports[0]);
+        --app.report_count;
+    }
+    app.reports[app.report_count++]=rc;
+    send_reports();
+}
+
 static void post_notice(const char *msg) {
     char id[sizeof app.open_notice];
     /* Telefonen får veta även när notisen inte gick att läsa, så att felet syns i dess logg. */
-    app.notice_rc=-1000;
-    app.notice_report=true;
-    if (!msg || !notice_id(msg,id,sizeof id)) return;
+    if (!msg || !notice_id(msg,id,sizeof id)) { report_notice(-1000); return; }
     const char *title=strchr(msg,'|')+1;
     const char *sep=strchr(title,'|');
-    if (!sep) return;
+    if (!sep) { report_notice(-1000); return; }
     char head[96];
     text_clean(head,sizeof head,(const uint8_t*)title,(size_t)(sep-title));
     notification_h n=notification_create(NOTIFICATION_TYPE_NOTI);
-    if (!n) { app.notice_rc=get_last_result(); return; }
+    if (!n) {
+        int err=get_last_result();
+        report_notice(err ? err : -1001);
+        return;
+    }
     /* Notisen tänder skärmen. Butlern ska inte lägga sig ovanpå den då. */
     app.reopen_on_wake=false;
     if (app.wake_timer) { ecore_timer_del(app.wake_timer); app.wake_timer=NULL; }
@@ -508,7 +538,7 @@ static void post_notice(const char *msg) {
     }
     int rc=notification_post(n);
     if (rc) LOG("notice post %d",rc);
-    app.notice_rc=rc;
+    report_notice(rc);
     if (open) app_control_destroy(open);
     notification_free(n);
 }
@@ -529,9 +559,7 @@ static void ping_phone(void) {
     if (slept && now-app.pinged>=PING_AFTER_SLEEP) app.ping_at=now+2;
     else if (!app.ping_at && now-app.pinged>=PING_EVERY) app.ping_at=now;
     if (!app.ping_at || now<app.ping_at) return;
-    if (!app.linked || app.button!=FREE || app.outstanding || app.action_retry ||
-        app.phase==TALK || app.phase==FLUSH || app.phase==MEASURING ||
-        app.phase==FETCH || app.phase==VERIFY || app.phase==DECIDE) return;
+    if (!link_quiet()) return;
     if (link_ping()) {
         app.pinged=now;
         app.ping_at=0;
@@ -1112,11 +1140,6 @@ static Eina_Bool tick(void *data) {
     if (app.opened) link_tick(now);
     ping_phone();
     if (*app.open_notice) open_on_phone();
-    if (app.notice_report && app.linked && !app.outstanding && app.button==FREE) {
-        uint8_t report[16]={0x17};
-        int n=snprintf((char*)report+1,sizeof report-1,"%d",app.notice_rc);
-        if (n>0 && link_soft(report,(size_t)n+1)) app.notice_report=false;
-    }
     if (app.action_retry && now>=app.action_at) {
         uint8_t kind=app.action_retry;
         app.action_retry=0;
@@ -1146,8 +1169,10 @@ static Eina_Bool tick(void *data) {
     if ((app.phase==FLUSH || app.phase==THINK) && now>=app.deadline)
         complete(PROBLEM,"Inget svar från telefonen. Försök igen.");
     if (app.phase==TALK || app.phase==FLUSH) pump();
+    if (app.report_count) send_reports();
     if (!app.animator && app.active && now>=app.next_frame) frame(now);
-    bool bg_busy=app.phase==FLUSH || app.phase==THINK || app.phase==MEASURING || reverse_busy();
+    bool bg_busy=app.phase==FLUSH || app.phase==THINK || app.phase==MEASURING || reverse_busy() ||
+                 app.report_count>0;
     double delay=(app.phase==TALK || app.phase==FLUSH || app.button!=FREE) ? .012 :
                  !app.active ? (bg_busy ? 1.0 : 5.0) : app.phase==THINK ? .025 : .05;
     ecore_timer_interval_set(app.timer,delay);

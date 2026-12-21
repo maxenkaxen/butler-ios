@@ -459,47 +459,54 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                     }
                     self.remember(phone)
                     try await server.finishPhoneNotices(phone.map(\.id))
+                    // Kvitterade hos servern: från och med nu finns de bara här, tills klockan har fått dem.
+                    let now = Date()
+                    self.watchOutbox.append(contentsOf: phone.map {
+                        OutgoingNotice(text: Self.watchText(id: $0.id, title: $0.title, body: $0.body), watchID: nil, added: now)
+                    })
+                    self.watchOutbox.removeAll { now.timeIntervalSince($0.added) > 12 * 3600 }
+                    if self.watchOutbox.count > 10 { self.watchOutbox.removeFirst(self.watchOutbox.count - 10) }
                     self.note("\(phone.count) \(phone.count == 1 ? "notis" : "notiser") från servern")
                 }
                 guard !Task.isCancelled else { return }
-                // Ett fel i klockans egen kö får inte stoppa notiserna som redan hämtats.
+                // Klockans egen kö ligger kvar på servern tills den kvitteras, så den sparas inte här.
+                // Ett fel i den får inte stoppa notiserna som redan hämtats.
                 let notices = (try? await server.watchNotices()) ?? []
-                guard !Task.isCancelled else { return }
-                // Mobilens notiser är redan kvitterade hos servern, så de väntar här tills klockan är nåbar.
-                let now = Date()
-                self.watchOutbox.append(contentsOf: phone.map { OutgoingNotice(text: Self.watchText(id: $0.id, title: $0.title, body: $0.body), watchID: nil, added: now) })
-                let known = Set(self.watchOutbox.compactMap(\.watchID))
-                self.watchOutbox.append(contentsOf: notices.filter { !known.contains($0.id) }
-                    .map { OutgoingNotice(text: Self.watchText(id: 0, title: "Butlern", body: $0.text), watchID: $0.id, added: now) })
-                self.watchOutbox.removeAll { now.timeIntervalSince($0.added) > 12 * 3600 }
-                if self.watchOutbox.count > 10 { self.watchOutbox.removeFirst(self.watchOutbox.count - 10) }
-                guard !self.watchOutbox.isEmpty else { return }
+                let queued = self.watchOutbox.count
+                let outgoing = Array(self.watchOutbox) + notices.map {
+                    OutgoingNotice(text: Self.watchText(id: 0, title: "Butlern", body: $0.text), watchID: $0.id, added: Date())
+                }
+                guard !outgoing.isEmpty else { return }
                 var sent: [Int] = []
                 var delivered = 0
-                while let notice = self.watchOutbox.first {
-                    if delivered > 0 {
-                        try await Task.sleep(for: .seconds(1.5))
-                    }
+                var busy = false
+                for (index, notice) in outgoing.enumerated() {
+                    if index > 0 && (try? await Task.sleep(for: .seconds(1.5))) == nil { break }
                     // Vänta medan Max pratar med klockan eller väntar på ett svar, högst en minut.
                     var waited = 0
-                    while self.talking, waited < 60 {
-                        try await Task.sleep(for: .seconds(1))
+                    while self.talking, waited < 60, !Task.isCancelled {
+                        if (try? await Task.sleep(for: .seconds(1))) == nil { break }
                         waited += 1
                     }
-                    guard !self.talking, !Task.isCancelled, self.linkReady else { break }
+                    busy = self.talking
+                    guard !busy, !Task.isCancelled, self.linkReady else { break }
                     self.send("N", notice.text)
-                    self.watchOutbox.removeFirst()
                     delivered += 1
+                    if index < queued { self.watchOutbox.removeFirst() }
                     if let id = notice.watchID { sent.append(id) }
                 }
                 if delivered > 0 {
                     self.note("Skickade \(delivered) \(delivered == 1 ? "notis" : "notiser") till klockan")
                 }
-                if !self.watchOutbox.isEmpty && !Task.isCancelled {
-                    self.note("Klockan nåddes inte. \(self.watchOutbox.count) väntar till nästa gång.")
+                let left = outgoing.count - delivered
+                if left > 0 {
+                    self.note(busy ? "Klockan var upptagen. \(left) väntar till nästa gång."
+                                   : "Klockan nåddes inte. \(left) väntar till nästa gång.")
                 }
-                if !sent.isEmpty && !Task.isCancelled {
-                    try await server.finishWatchNotices(sent)
+                // Kvitteras även om hämtningen avbröts, annars skickas samma notis igen nästa gång.
+                if !sent.isEmpty {
+                    let ids = sent
+                    Task { try? await server.finishWatchNotices(ids) }
                 }
             } catch is CancellationError {
                 return

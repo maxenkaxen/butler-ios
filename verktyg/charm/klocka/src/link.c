@@ -20,6 +20,8 @@ static struct {
     char peer[32];
     unsigned mtu;
     bool initialized, gatt, advertising, starting, subscribed, pending, probing;
+    /* Paketet som väntar är en väckning eller ett kvitto. Går det fel ska länken inte rivas. */
+    bool soft;
     double deadline, probe_at, advertise_at, connected_at, attach_at, attach_gap;
 } b;
 static uintptr_t generation;
@@ -49,6 +51,7 @@ static void tx_failed(void *data) {
     if (!b.event || !b.pending || (uintptr_t)data != generation) return;
     LOG("notify failed");
     b.pending = false;
+    if (b.soft) { b.soft = false; return; }
     reset_peer(LINK_FAILED);
 }
 
@@ -216,12 +219,14 @@ static void delivered(int result, const char *addr, bt_gatt_server_h server,
                       bt_gatt_h characteristic, bool completed, void *data) {
     if (!b.event || !b.pending || (uintptr_t)data != generation) return;
     b.pending=false;
+    bool soft=b.soft;
+    b.soft=false;
     bool addressed=b.peer[0]!=0;
     bool named=addr && *addr;
     if (result || !completed || (named && (strlen(addr)>=sizeof b.peer ||
                                 (addressed && strcasecmp(addr,b.peer))))) {
         LOG("delivery %d single %d",result,completed);
-        reset_peer(LINK_FAILED);
+        if (!soft) reset_peer(LINK_FAILED);
         return;
     }
     if (!b.probing) {
@@ -250,6 +255,7 @@ static void delivered(int result, const char *addr, bt_gatt_server_h server,
 
 static bool transmit(const uint8_t *packet, size_t length, bool probe) {
     if (b.pending || !b.subscribed || (!probe && !b.peer[0])) return false;
+    b.soft = false;
     if (!probe) {
         if (!tx.running) return false;
         pthread_mutex_lock(&tx.lock);
@@ -298,7 +304,9 @@ bool link_busy(void) {
 bool link_soft(const uint8_t *packet, size_t length) {
     if (link_busy() || !length || length>VOICE_PACKET) return false;
     if (reverse_active()) return reverse_soft(packet,length);
-    return transmit(packet,length,false);
+    if (!transmit(packet,length,false)) return false;
+    b.soft = true;
+    return true;
 }
 
 bool link_ping(void) {
@@ -348,7 +356,9 @@ void link_tick(double now) {
     if (reverse_active()) return;
     if (b.pending && now>b.deadline) {
         LOG("notify timeout");
-        reset_peer(LINK_FAILED);
+        b.pending = false;
+        if (b.soft) b.soft = false;
+        else reset_peer(LINK_FAILED);
     }
     if (b.subscribed) {
         if (b.probe_at && now>=b.probe_at && !b.pending) {

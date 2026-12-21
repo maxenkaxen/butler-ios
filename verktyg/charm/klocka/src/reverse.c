@@ -227,7 +227,13 @@ static void resolve(void) {
 
 void reverse_tick(double now) {
     if (!r.event) return;
-    if (r.expires && now>r.expires) {
+    if (r.expires && now>r.expires && r.writing && r.soft) {
+        /* En väckning eller ett kvitto som inte kom fram stänger inte länken. */
+        LOG("soft timeout");
+        r.writing=false;
+        r.soft=false;
+        r.expires=0;
+    } else if (r.expires && now>r.expires) {
         failure(r.writing ? "Ljudet kom inte fram." : r.sent_code ? "Tiden gick ut. Sök igen." :
                 "Välj Anslut från klockan i Butlern på telefonen. Tryck sedan här.");
     } else if (!r.scanning && !r.listening && now>=r.check) {
@@ -244,7 +250,7 @@ static void written(int result, bt_gatt_h handle, void *data) {
     r.soft=false;
     if (result && soft) {
         /* En väckning som inte kom fram: nästa försök kommer om en stund. */
-        LOG("ping %d",result);
+        LOG("soft %d",result);
         return;
     }
     if (result) {
@@ -256,15 +262,9 @@ static void written(int result, bt_gatt_h handle, void *data) {
 
 bool reverse_writing(void) { return r.writing; }
 
-bool reverse_soft(const uint8_t *packet, size_t length) {
-    if (!reverse_send(packet,length)) return false;
-    r.soft=true;
-    return true;
-}
-
-bool reverse_send(const uint8_t *packet, size_t length) {
+static bool write_packet(const uint8_t *packet, size_t length, bool soft) {
     if (!r.ready || r.writing || !length || length>VOICE_PACKET) return false;
-    r.soft=false;
+    r.soft=soft;
     int rc=bt_gatt_set_value(r.audio,(const char*)packet,(int)length);
     if (!rc) {
         r.writing=true;
@@ -275,8 +275,14 @@ bool reverse_send(const uint8_t *packet, size_t length) {
         LOG("send %d",rc);
         r.writing=false;
         r.expires=0;
+        r.soft=false;
     }
     return !rc;
+}
+
+bool reverse_soft(const uint8_t *packet, size_t length) { return write_packet(packet,length,true); }
+
+bool reverse_send(const uint8_t *packet, size_t length) { return write_packet(packet,length,false);
 }
 
 unsigned reverse_mtu(void) {
