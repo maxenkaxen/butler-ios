@@ -5,7 +5,7 @@
 #include <stdbool.h>
 
 #define VOICE_RATE 16000
-#define VOICE_SECONDS 24
+#define VOICE_SECONDS 60
 #define VOICE_CAPACITY (VOICE_RATE * VOICE_SECONDS / 2)
 #define VOICE_PACKET 512
 
