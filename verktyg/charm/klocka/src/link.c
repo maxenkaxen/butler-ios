@@ -357,8 +357,12 @@ void link_tick(double now) {
     if (b.pending && now>b.deadline) {
         LOG("notify timeout");
         b.pending = false;
-        if (b.soft) b.soft = false;
-        else reset_peer(LINK_FAILED);
+        if (b.soft) {
+            /* Ett sent svar på det mjuka paketet får inte gälla för nästa paket. */
+            b.soft = false;
+            ++generation;
+            tx_clear();
+        } else reset_peer(LINK_FAILED);
     }
     if (b.subscribed) {
         if (b.probe_at && now>=b.probe_at && !b.pending) {

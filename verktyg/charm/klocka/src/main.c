@@ -484,7 +484,7 @@ static void control_app(app_control_h req, void *data) {
 /* Sant när inget annat använder länken: inget ljud, inga förslag, ingen mätning. */
 static bool link_quiet(void) {
     return app.linked && app.button==FREE && !app.outstanding && !app.action_retry &&
-           app.phase!=TALK && app.phase!=FLUSH && app.phase!=MEASURING &&
+           app.phase!=THINK && app.phase!=TALK && app.phase!=FLUSH && app.phase!=MEASURING &&
            app.phase!=FETCH && app.phase!=VERIFY && app.phase!=DECIDE;
 }
 
@@ -1172,7 +1172,7 @@ static Eina_Bool tick(void *data) {
     if (app.report_count) send_reports();
     if (!app.animator && app.active && now>=app.next_frame) frame(now);
     bool bg_busy=app.phase==FLUSH || app.phase==THINK || app.phase==MEASURING || reverse_busy() ||
-                 app.report_count>0;
+                 (app.report_count>0 && app.linked);
     double delay=(app.phase==TALK || app.phase==FLUSH || app.button!=FREE) ? .012 :
                  !app.active ? (bg_busy ? 1.0 : 5.0) : app.phase==THINK ? .025 : .05;
     ecore_timer_interval_set(app.timer,delay);

@@ -464,7 +464,6 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                     self.watchOutbox.append(contentsOf: phone.map {
                         OutgoingNotice(text: Self.watchText(id: $0.id, title: $0.title, body: $0.body), watchID: nil, added: now)
                     })
-                    self.watchOutbox.removeAll { now.timeIntervalSince($0.added) > 12 * 3600 }
                     if self.watchOutbox.count > 10 { self.watchOutbox.removeFirst(self.watchOutbox.count - 10) }
                     self.note("\(phone.count) \(phone.count == 1 ? "notis" : "notiser") från servern")
                 }
@@ -472,6 +471,9 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                 // Klockans egen kö ligger kvar på servern tills den kvitteras, så den sparas inte här.
                 // Ett fel i den får inte stoppa notiserna som redan hämtats.
                 let notices = (try? await server.watchNotices()) ?? []
+                guard !Task.isCancelled else { return }
+                let now = Date()
+                self.watchOutbox.removeAll { now.timeIntervalSince($0.added) > 12 * 3600 }
                 let queued = self.watchOutbox.count
                 let outgoing = Array(self.watchOutbox) + notices.map {
                     OutgoingNotice(text: Self.watchText(id: 0, title: "Butlern", body: $0.text), watchID: $0.id, added: Date())
@@ -488,7 +490,7 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                         if (try? await Task.sleep(for: .seconds(1))) == nil { break }
                         waited += 1
                     }
-                    busy = self.talking
+                    busy = self.talking && !Task.isCancelled
                     guard !busy, !Task.isCancelled, self.linkReady else { break }
                     self.send("N", notice.text)
                     delivered += 1
@@ -499,14 +501,14 @@ final class Charm: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, AVA
                     self.note("Skickade \(delivered) \(delivered == 1 ? "notis" : "notiser") till klockan")
                 }
                 let left = outgoing.count - delivered
-                if left > 0 {
+                if left > 0 && !Task.isCancelled {
                     self.note(busy ? "Klockan var upptagen. \(left) väntar till nästa gång."
                                    : "Klockan nåddes inte. \(left) väntar till nästa gång.")
                 }
                 // Kvitteras även om hämtningen avbröts, annars skickas samma notis igen nästa gång.
                 if !sent.isEmpty {
                     let ids = sent
-                    Task { try? await server.finishWatchNotices(ids) }
+                    await Task { try? await server.finishWatchNotices(ids) }.value
                 }
             } catch is CancellationError {
                 return
