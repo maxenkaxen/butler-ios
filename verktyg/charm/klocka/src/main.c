@@ -111,10 +111,10 @@ static void label(int index, const char *s, int px, int y, int brightness) {
     int w,h;
     evas_object_geometry_get(o,NULL,NULL,&w,&h);
     evas_object_move(o,(SIDE-w)/2,y-h/2);
-    /* Mörk skrift mot den stora grå bakgrundscirkeln ger tydlig kontrast. */
-    int ink=12+((255-brightness)*52)/95;
-    if (ink<10) ink=10;
-    if (ink>74) ink=74;
+    /* Vit skrift mot svart. En mjuk svart skugga håller den läsbar ovanpå de vita stararna. */
+    int ink=brightness<150 ? 150 : brightness>255 ? 255 : brightness;
+    evas_object_text_style_set(o,EVAS_TEXT_STYLE_SOFT_SHADOW);
+    evas_object_text_shadow_color_set(o,0,0,0,220);
     evas_object_color_set(o,ink,ink,ink,255);
     evas_object_show(o);
 }

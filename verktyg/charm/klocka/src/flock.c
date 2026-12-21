@@ -101,71 +101,14 @@ static float smooth(float x) {
     return x<=0 ? 0 : x>=1 ? 1 : x*x*(3-2*x);
 }
 
-/* Sätt samman flocken med en stor, lugn mattgrå cirkel (~70 % av skärmen). */
+/* Vita starar direkt mot svart, utan den grå cirkeln bakom. Cirkelns läge och
+   storlek räknas fortfarande ut, så att flocken rör sig som förut. */
 static void compose(uint32_t *pixels,int stride,float x,float y,float r,int gray) {
-    float r_in=r>.65f ? r-.65f : 0.f;
-    float r_out=r+.65f;
-    float r_in2=r_in*r_in;
-    float r_out2=r_out*r_out;
-    const float inv_aa=255.f/1.3f;
-    int dark_scale=gray+48;
+    (void)x; (void)y; (void)r; (void)gray;
     for(int j=0;j<SIDE;++j) {
         uint32_t *row=pixels+j*stride;
         const uint8_t *ir=ink+j*SIDE;
-        float dy=j-y, dy2=dy*dy;
-        if(dy2>=r_out2) {
-            for(int i=0;i<SIDE;++i)
-                row[i]=0xff000000u | ((uint32_t)ir[i]*0x10101u);
-            continue;
-        }
-        float span_out=sqrtf(r_out2-dy2);
-        int oleft=(int)floorf(x-span_out);
-        int oright=(int)ceilf(x+span_out);
-        if(oleft<0) oleft=0;
-        if(oright>=SIDE) oright=SIDE-1;
-        int ileft=oright+1, iright=oleft-1;
-        if(dy2<r_in2) {
-            float span_in=sqrtf(r_in2-dy2);
-            ileft=(int)ceilf(x-span_in);
-            iright=(int)floorf(x+span_in);
-            if(ileft<oleft) ileft=oleft;
-            if(iright>oright) iright=oright;
-        }
-        /* Utanför den grå cirkeln: vita starar mot rent svart. */
-        for(int i=0;i<oleft;++i)
-            row[i]=0xff000000u | ((uint32_t)ir[i]*0x10101u);
-        /* Vänster kant (1 px kantutjämning). */
-        int l_end=ileft<=iright ? ileft : oright+1;
-        for(int i=oleft;i<l_end;++i) {
-            float dx=i-x, d=dx*dx+dy2;
-            int b=d>=r_out2 ? 0 : d<=r_in2 ? 255 : (int)((r_out-sqrtf(d))*inv_aa);
-            if(b<0) b=0; else if(b>255) b=255;
-            int a=ir[i];
-            int in_v=gray-((a*dark_scale)>>8);
-            if(in_v<0) in_v=0;
-            int v=(b*in_v+(255-b)*a+127)/255;
-            row[i]=0xff000000u | ((uint32_t)v*0x10101u);
-        }
-        /* Inuti den stora grå cirkeln: mörka silhuetter mot lugn grå yta. */
-        if(ileft<=iright) {
-            for(int i=ileft;i<=iright;++i) {
-                int in_v=gray-(((int)ir[i]*dark_scale)>>8);
-                if(in_v<0) in_v=0;
-                row[i]=0xff000000u | ((uint32_t)in_v*0x10101u);
-            }
-            /* Höger kant (1 px kantutjämning). */
-            for(int i=iright+1;i<=oright;++i) {
-                float dx=i-x, d=dx*dx+dy2;
-                int b=d>=r_out2 ? 0 : d<=r_in2 ? 255 : (int)((r_out-sqrtf(d))*inv_aa);
-                if(b<0) b=0; else if(b>255) b=255;
-                int a=ir[i];
-                int in_v=gray-((a*dark_scale)>>8);
-                if(in_v<0) in_v=0;
-                int v=(b*in_v+(255-b)*a+127)/255;
-                row[i]=0xff000000u | ((uint32_t)v*0x10101u);
-            }
-        }
-        for(int i=oright+1;i<SIDE;++i)
+        for(int i=0;i<SIDE;++i)
             row[i]=0xff000000u | ((uint32_t)ir[i]*0x10101u);
     }
 }
