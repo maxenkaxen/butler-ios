@@ -45,7 +45,7 @@ struct RootView: View {
                     .accessibilityHidden(!chat.menuOpen)
                 ChatView(chat: chat, keyboard: keyboard, keyboardLift: keyboardLift)
                     .allowsHitTesting(open == 0)
-                    .opacity(1 - 0.5 * open)
+                    .opacity(1.0 - 0.5 * Double(open))
                     .accessibilityHidden(chat.menuOpen)
                     .overlay {
                         Color.clear
