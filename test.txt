@@ -1,0 +1,140 @@
+** TEST SUCCEEDED **
+/Users/runner/work/butler-ios/butler-ios/App/Charm.swift:76:33: warning: 'bluetoothCentrals' was deprecated in iOS 26.0: Store restoration identifiers and reinstantiate central managers with those identifiers on app launch to resume previous functionality.
+/Users/runner/work/butler-ios/butler-ios/App/Charm.swift:993:106: warning: converting non-Sendable function value to '@MainActor @Sendable () -> Void' may introduce data races
+/Users/runner/work/butler-ios/butler-ios/App/Voice.swift:2:1: warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'AVFAudio'
+/Users/runner/work/butler-ios/butler-ios/App/Voice.swift:3:1: warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'Speech'
+/Users/runner/work/butler-ios/butler-ios/App/Voice.swift:544:37: warning: capture of 'engine' with non-Sendable type 'AVAudioEngine' in a '@Sendable' closure
+/Users/runner/work/butler-ios/butler-ios/App/Voice.swift:568:104: warning: capture of 'request' with non-Sendable type 'SFSpeechAudioBufferRecognitionRequest' in a '@Sendable' closure
+/Users/runner/work/butler-ios/butler-ios/App/Voice.swift:684:37: warning: capture of 'engine' with non-Sendable type 'AVAudioEngine' in a '@Sendable' closure
+2026-12-22 11:41:38.298 appintentsmetadataprocessor[32979:86483] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+2026-12-22 11:42:21.063401+0000 Butlern[33824:88816] fopen failed for data file: errno = 2 (No such file or directory)
+2026-12-22 11:42:24.637994+0000 Butlern[33824:88816] fopen failed for data file: errno = 2 (No such file or directory)
+Ignoring --strip-bitcode because --sign was not passed
+IOSurfaceClientSetSurfaceNotify failed e00002c7
+program_source:22:14: warning: unused function 'seg' [-Wunused-function]
+Test Case '-[ButlernTests.BeachTests testBeachActivitiesRotateDynamicallyAndRespectDayAndNight]' passed (0.012 seconds).
+Test Case '-[ButlernTests.BeachTests testBotOnBeachLeavesItsLastExpressionWhenStartingWork]' passed (0.017 seconds).
+Test Case '-[ButlernTests.BeachTests testCloudsLieOnTheSandWithoutCoveringEachOther]' passed (0.006 seconds).
+Test Case '-[ButlernTests.BeachTests testEveryShapeCanChangeActivityWithoutMovingItsFeet]' passed (0.111 seconds).
+Test Case '-[ButlernTests.BeachTests testEveryShapeFillsItsRow]' passed (0.003 seconds).
+Test Case '-[ButlernTests.BeachTests testFigureShadersCompile]' passed (0.562 seconds).
+Test Case '-[ButlernTests.BeachTests testInitiativesSayWhenInWords]' passed (0.230 seconds).
+Test Case '-[ButlernTests.BeachTests testOnlyUnreadWordsFromTheBotAreSaidAloud]' passed (0.008 seconds).
+Test Case '-[ButlernTests.BeachTests testPreferredActivityStopsWhenThereIsWorkAndAlsoWorksWithReducedMotion]' passed (0.003 seconds).
+Test Case '-[ButlernTests.BeachTests testRoutinesKnowTheirBotAndRemovalSaysWhatIsLost]' passed (0.012 seconds).
+Test Case '-[ButlernTests.BeachTests testSixNeighborsHaveDifferentHobbiesAndAllTenCanBeSeen]' passed (0.014 seconds).
+Test Case '-[ButlernTests.BeachTests testSleepingBotsKeepTheirEyesClosedAndStillPeopleSeeNoMotion]' passed (0.003 seconds).
+Test Case '-[ButlernTests.BeachTests testTheOpenBotGlidesToTheTopAndTheOthersLeave]' passed (0.003 seconds).
+Test Case '-[ButlernTests.CharmTests testADPCMMatchesTheCharmEncoder]' passed (0.003 seconds).
+Test Case '-[ButlernTests.CharmTests testApprovalNeedsCompleteUnchangedAndUnexpiredCard]' passed (0.005 seconds).
+Test Case '-[ButlernTests.CharmTests testCharmLinkOpensTheTestScreen]' passed (0.002 seconds).
+Test Case '-[ButlernTests.CharmTests testDecoderContinuesAcrossPacketsAndResets]' passed (0.002 seconds).
+Test Case '-[ButlernTests.CharmTests testFollowupExpiresAndKeepsOnlySixTurns]' passed (0.003 seconds).
+Test Case '-[ButlernTests.CharmTests testLongWatchReplyEndsAtWholeCharacter]' passed (0.004 seconds).
+Test Case '-[ButlernTests.CharmTests testPackets]' passed (0.002 seconds).
+Test Case '-[ButlernTests.CharmTests testVitalsPacketDecodingAndPrompt]' passed (0.002 seconds).
+Test Case '-[ButlernTests.CharmTests testVitalsRequestDetectionAvoidsFalsePositives]' passed (0.002 seconds).
+Test Case '-[ButlernTests.CharmTests testWatchFramesPreserveSwedishTextAcrossPackets]' passed (0.002 seconds).
+Test Case '-[ButlernTests.CouncilTests testBeachHobbiesYieldToWork]' passed (0.006 seconds).
+Test Case '-[ButlernTests.CouncilTests testInviteIsLimitedAndUsedOnce]' passed (0.004 seconds).
+Test Case '-[ButlernTests.CouncilTests testMeetingLivesInOneThreadAndEnds]' passed (0.011 seconds).
+Test Case '-[ButlernTests.CouncilTests testSkyReturnsToRestAndOnlyPulsesWhenActivated]' passed (0.002 seconds).
+Test Case '-[ButlernTests.CouncilTests testStormDragDoesNotChangeTheOrdinaryLevelOrDiscardGuests]' passed (0.003 seconds).
+Test Case '-[ButlernTests.CouncilTests testStormGestureReservesOnlyItsOwnArea]' passed (0.033 seconds).
+Test Case '-[ButlernTests.CouncilTests testWidgetPrefersCommonGroupAndShortcutsCarryNoText]' passed (0.002 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testBackgroundAnswersKeepTheirOwnDestination]' passed (0.008 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testBotEditKeepsLevelAndResetClearsOnlyThisBot]' passed (0.033 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testBotsDecodeCreateAndMoods]' passed (0.012 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testCallVoiceMapsServerNamesAndDefaults]' passed (0.001 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testChatKeepsTheAnswerWithoutACodePanel]' passed (0.065 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testComposerInsetsProgressTracksKeyboardSmoothly]' passed (0.010 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testDraftStaysInItsOwnChatEvenWhenImageArrivesLate]' passed (0.003 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testImageActivityMetadataAndCompression]' passed (0.791 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testInterruptedDictationGoesToOriginalDraft]' passed (0.003 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testNewChatsStartWithoutMainChatAndRotateThroughSkyAndCities]' passed (0.019 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testNoticeChoicePerBot]' passed (0.011 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testPagesKeepPlaceOnReconnectAndNeverMixChats]' passed (0.007 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testPinnedThreadsAppearInPinnedSectionFirst]' passed (0.013 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testSpeechCorrectionsRespectAudioTiming]' passed (0.016 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testSpontaneousOpenerKeepsIdentityOnMergeAndClearsWhenLeaving]' passed (0.004 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testTabsOpenBotsAndRestoreTheConversation]' passed (0.004 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testThreadSearchUsesTitleRecentTextAndPlace]' passed (0.007 seconds).
+Test Case '-[ButlernTests.EnhancementsTests testTwoSignsAndSwipes]' passed (0.017 seconds).
+Test Case '-[ButlernTests.InteractionTests testDragCarriesOnlyAnIdAndOnlyWorksInOriginalConversation]' passed (0.028 seconds).
+Test Case '-[ButlernTests.InteractionTests testEachChatKeepsItsOutlook]' passed (0.003 seconds).
+Test Case '-[ButlernTests.InteractionTests testGatherUsesFirstBotAndLeavesPrivateDraftAlone]' passed (0.007 seconds).
+Test Case '-[ButlernTests.InteractionTests testGreetingFollowsLocalTimeIncludingMidnight]' passed (0.003 seconds).
+Test Case '-[ButlernTests.InteractionTests testIdleBotsLookTowardsWaterAndSelectedOnesStandUp]' passed (0.010 seconds).
+Test Case '-[ButlernTests.InteractionTests testPassagePreservesBothDraftsAndNeverSends]' passed (0.004 seconds).
+Test Case '-[ButlernTests.InteractionTests testPickingAndChangingBeachLeader]' passed (0.003 seconds).
+Test Case '-[ButlernTests.LevelWriteTests testLastTapWinsWithoutDroppingTheOtherField]' passed (0.010 seconds).
+Test Case '-[ButlernTests.LevelWriteTests testRestoreOnlyTheLastLevelTheServerAccepted]' passed (0.060 seconds).
+Test Case '-[ButlernTests.LevelWriteTests testUnpairCancelsUnsentChanges]' passed (0.035 seconds).
+Test Case '-[ButlernTests.ServerTests testAMailIsSentAsMaxSawItAndOnlyOnce]' passed (0.060 seconds).
+Test Case '-[ButlernTests.ServerTests testAnswerIsRevealedBehindThePen]' passed (0.022 seconds).
+Test Case '-[ButlernTests.ServerTests testAnswerWhileOnTheBeachNeedsNoDelayedAnimation]' passed (0.003 seconds).
+Test Case '-[ButlernTests.ServerTests testAnswerWithoutATurnJustAppears]' passed (0.002 seconds).
+Test Case '-[ButlernTests.ServerTests testBotLimitsAgreeWithServerEvenWithEmoji]' passed (0.002 seconds).
+Test Case '-[ButlernTests.ServerTests testBotScheduleLevelStaysIndependentFromChatLevel]' passed (0.004 seconds).
+Test Case '-[ButlernTests.ServerTests testCallBodyMarksWatch]' passed (0.003 seconds).
+Test Case '-[ButlernTests.ServerTests testCallBodyWithoutWatchFields]' passed (0.002 seconds).
+Test Case '-[ButlernTests.ServerTests testScreenSwipeSwitchesBetweenChatAndBots]' passed (0.002 seconds).
+Test Case '-[ButlernTests.ServerTests testSentBubbleKeepsItsIdentity]' started.
+Test Case '-[ButlernTests.ServerTests testSentBubbleKeepsItsIdentity]' passed (0.002 seconds).
+Test Case '-[ButlernTests.ServerTests testSpokenWordsWrapAndKeepTheirTime]' started.
+Test Case '-[ButlernTests.ServerTests testSpokenWordsWrapAndKeepTheirTime]' passed (0.017 seconds).
+Test Case '-[ButlernTests.ServerTests testSwitchingChatsKeepsEachOneApart]' started.
+Test Case '-[ButlernTests.ServerTests testSwitchingChatsKeepsEachOneApart]' passed (0.002 seconds).
+Test Case '-[ButlernTests.ServerTests testTheSameWordsTwiceAreToldApartByTheirMark]' started.
+Test Case '-[ButlernTests.ServerTests testTheSameWordsTwiceAreToldApartByTheirMark]' passed (0.002 seconds).
+Test Case '-[ButlernTests.ServerTests testTranscriptFollowsRevisionsAndPauses]' started.
+Test Case '-[ButlernTests.ServerTests testTranscriptFollowsRevisionsAndPauses]' passed (0.001 seconds).
+Test Case '-[ButlernTests.ServerTests testTurnShowsWorkThenLandsOnce]' started.
+Test Case '-[ButlernTests.ServerTests testTurnShowsWorkThenLandsOnce]' passed (0.002 seconds).
+Test Case '-[ButlernTests.ServerTests testVoiceKeepsLongWordsInsideTheScreenAndReleasesOldPoints]' started.
+Test Case '-[ButlernTests.ServerTests testVoiceKeepsLongWordsInsideTheScreenAndReleasesOldPoints]' passed (0.054 seconds).
+Test Case '-[ButlernTests.ServerTests testWatchNoticesDecode]' started.
+Test Case '-[ButlernTests.ServerTests testWatchNoticesDecode]' passed (0.008 seconds).
+Test Suite 'ServerTests' passed at 2026-12-22 11:42:32.975.
+	 Executed 52 tests, with 0 failures (0 unexpected) in 0.549 (0.656) seconds
+Test Suite 'SkyTests' started at 2026-12-22 11:42:32.975.
+Test Case '-[ButlernTests.SkyTests testBeachAppearsOnlyInBotDirectory]' started.
+Test Case '-[ButlernTests.SkyTests testBeachAppearsOnlyInBotDirectory]' passed (0.002 seconds).
+Test Case '-[ButlernTests.SkyTests testCameraLandsSoftlyWithoutPassingTheGoal]' started.
+Test Case '-[ButlernTests.SkyTests testCameraLandsSoftlyWithoutPassingTheGoal]' passed (0.003 seconds).
+Test Case '-[ButlernTests.SkyTests testDayIsSmoothAndHasLongTwilights]' started.
+Test Case '-[ButlernTests.SkyTests testDayIsSmoothAndHasLongTwilights]' passed (0.034 seconds).
+Test Case '-[ButlernTests.SkyTests testEveryThreadKeepsItsCity]' started.
+Test Case '-[ButlernTests.SkyTests testEveryThreadKeepsItsCity]' passed (0.002 seconds).
+Test Case '-[ButlernTests.SkyTests testHorizonRisesAboveTheKeyboard]' started.
+Test Case '-[ButlernTests.SkyTests testHorizonRisesAboveTheKeyboard]' passed (0.002 seconds).
+Test Case '-[ButlernTests.SkyTests testMenuHidesTheTownSoItCanChange]' started.
+Test Case '-[ButlernTests.SkyTests testMenuHidesTheTownSoItCanChange]' passed (0.002 seconds).
+Test Case '-[ButlernTests.SkyTests testRingSpeedsUpAndNeverTurnsBack]' started.
+Test Case '-[ButlernTests.SkyTests testRingSpeedsUpAndNeverTurnsBack]' passed (0.002 seconds).
+Test Case '-[ButlernTests.SkyTests testShadersCompileAndCitiesLoad]' started.
+Test Case '-[ButlernTests.SkyTests testShadersCompileAndCitiesLoad]' passed (1.861 seconds).
+Test Case '-[ButlernTests.SkyTests testTheSkyGlowsWhileButlernThinks]' started.
+Test Case '-[ButlernTests.SkyTests testTheSkyGlowsWhileButlernThinks]' passed (0.017 seconds).
+Test Suite 'SkyTests' passed at 2026-12-22 11:42:34.916.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 1.925 (1.941) seconds
+Test Suite 'SunWidgetTests' started at 2026-12-22 11:42:34.917.
+Test Case '-[ButlernTests.SunWidgetTests testDeepLinksAndActivityLinksRouteToChatAndOngoing]' started.
+Test Case '-[ButlernTests.SunWidgetTests testDeepLinksAndActivityLinksRouteToChatAndOngoing]' passed (0.004 seconds).
+Test Case '-[ButlernTests.SunWidgetTests testSunRisesToMiddayAndStaysVisibleAllDay]' started.
+Test Case '-[ButlernTests.SunWidgetTests testSunRisesToMiddayAndStaysVisibleAllDay]' passed (0.004 seconds).
+Test Case '-[ButlernTests.SunWidgetTests testTimelineCreatesQuarterHourEntriesWithShiftingWaves]' started.
+Test Case '-[ButlernTests.SunWidgetTests testTimelineCreatesQuarterHourEntriesWithShiftingWaves]' passed (0.003 seconds).
+Test Suite 'SunWidgetTests' passed at 2026-12-22 11:42:34.933.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.011 (0.016) seconds
+Test Suite 'ButlernTests.xctest' passed at 2026-12-22 11:42:34.938.
+	 Executed 122 tests, with 0 failures (0 unexpected) in 4.744 (5.027) seconds
+Test Suite 'All tests' passed at 2026-12-22 11:42:34.939.
+	 Executed 122 tests, with 0 failures (0 unexpected) in 4.744 (5.031) seconds
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/butler-ios/butler-ios/build/Logs/Test/Test-Butlern-2026.12.22_11-35-22-+0000.xcresult
+
+** TEST SUCCEEDED **
+
+Testing started
