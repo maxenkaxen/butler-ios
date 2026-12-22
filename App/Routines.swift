@@ -201,7 +201,7 @@ final class RoutineList {
 
     private static let demo: [Routine] = [
         Routine(id: "schema_1", kind: "schema", text: "Påminn mig om gymväskan", when: "Vardagar 07:10", time: "07:10", days: [1, 2, 3, 4, 5], model: "gemini-4-neon", lastModel: "gpt-6.3-astra", usedBackup: true, bot: "nova", editable: true, removable: true),
-        Routine(id: "schema_2", kind: "schema", text: "Fråga hur matteprovet gick", when: "En gång", once: (Date.now.timeIntervalSince1970 + 86_400) * 1000, model: "claude-opus-5-5", bot: "nova", editable: true, removable: true),
+        Routine(id: "schema_2", kind: "schema", text: "Fråga hur matteprovet gick", when: "En gång", once: (Date.now.timeIntervalSince1970 + 86_400) * 1000, model: "claude-opus-5-6", bot: "nova", editable: true, removable: true),
         Routine(id: "bevakning_1", kind: "bevakning", text: "Skärm till datorn", detail: "Säger till när priset är under 1500 kr.", when: "Var 3:e timme", bot: "loppan", editable: false, removable: true),
         Routine(id: "rapport_vardag", kind: "auto", text: "Morgonrapport", detail: "Dagens kalender, väder och nyheter.", when: "Vardagar 07:30", time: "07:30", on: true, bot: "nova", editable: true, removable: false),
         Routine(id: "koll_platsbanken", kind: "auto", text: "Nya jobb", detail: "Letar jobb som passar dig.", when: "Varje dag 06:35 och 17:00", on: true, bot: "atlas", editable: false, removable: false),
