@@ -35,12 +35,8 @@ final class SunWidgetTests: XCTestCase {
     }
 
     @MainActor
-    func testDeepLinksAndActivityLinksRouteToChatCodeAndOngoing() {
-        let codeActivity = ButlernActivity(chat: "1234", since: .now, kind: "code", title: "Min app")
-        XCTAssertTrue(codeActivity.isCode)
-        XCTAssertEqual(codeActivity.link?.absoluteString, "butlern://code/1234")
+    func testDeepLinksAndActivityLinksRouteToChatAndOngoing() {
         let chatActivity = ButlernActivity(chat: "butlern", since: .now)
-        XCTAssertFalse(chatActivity.isCode)
         XCTAssertEqual(chatActivity.link?.absoluteString, "butlern://chat/butlern")
 
         let model = ChatModel(demo: true)
@@ -48,9 +44,9 @@ final class SunWidgetTests: XCTestCase {
         XCTAssertTrue(model.showOngoing)
         XCTAssertEqual(model.screen, .chat)
 
+        // En gammal kodnotis öppnar bara appen där den var.
         model.follow(URL(string: "butlern://code/11111111-2222-3333-4444-555555555555")!)
-        XCTAssertEqual(model.screen, .code)
-        XCTAssertFalse(model.showOngoing)
+        XCTAssertEqual(model.screen, .chat)
 
         model.follow(URL(string: "butlern://open")!)
         XCTAssertEqual(model.screen, .chat)

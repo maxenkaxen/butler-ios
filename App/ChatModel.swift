@@ -39,11 +39,10 @@ final class ChatDraft {
 @MainActor @Observable
 final class ChatModel {
     enum Screen: Int, Hashable, CaseIterable {
-        case chat, code, bots
+        case chat, bots
         var title: String {
             switch self {
             case .chat: "Chatt"
-            case .code: "Kod"
             case .bots: "Bottar"
             }
         }
@@ -52,11 +51,7 @@ final class ChatModel {
     private(set) var server: Server?
     var problem: String?
     let demo: Bool
-    /// Den förra fliken avgör åt vilket håll innehållet glider.
-    private(set) var previousScreen = Screen.chat
-    var screen = Screen.chat {
-        didSet { if oldValue != screen { previousScreen = oldValue } }
-    }
+    var screen = Screen.chat
     private(set) var botThread = false
     private var returnChat: String?
     var creatingBot = false
@@ -116,7 +111,6 @@ final class ChatModel {
     /// Provskärmen för Bluetooth-charmen (`butlern://charm`).
     var showCharm = false
     var showMemoryImport = false
-    let code = CodeWorkspace()
 
     // Chatten som är öppen
     /// En tråds id, eller nil för en ny chatt som inte har något meddelande än.
@@ -322,14 +316,12 @@ final class ChatModel {
                 }
                 if menuOpen { routineVersion += 1 }
                 if showOngoing { reloadOngoingSoon() }
-                if screen == .code { code.reloadSoon(from: server) }
                 problem = nil
                 for try await line in lines {
                     guard !Task.isCancelled, self.server == server else { return }
                     guard let event = ServerEvent(line: line) else { continue }
                     handle(event)
                     if event.type == "ongoing" { reloadOngoingSoon() }
-                    if event.type == "code", screen == .code || holding { code.reloadSoon(from: server) }
                     if event.type == "threads" || event.type == "bots" || event.type == "message" {
                         let read = reading && event.message?.role == "assistant" && event.bot == open
                         reloadMenuSoon(read: read ? open : nil)
@@ -364,9 +356,6 @@ final class ChatModel {
             // Skickas meddelandet fortfarande har servern inget att svara på än. Då startar väntan i deliver.
             if visible, working || sending, let open {
                 Island.shared.start(chat: open, doing: doing, since: began, server: working ? server : nil, title: activeBot?.name)
-            } else if visible, let project = code.activeProject {
-                let since = project.updated > 0 ? Date(timeIntervalSince1970: project.updated / 1000) : .now
-                Island.shared.start(chat: project.id, doing: project.status, since: since, server: server, title: project.title, kind: "code")
             }
         case .background:
             visible = false
@@ -374,9 +363,6 @@ final class ChatModel {
             if working || sending {
                 holding = true
                 Island.shared.carry { [weak self] in self?.doing } expired: { [weak self] in self?.holding = false }
-            } else if code.activeProject != nil {
-                holding = true
-                Island.shared.carry { [weak self] in self?.code.activeProject?.status } expired: { [weak self] in self?.holding = false }
             }
             guard let server else { return }
             let errand = Errand()
@@ -418,15 +404,6 @@ final class ChatModel {
                   link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return }
             let id = link.lastPathComponent
             go(id, asBot: id != Server.main && !id.hasPrefix("trad_"))
-        case "code":
-            guard link.pathComponents.count == 2,
-                  link.lastPathComponent.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return }
-            leaveCurrentThreadForAutoTitle()
-            menuOpen = false
-            showOngoing = false
-            screen = .code
-            let id = link.lastPathComponent
-            Task { await code.openById(id, at: server) }
         default: break
         }
     }
@@ -1246,7 +1223,6 @@ final class ChatModel {
         ongoing.clear()
         showOngoing = false
         showMemoryImport = false
-        code.clear()
         chosenOutlook = false
         nextBackdrop = .sky
         splash = nil

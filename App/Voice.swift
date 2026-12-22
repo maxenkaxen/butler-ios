@@ -152,11 +152,7 @@ final class Voice {
     @ObservationIgnored private var oldIdleSetting: Bool?
     private(set) var words: [String] = []
     /// Det som hann sägas om appen försvann mitt i. Hamnar i skrivfältet.
-    struct Dictation: Equatable {
-        let words: String
-        let project: String?
-    }
-    var leftover: Dictation?
+    var leftover: String?
     private(set) var destination: ChatDraft? {
         didSet {
             oldValue?.dictating = false
@@ -167,7 +163,6 @@ final class Voice {
     var problem: String?
     /// Var flocken flyger ut. Nil är action button på mobilens sida.
     private(set) var source: CGPoint?
-    private(set) var project: String?
     @ObservationIgnored let level = Level()
 
     @ObservationIgnored private var transcript = Transcript()
@@ -247,7 +242,6 @@ final class Voice {
         guard state == .off else { return }
         Speaker.shared.stop()
         source = nil
-        project = nil
         words = []
         earlier = []
         log = []
@@ -483,13 +477,12 @@ final class Voice {
         }
     }
 
-    func start(from source: CGPoint?, project: String? = nil, destination: ChatDraft? = nil) {
+    func start(from source: CGPoint?, destination: ChatDraft? = nil) {
         guard state == .off, !starting else { return }
         guard Keychain.load() != nil else { return }
         starting = true
         self.destination = destination
         let current = session
-        self.project = project
         problem = nil
         Task {
             defer {
@@ -673,7 +666,7 @@ final class Voice {
         guard state == .listening else { return }
         if !words.isEmpty {
             if let destination { destination.append(text) }
-            else { leftover = Dictation(words: text, project: project) }
+            else { leftover = text }
         }
         cancel()
     }
@@ -709,7 +702,6 @@ final class Voice {
     /// Påhittad röst till filmen från bygget, simulatorn har ingen mikrofon.
     func playDemo(_ text: String) async {
         guard state == .off else { return }
-        project = nil
         begin(from: nil)
         let all = text.split(separator: " ").map(String.init)
         let begin = Date.now

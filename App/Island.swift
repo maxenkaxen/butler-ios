@@ -5,10 +5,9 @@ import UserNotifications
 /// Länken och rubriken följer varje enskild hämtning, även när iOS startar om appen.
 struct ReplyTarget: Codable, Equatable, Sendable {
     let chat: String
-    var isCode = false
     var title = "Butlern"
 
-    var link: String { "butlern://\(isCode ? "code" : "chat")/\(chat)" }
+    var link: String { "butlern://chat/\(chat)" }
     var description: String? {
         guard let data = try? JSONEncoder().encode(self) else { return nil }
         return String(data: data, encoding: .utf8)
@@ -21,7 +20,7 @@ struct ReplyTarget: Codable, Equatable, Sendable {
 }
 
 private extension ButlernActivity {
-    var target: ReplyTarget { ReplyTarget(chat: chat, isCode: isCode, title: badgeTitle) }
+    var target: ReplyTarget { ReplyTarget(chat: chat, title: badgeTitle) }
 }
 
 @MainActor
@@ -176,7 +175,7 @@ final class AnswerWaiter: NSObject, URLSessionDownloadDelegate {
 
     /// Starta direkt, innan en genväg hinner avslutas. Andra frågor ska fortsätta vänta.
     @MainActor func wait(for target: ReplyTarget, on server: Server) {
-        let request = target.isCode ? server.codeAnswerRequest(target.chat) : server.answerRequest(target.chat)
+        let request = server.answerRequest(target.chat)
         let task = session.downloadTask(with: request)
         task.taskDescription = target.description
         latest[target.link] = task.taskIdentifier

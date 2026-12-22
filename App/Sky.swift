@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Vart kameran tittar. Alla lägen delar samma himmel, så att den kan åka mellan dem.
 struct SkyScene: Equatable {
-    enum Place { case chat, new, voice, code, beach }
+    enum Place { case chat, new, voice, beach }
     var place = Place.chat
     /// Staden i chatten. Nil är huvudchatten, där himlen ligger över havet.
     var city: City?
@@ -13,8 +13,6 @@ struct SkyScene: Equatable {
     var typing = false
     /// Sant i en bots chatt. Stranden ligger då suddig bakom orden.
     var talking = false
-    /// Vad som händer i Kod. Galaxen bakom byggs medan jobbet går.
-    var work = Galaxy.Work.none
     /// Sant när Butlern tänker i Chatt. Då andas horisonten med en varm glöd.
     var thinking = false
     var splash: Beach.Splash?
@@ -23,7 +21,6 @@ struct SkyScene: Equatable {
 
     var shore: Double { place == .beach ? 1 - menu : 0 }
     var talk: Double { place == .beach && talking ? 1 - menu : 0 }
-    var northern: Double { place == .code ? 1 : 0 }
     var energy: Double {
         place == .chat && thinking ? 1 : 0
     }
@@ -34,7 +31,6 @@ struct SkyScene: Equatable {
         case .new: 0.98
         case .voice: 1.10
         case .beach: 0.105
-        case .code: typing ? 0.02 : 0.27
         case .chat: city == nil ? 0.50 + ((typing ? 0.03 : 0.245) - 0.50) * Double(light.view) : typing ? -0.03 : 0.134
         }
         return here + (0.86 - here) * menu
@@ -62,13 +58,12 @@ struct Camera {
     var pitch = Axis(value: 0.9)
     var pan = Axis(value: 0)
     var dim = Axis(value: 0.35)
-    var northern = Axis(value: 0)
     var shore = Axis(value: 0)
     var talk = Axis(value: 0)
     var energy = Axis(value: 0)
 
     mutating func move(to scene: SkyScene, light: Daylight, seconds: Double) {
-        let pace = scene.menu > 0 ? 6.5 : scene.typing && (scene.place == .chat || scene.place == .code) ? 5 : 2.3
+        let pace = scene.menu > 0 ? 6.5 : scene.typing && scene.place == .chat ? 5 : 2.3
         let energyPace = scene.energy > energy.value ? 1.8 : 1.2
         var left = min(0.25, seconds)
         while left > 0 {
@@ -76,7 +71,6 @@ struct Camera {
             pitch.follow(scene.pitch(light), pace: pace, dt)
             pan.follow(scene.pan, pace: pace, dt)
             dim.follow(scene.dim, pace: pace, dt)
-            northern.follow(scene.northern, pace: 10, dt)
             shore.follow(scene.shore, pace: 10, dt)
             talk.follow(scene.talk, pace: 6, dt)
             energy.follow(scene.energy, pace: energyPace, dt)
@@ -88,7 +82,6 @@ struct Camera {
         pitch = Axis(value: scene.pitch(light))
         pan = Axis(value: scene.pan)
         dim = Axis(value: scene.dim)
-        northern = Axis(value: scene.northern)
         shore = Axis(value: scene.shore)
         talk = Axis(value: scene.talk)
         energy = Axis(value: scene.energy)
@@ -98,7 +91,7 @@ struct Camera {
     var aboveTown: Bool { pitch.value > 0.82 }
     func resting(at scene: SkyScene, light: Daylight) -> Bool {
         abs(pitch.value - scene.pitch(light)) < 0.001 && abs(pan.value - scene.pan) < 0.001 &&
-            abs(pitch.speed) < 0.001 && abs(northern.value - scene.northern) < 0.001 &&
+            abs(pitch.speed) < 0.001 &&
             abs(shore.value - scene.shore) < 0.001 && abs(talk.value - scene.talk) < 0.001 && abs(energy.value - scene.energy) < 0.001
     }
 }
@@ -184,20 +177,19 @@ struct SkyView: UIViewRepresentable {
     }
 }
 
-/// Ritar himlen i två steg: luften och havet i låg upplösning, staden och stjärnorna i full skärpa.
+/// Ritar himlen i två steg: luften och havet i låg upplösning, staden och stjärnhimlen i full skärpa.
 @MainActor
 final class SkyRenderer: NSObject, MTKViewDelegate {
     struct Values {
         var view = SIMD4<Float>() // bredd, höjd, tid, lutning
         var look = SIMD4<Float>() // panorering, nedtoning, stad, mark
-        var mood = SIMD4<Float>() // natt, glöd, norrsken
+        var mood = SIMD4<Float>() // natt, glöd, oanvänd, tänker
         var zenith = SIMD4<Float>()
         var middle = SIMD4<Float>()
         var horizon = SIMD4<Float>()
         var lit = SIMD4<Float>()
         var shade = SIMD4<Float>()
         var town = SIMD4<Float>()
-        var life = SIMD4<Float>() // byggt, ljusvåg, vila, hur mycket av Kod som syns
         var wind = SIMD4<Float>() // styrka, vridning, ljus, höjd
     }
 
@@ -229,12 +221,9 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
     private let queue: MTLCommandQueue
     private let airPass: MTLRenderPipelineState
     private let townPass: MTLRenderPipelineState
-    private let starPass: MTLRenderPipelineState
-    private let stars: MTLBuffer
     private let blank: MTLTexture
     private var air: MTLTexture?
     private var camera: Camera?
-    private var galaxy = Galaxy()
     private var cyclone = Cyclone()
     private var towns: [City: MTLTexture] = [:]
     private var loading: Set<City> = []
@@ -260,27 +249,12 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
             }
             airPass = try pass("air", .rgba16Float)
             townPass = try pass("town", .bgra8Unorm)
-            let shine = MTLRenderPipelineDescriptor()
-            shine.vertexFunction = library.makeFunction(name: "star")
-            shine.fragmentFunction = library.makeFunction(name: "spark")
-            // Stjärnornas ljus läggs på himlen.
-            let light = shine.colorAttachments[0]
-            light?.pixelFormat = .bgra8Unorm
-            light?.isBlendingEnabled = true
-            light?.sourceRGBBlendFactor = .one
-            light?.destinationRGBBlendFactor = .one
-            light?.sourceAlphaBlendFactor = .zero
-            light?.destinationAlphaBlendFactor = .one
-            starPass = try device.makeRenderPipelineState(descriptor: shine)
         } catch {
             print("HIMMEL \(error)")
             return nil
         }
         let empty = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
-        let all = GalaxyStar.all
-        guard let blank = device.makeTexture(descriptor: empty),
-              let stars = device.makeBuffer(bytes: all, length: all.count * MemoryLayout<GalaxyStar>.stride) else { return nil }
-        self.stars = stars
+        guard let blank = device.makeTexture(descriptor: empty) else { return nil }
         blank.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt8](repeating: 0, count: 4), bytesPerRow: 4)
         self.blank = blank
         super.init()
@@ -301,7 +275,7 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         commands.commit()
         // Molnen driver långsamt och klarar sig med en lägre takt. Kameran får hela.
         let moving = camera.map { !$0.resting(at: scene, light: light) } ?? true
-        let glow = cyclone.moving || (camera?.energy.value ?? 0) > 0.01 || scene.place == .code && galaxy.moving(scene.work)
+        let glow = cyclone.moving || (camera?.energy.value ?? 0) > 0.01
         let info = ProcessInfo.processInfo
         let tired = info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         guard !still else { return }
@@ -321,7 +295,6 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
         var camera = self.camera ?? Camera()
         if still { camera.jump(to: scene, light: light) } else { camera.move(to: scene, light: light, seconds: seconds) }
         self.camera = camera
-        if still { galaxy.jump(to: scene.work, now: .now) } else { galaxy.follow(scene.work, now: .now, seconds: seconds) }
 
         if let city = scene.city { load(city) }
         if scene.city != shown, still || shown == nil || presence < 0.02 || camera.aboveTown {
@@ -335,12 +308,11 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
 
         var values = Values()
         values.view = SIMD4(Float(size.width), Float(size.height), Float(still ? 300 : now - began), Float(camera.pitch.value))
-        let north = Float(camera.northern.value)
         let energy = Float(camera.energy.value)
         let shore = Float(camera.shore.value)
-        let town = ready ? presence * (1 - north) * (1 - shore) : 0
+        let town = ready ? presence * (1 - shore) : 0
         values.look = SIMD4(Float(camera.pan.value), Float(camera.dim.value), town, shown?.ground ?? 0)
-        values.mood = SIMD4(light.night + (1 - light.night) * north, light.glow, north, energy)
+        values.mood = SIMD4(light.night, light.glow, 0, energy)
         values.zenith = SIMD4(light.zenith, shore)
         values.middle = SIMD4(light.middle, Float(camera.talk.value))
         values.horizon = SIMD4(light.horizon, 0)
@@ -352,42 +324,8 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
             values.shade.w = Float(max(0, now - splash.at))
         }
         values.town = SIMD4(light.town, 0)
-        values.life = Self.life(galaxy, shown: north * (1 - shore))
         values.wind = cyclone.update(scene, seconds: seconds, still: still)
         return values
-    }
-
-    private static func life(_ galaxy: Galaxy, shown: Float) -> SIMD4<Float> {
-        SIMD4(Float(galaxy.growth), Float(galaxy.wave), Float(galaxy.rest), shown)
-    }
-
-    /// Kod-himlen som bild, för testerna.
-    func picture(of galaxy: Galaxy, width: Int, height: Int) -> UIImage? {
-        let format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        format.usage = [.renderTarget, .shaderRead]
-        format.storageMode = .shared
-        guard let texture = device.makeTexture(descriptor: format), let commands = queue.makeCommandBuffer() else { return nil }
-        let target = MTLRenderPassDescriptor()
-        target.colorAttachments[0].texture = texture
-        target.colorAttachments[0].loadAction = .clear
-        target.colorAttachments[0].storeAction = .store
-        let size = CGSize(width: width, height: height)
-        var values = Values()
-        values.view = SIMD4(Float(width), Float(height), 300, 0.27)
-        values.look = SIMD4(0, 0.35, 0, 0)
-        values.mood = SIMD4(1, 0, 1, 0)
-        values.life = Self.life(galaxy, shown: 1)
-        render(commands, to: target, size: size, values)
-        commands.commit()
-        commands.waitUntilCompleted()
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        let order = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let data = CGDataProvider(data: Data(bytes) as CFData),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                                  space: space, bitmapInfo: CGBitmapInfo(rawValue: order), provider: data,
-                                  decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
-        return UIImage(cgImage: image)
     }
 
     private func render(_ commands: MTLCommandBuffer, to target: MTLRenderPassDescriptor, size: CGSize, _ values: Values) {
@@ -416,12 +354,6 @@ final class SkyRenderer: NSObject, MTKViewDelegate {
             encoder.setFragmentTexture(air, index: 0)
             encoder.setFragmentTexture(shown.flatMap { towns[$0] } ?? blank, index: 1)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            if values.life.w > 0.002 {
-                encoder.setRenderPipelineState(starPass)
-                encoder.setVertexBytes(&values, length: MemoryLayout<Values>.stride, index: 0)
-                encoder.setVertexBuffer(stars, offset: 0, index: 1)
-                encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: GalaxyStar.all.count)
-            }
             encoder.endEncoding()
         }
     }

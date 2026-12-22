@@ -10,7 +10,6 @@ struct RootView: View {
     /// I en ny chatt, en tom botchatt med egen bakgrund och i röstläget är kameran uppe bland molnen. När något är skickat sjunker den ner.
     private var place: SkyScene.Place {
         if Voice.shared.inCall || Voice.shared.state == .listening { return .voice }
-        if chat.screen == .code { return .code }
         if chat.onBeach { return .beach }
         if chat.open == nil && chat.chosenOutlook { return .chat }
         return (chat.open == nil || chat.activeBot != nil) && chat.rows.isEmpty ? .new : .chat
@@ -31,7 +30,6 @@ struct RootView: View {
                     menu: open,
                     typing: keyboard,
                     talking: chat.botThread,
-                    work: chat.code.work,
                     thinking: chat.conversation && !chat.showOngoing && chat.busy,
                     splash: chat.botDirectory ? chat.splash : nil,
                     orkan: chat.conversation && chat.draft.invite.cavalry,
@@ -68,7 +66,6 @@ struct RootView: View {
         }
         .sensoryFeedback(.selection, trigger: chat.menuOpen)
         .sensoryFeedback(.impact(weight: .medium), trigger: Voice.shared.state)
-        .onChange(of: chat.code.working) { if chat.code.working { Haptics.ignite() } }
         // Molnens skuggor kompileras i förväg, så att Bottar öppnas utan hack.
         .task { await Task.detached(priority: .utility) { _ = FigureKit.shared }.value }
         .onOpenURL { chat.follow($0) }

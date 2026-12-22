@@ -44,10 +44,10 @@ final class ServerTests: XCTestCase {
         XCTAssertNotNil(chat.landing, "landningen får inte avbrytas när turen tar slut")
     }
 
-    @MainActor func testAnswerWhileInCodeNeedsNoDelayedAnimation() {
+    @MainActor func testAnswerWhileOnTheBeachNeedsNoDelayedAnimation() {
         let chat = ChatModel(demo: true)
         chat.go(Server.main)
-        chat.screen = .code
+        chat.screen = .bots
         chat.handle(event(#"{"type":"state","bot":"butlern","turn":"dots"}"#))
         chat.handle(event(#"{"type":"message","bot":"butlern","message":{"id":9,"bot":"butlern","role":"assistant","text":"Klart"}}"#))
         XCTAssertEqual(chat.rows.last?.message.text, "Klart")
@@ -293,7 +293,7 @@ final class ServerTests: XCTestCase {
     }
 
     @MainActor func testEachCompanyHasItsModels() {
-        XCTAssertEqual(Brain.allCases.map { $0.models.map(\.name) }, [[], ["Sonnet 5.5", "Opus 5.5"], ["6.1 Terra", "6.2 Sol", "6.3 Astra"], ["Hydrogen", "Neon", "Carbon"]])
+        XCTAssertEqual(Brain.allCases.map { $0.models.map(\.name) }, [[], ["Sonnet 5.6", "Opus 5.6"], ["6.1 Terra", "6.2 Sol", "6.3 Astra"], ["Hydrogen", "Neon", "Carbon"]])
     }
 
     @MainActor func testLevelFollowsTheOpenChat() throws {
@@ -322,8 +322,8 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(routine.modelLine(for: owner), "Vera · Storm")
         XCTAssertEqual(routine.modelLine(for: nil), "Vera · Auto")
         XCTAssertEqual(routine.lastRun, "Senast körde Gemini Neon")
-        routine.model = "claude-sonnet-5-5"
-        XCTAssertEqual(routine.modelLine(for: owner), "Vera · Claude Sonnet 5.5")
+        routine.model = "claude-sonnet-5-6"
+        XCTAssertEqual(routine.modelLine(for: owner), "Vera · Claude Sonnet 5.6")
     }
 
     func testBotLimitsAgreeWithServerEvenWithEmoji() {
@@ -454,19 +454,19 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(chat.ongoing.snapshot?.jobs.first?.title, finished.title)
 
         chat.showOngoing = true
-        chat.screen = .code
+        chat.screen = .bots
         chat.go(Server.main)
         XCTAssertFalse(chat.showOngoing)
         XCTAssertEqual(chat.screen, .chat)
     }
 
-    @MainActor func testScreenSwipeSwitchesBetweenChatAndCode() {
-        XCTAssertEqual(ScreenPan.target(from: .chat, moved: -80, speed: 0), .code)
-        XCTAssertEqual(ScreenPan.target(from: .chat, moved: -20, speed: -500), .code)
+    @MainActor func testScreenSwipeSwitchesBetweenChatAndBots() {
+        XCTAssertEqual(ScreenPan.target(from: .chat, moved: -80, speed: 0), .bots)
+        XCTAssertEqual(ScreenPan.target(from: .chat, moved: -20, speed: -500), .bots)
         XCTAssertEqual(ScreenPan.target(from: .chat, moved: -20, speed: -100), .chat)
-        XCTAssertEqual(ScreenPan.target(from: .code, moved: 80, speed: 0), .chat)
-        XCTAssertEqual(ScreenPan.target(from: .code, moved: 20, speed: 500), .chat)
-        XCTAssertEqual(ScreenPan.target(from: .code, moved: 20, speed: 100), .code)
+        XCTAssertEqual(ScreenPan.target(from: .bots, moved: 80, speed: 0), .chat)
+        XCTAssertEqual(ScreenPan.target(from: .bots, moved: 20, speed: 500), .chat)
+        XCTAssertEqual(ScreenPan.target(from: .bots, moved: 20, speed: 100), .bots)
     }
 
     func testNewestMeansCloseToTheEnd() {
@@ -516,130 +516,6 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(VoiceFlock.mode(inCall: true, state: .thinking, hasLiveAnswer: false), .thinking)
         XCTAssertEqual(VoiceFlock.mode(inCall: true, state: .thinking, hasLiveAnswer: true), .answering)
         XCTAssertEqual(VoiceFlock.mode(inCall: true, state: .paused, hasLiveAnswer: false), .paused)
-    }
-
-    func testCodeTeamPreventsDuplicatesAndLimitsHelpers() {
-        var team = CodeTeam(title: " Projekt ")
-        team.toggle(team.lead)
-        XCTAssertTrue(team.helpers.isEmpty)
-        team.toggle("gemini-4-neon")
-        team.toggle("claude-sonnet-5-5")
-        team.toggle("gemini-4-carbon")
-        XCTAssertEqual(team.helpers, ["gemini-4-neon", "claude-sonnet-5-5"])
-        team.choose("gemini-4-neon")
-        XCTAssertEqual(team.helpers, ["claude-sonnet-5-5"])
-        XCTAssertEqual(team.clean, "Projekt")
-        XCTAssertTrue(team.valid)
-        XCTAssertEqual(Brain.displayName(team.lead), "Gemini Neon")
-        XCTAssertEqual(Set(CodeTeam.models.map(\.id)).count, CodeTeam.models.count)
-    }
-
-    func testCodeFile() {
-        XCTAssertTrue(CodeFile.allowed("Stöd/Min vy.swift"))
-        for path in ["", "../del", "a/.git/config", "/del", "x//fil", "a.pem", "a\\b"] {
-            XCTAssertFalse(CodeFile.allowed(path))
-        }
-        XCTAssertFalse(CodeFile(path: "a", text: String(repeating: "a", count: 200_001)).valid)
-        XCTAssertEqual(ServerEvent(line: #"data: {"type":"code"}"#)?.type, "code")
-    }
-
-    func testCodeSummaryAndResponseWithNoMode() throws {
-        let line = #"{"id":"a","title":"Test","lead":"gemini-4-neon","helpers":[],"revision":3,"updated":4,"stage":"ready","count":1}"#
-        let summary = try JSONDecoder().decode(CodeProject.self, from: Data(line.utf8))
-        XCTAssertFalse(summary.running)
-        XCTAssertNil(summary.files)
-        let answer = #"{"lead":"gemini-4-neon","prompt":"En fråga","answer":"Ett svar","advice":[]}"#
-        let turn = try JSONDecoder().decode(CodeTurn.self, from: Data(answer.utf8))
-        XCTAssertEqual(turn.answer, "Ett svar")
-        XCTAssertEqual(CodeTeam.short(summary.lead), "Neon")
-    }
-
-    func testCodePreviewDoesNotDependOnChatMessages() throws {
-        let line = #"{"lead":"gemini-4-neon","prompt":"Visa förslaget","answer":"Så här.","advice":[],"preview":{"file":"/api/files/code/abc.jpg","sketch":true,"mobile":true}}"#
-        let turn = try JSONDecoder().decode(CodeTurn.self, from: Data(line.utf8))
-        XCTAssertEqual(turn.preview?.file, "/api/files/code/abc.jpg")
-        XCTAssertEqual(turn.preview?.sketch, true)
-        XCTAssertEqual(turn.preview?.mobile, true)
-        XCTAssertEqual(turn.answer, "Så här.")
-    }
-
-    @MainActor func testCodeScrollRespectsWhatImReadingEvenAtHistoryLimit() async throws {
-        let code = CodeWorkspace()
-        await code.load(from: nil)
-        var item = try XCTUnwrap(code.projects?.first)
-        let start = CodeReading(item)
-        item.stage = .writing
-        item.history = Array(repeating: CodeTurn(prompt: "Fråga", answer: ""), count: 20)
-        let busy = CodeReading(item)
-        XCTAssertEqual(busy.target(after: start, newest: false), .end)
-        XCTAssertNil(busy.target(after: nil, newest: true))
-        item.stage = .ready
-        item.history?[19] = CodeTurn(prompt: "Fråga", answer: "Långt svar")
-        let done = CodeReading(item)
-        XCTAssertEqual(done.target(after: busy, newest: true), .answer(19))
-        XCTAssertNil(done.target(after: busy, newest: false))
-        XCTAssertNil(done.target(after: done, newest: true))
-        XCTAssertNil(item.summary.history)
-        XCTAssertNil(item.summary.files)
-        XCTAssertEqual(item.summary.count, item.count)
-    }
-
-    @MainActor func testCodeCannotChangeTheWrongProjectAfterSwitching() async throws {
-        let code = CodeWorkspace()
-        await code.load(from: nil)
-        let first = try XCTUnwrap(code.projects?.first)
-        await code.open(first, at: nil)
-        code.setDraft("Ett", for: first.id)
-        code.back()
-        let team = CodeTeam(title: "Andra projektet")
-        let created = await code.save("settings", project: nil, fields: ["id": "andra", "team": team.body], at: nil)
-        XCTAssertTrue(created)
-        code.setDraft("Två", for: "andra")
-        code.setDraft("Sen ändring", for: first.id)
-        await code.run(in: first.id, at: nil)
-        let deleted = await code.save("delete", project: first, at: nil)
-        XCTAssertFalse(deleted)
-        XCTAssertEqual(code.selected?.title, team.title)
-        XCTAssertEqual(code.selected?.history?.count, 0)
-        XCTAssertEqual(code.draft, "Två")
-        code.back()
-        await code.open(first, at: nil)
-        XCTAssertEqual(code.draft, "Ett")
-        await code.run(in: first.id, at: nil)
-        let changed = await code.save("delete", project: first, at: nil)
-        XCTAssertFalse(changed)
-        XCTAssertEqual(code.projects?.count, 2)
-    }
-
-    @MainActor func testProjectDraftAndAutomaticSaveWithUndo() async throws {
-        let code = CodeWorkspace()
-        await code.load(from: nil)
-        let item = try XCTUnwrap(code.projects?.first)
-        await code.open(item, at: nil)
-        code.dictate("En ny hälsning", to: item.id)
-        code.dictate("Annan uppgift", to: "b")
-        code.back()
-        await code.open(item, at: nil)
-        XCTAssertEqual(code.draft, "En ny hälsning")
-        await code.run(in: item.id, at: nil)
-        let changed = try XCTUnwrap(code.selected)
-        XCTAssertFalse(changed.running)
-        XCTAssertEqual(changed.canUndo, true)
-        XCTAssertNotEqual(changed.files, item.files)
-        XCTAssertEqual(changed.history?.last?.outcome, "saved")
-        code.draft = "Kan du korta ner den lite till?"
-        await code.run(in: item.id, at: nil)
-        let revised = try XCTUnwrap(code.selected)
-        XCTAssertEqual(revised.history?.count, 2)
-        XCTAssertNotEqual(revised.files, changed.files)
-        XCTAssertEqual(code.draft, "")
-        await code.save("undo", project: revised, at: nil)
-        XCTAssertEqual(code.selected?.files, changed.files)
-        XCTAssertEqual(code.selected?.history?.last?.outcome, "undone")
-        XCTAssertEqual(code.selected?.canUndo, false)
-        code.clear()
-        XCTAssertNil(code.selected)
-        XCTAssertNil(code.projects)
     }
 
     func testRichTextBlocksAndWebLinks() {

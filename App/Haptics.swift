@@ -1,15 +1,11 @@
 import UIKit
 
-/// Mjuk, fysisk känsla i appen: klick vid svep, en mjuk start när koden börjar byggas och diskreta kvitton.
+/// Mjuk, fysisk känsla i appen: klick vid svep och diskreta kvitton.
 @MainActor
 enum Haptics {
     static func tap() {
         let gen = UIImpactFeedbackGenerator(style: .light)
         gen.impactOccurred(intensity: 0.7)
-    }
-
-    static func ignite() {
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
     }
 
     static func landed() {

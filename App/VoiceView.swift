@@ -505,11 +505,6 @@ struct VoiceView: View {
             }
             .onChange(of: voice.state) {
                 guard voice.state == .sent else { return }
-                if let id = voice.project {
-                    chat.code.dictate(voice.text, to: id)
-                    voice.close()
-                    return
-                }
                 guard chat.sendDictation(voice.text, into: voice.destination, spoken: flock.block(in: space.size)) else {
                     voice.close()
                     return
@@ -769,7 +764,7 @@ struct VoiceView: View {
                 .frame(height: 50)
                 .glassEffect(.regular.interactive(), in: .capsule)
             Spacer()
-            Button(voice.project == nil ? "Skicka" : "Lägg i skrivfältet", systemImage: voice.project == nil ? "arrow.up" : "checkmark") { voice.finish() }
+            Button("Skicka", systemImage: "arrow.up") { voice.finish() }
                 .labelStyle(.iconOnly)
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(.black)

@@ -92,47 +92,6 @@ struct QuickReplies: View {
     }
 }
 
-/// Kortet som vecklas ut under företaget i Kod.
-struct ModelOptions: View {
-    let models: [BrainModel]
-    let picked: [String]
-    let disabled: [String]
-    let choose: (BrainModel) -> Void
-
-    var body: some View {
-        VStack(spacing: 2) {
-            ForEach(models) { model in
-                let selected = picked.contains(model.id)
-                Button { withAnimation(.snappy(duration: 0.25)) { choose(model) } } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(model.name).font(.subheadline.weight(.semibold))
-                            Text(model.note).font(.footnote).foregroundStyle(Color.ink.opacity(0.75))
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "checkmark")
-                            .font(.subheadline.weight(.semibold))
-                            .opacity(selected ? 1 : 0)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 52)
-                    .background(.white.opacity(selected ? 0.75 : 0), in: .rect(cornerRadius: 18))
-                    .contentShape(.rect)
-                }
-                .buttonStyle(Press())
-                .disabled(disabled.contains(model.id))
-                .opacity(disabled.contains(model.id) ? 0.45 : 1)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .padding(6)
-        .frame(width: 300)
-        .paper()
-        .sensoryFeedback(.selection, trigger: picked)
-    }
-}
-
 /// Håll inne på ett meddelande för att reagera eller kopiera.
 struct Reactable: ViewModifier {
     static let emojis = ["👍", "👎", "❤️", "😂", "😮", "🙏"]

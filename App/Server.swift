@@ -52,6 +52,10 @@ enum Brain: String, CaseIterable, Identifiable {
         case .gemini: "Gemini"
         }
     }
+    /// Bara modellens namn, utan bolaget.
+    static func shortName(_ id: String) -> String {
+        allCases.flatMap(\.models).first { $0.id == id }?.name ?? id
+    }
     /// Samma namn i modellväljaren och under rutinerna.
     static func displayName(_ id: String) -> String {
         if let company = Brain(rawValue: id) { return company.name }
@@ -63,14 +67,12 @@ enum Brain: String, CaseIterable, Identifiable {
         return id
     }
 
-    /// Det som väljs i Kod tills Max trycker på ett annat.
-    var usual: BrainModel? { self == .gpt ? models.last : models.first }
     var models: [BrainModel] {
         switch self {
         case .auto: []
         case .claude: [
-            BrainModel(id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "Snabb och bra på det mesta"),
-            BrainModel(id: "claude-opus-5-5", name: "Opus 5.5", note: "Starkast, tar lite längre tid"),
+            BrainModel(id: "claude-sonnet-5-6", name: "Sonnet 5.6", note: "Snabb och bra på det mesta"),
+            BrainModel(id: "claude-opus-5-6", name: "Opus 5.6", note: "Starkast, tar lite längre tid"),
         ]
         case .gpt: [
             BrainModel(id: "gpt-6.1-terra", name: "6.1 Terra", note: "Lättast, för enkla frågor"),
@@ -141,11 +143,6 @@ struct ServerEvent: Decodable {
         else { return nil }
         self = event
     }
-}
-
-struct PcTransfer: Decodable, Equatable {
-    let path: String
-    let files: Int
 }
 
 struct WatchNotice: Codable, Equatable {
@@ -461,19 +458,6 @@ struct Server: Codable, Equatable {
         return (try? JSONDecoder().decode(Saved.self, from: data))?.chat ?? chat
     }
 
-    func projects() async throws -> [CodeProject] { try await get("/api/code") }
-    func project(_ id: String) async throws -> CodeProject { try await get("/api/code/\(id)") }
-    func archive(_ project: CodeProject) async throws -> Data {
-        try await load("GET", "/api/code/\(project.id)/archive?revision=\(project.revision)")
-    }
-    func sendCodeToPc(_ project: CodeProject) async throws -> PcTransfer {
-        try JSONDecoder().decode(PcTransfer.self, from: await load("POST", "/api/code/\(project.id)/send-pc?revision=\(project.revision)"))
-    }
-    func updateCode(_ id: String?, _ body: [String: Any]) async throws -> CodeProject? {
-        let path = id.map { "/api/code/\($0)" } ?? "/api/code"
-        let data = try await load("POST", path, body)
-        return try JSONDecoder().decode(CodeProject?.self, from: data)
-    }
     func stop(job: Int) async throws -> OngoingSnapshot {
         try JSONDecoder().decode(OngoingSnapshot.self, from: await load("POST", "/api/ongoing/jobs/\(job)/stop"))
     }
@@ -549,7 +533,6 @@ struct Server: Codable, Equatable {
 
     /// Servern svarar först när Butlern är klar.
     func answerRequest(_ chat: String) -> URLRequest { request("GET", "/api/bots/\(chat)/answer") }
-    func codeAnswerRequest(_ project: String) -> URLRequest { request("GET", "/api/code/\(project)/answer") }
 
     func events() async throws -> AsyncLineSequence<URLSession.AsyncBytes> {
         let (bytes, response) = try await URLSession.shared.bytes(for: request("GET", "/api/events"))

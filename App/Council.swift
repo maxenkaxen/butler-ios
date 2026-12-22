@@ -8,7 +8,7 @@ struct CouncilInvite: Equatable {
     var body: [String: Any] { ["cavalry": cavalry, "models": cavalry ? models : [], "bots": bots] }
 
     var teamName: String {
-        let names = models.isEmpty ? "Auto" : models.map { CodeTeam.short($0) }.joined(separator: " + ")
+        let names = models.isEmpty ? "Auto" : models.map(Brain.shortName).joined(separator: " + ")
         switch bots.count {
         case 0: return names
         case 1: return names + " · 1 bot"
@@ -234,7 +234,7 @@ struct MeetingSheet: View {
     }
 }
 
-/// Samma lilla stjärnbild i chatten och bakom Kod. Ljuset når ledaren vid överlämningen.
+/// Den lilla stjärnbilden i chatten. Ljuset når ledaren vid överlämningen.
 struct CouncilStars: View {
     let count: Int
     let handoff: Bool

@@ -75,22 +75,6 @@ import XCTest
         XCTAssertEqual(BotShelf.forWidget([bot], shortcuts: value), [bot])
     }
 
-    func testCompareUsesMatchingFormatAndSkipsUndo() {
-        func turn(_ name: String, mobile: Bool = false, undone: Bool = false) -> CodeTurn {
-            CodeTurn(prompt: "", answer: "", outcome: undone ? "undone" : nil,
-                     preview: CodePreview(file: name, sketch: false, mobile: mobile))
-        }
-        let project = CodeProject(id: "id", title: "", lead: "", helpers: [], revision: 1, updated: 0, stage: .ready,
-                                  count: 0, history: [turn("a"), turn("b", mobile: true), turn("c", undone: true), turn("d")])
-        XCTAssertNil(project.previousPreview(for: 0))
-        XCTAssertNil(project.previousPreview(for: 1))
-        XCTAssertNil(project.previousPreview(for: 2))
-        XCTAssertEqual(project.previousPreview(for: 3)?.file, "a")
-        XCTAssertEqual(DesignComparison.fraction(-12, width: 300), 0)
-        XCTAssertEqual(DesignComparison.fraction(120, width: 240), 0.5)
-        XCTAssertEqual(DesignComparison.fraction(300, width: 240), 1)
-    }
-
     func testStormDragDoesNotChangeTheOrdinaryLevelOrDiscardGuests() {
         let chat = ChatModel(demo: true)
         let level = chat.level
@@ -143,8 +127,8 @@ import XCTest
         let still = sky.update(scene, seconds: 1, still: true)
         XCTAssertEqual(still, sky.update(scene, seconds: 1, still: true))
         XCTAssertEqual(still.y, 0)
-        scene.place = .code
+        scene.place = .voice
         XCTAssertEqual(sky.update(scene, seconds: 1, still: true).x, 0)
-        XCTAssertEqual(MemoryLayout<SkyRenderer.Values>.stride, 11 * MemoryLayout<SIMD4<Float>>.stride)
+        XCTAssertEqual(MemoryLayout<SkyRenderer.Values>.stride, 10 * MemoryLayout<SIMD4<Float>>.stride)
     }
 }

@@ -37,9 +37,9 @@ import XCTest
         let reply = AnswerTicket(row: chat.rows[1].id, visit: chat.visit)
         let drag = try JSONEncoder().encode(reply)
         XCTAssertFalse(String(decoding: drag, as: UTF8.self).contains("privat"))
-        XCTAssertFalse(chat.takeAlong(mine, to: .code))
-        XCTAssertTrue(chat.takeAlong(reply, to: .code))
-        XCTAssertEqual(chat.passage?.destination, .code)
+        XCTAssertFalse(chat.takeAlong(mine, to: .chat))
+        XCTAssertTrue(chat.takeAlong(reply, to: .chat))
+        XCTAssertEqual(chat.passage?.destination, .chat)
         XCTAssertEqual(chat.passage?.text, "En privat rad")
         XCTAssertEqual(chat.open, "a")
         XCTAssertTrue(chat.draft.text.isEmpty)
@@ -132,39 +132,5 @@ import XCTest
         XCTAssertLessThan(chosen[1].foot, figures[1].foot)
         XCTAssertNil(chosen[1].splash)
         XCTAssertLessThan(chosen[0].shade, chosen[1].shade)
-    }
-
-    func testNewProjectOnlyGetsTheChosenTextOnce() async {
-        let workspace = CodeWorkspace()
-        workspace.newProject(with: "Avbrutet")
-        workspace.panel = nil
-        workspace.newProject()
-        let created = await workspace.save("settings", project: nil, at: nil)
-        XCTAssertTrue(created)
-        XCTAssertTrue(workspace.draft.isEmpty)
-        workspace.panel = nil
-        workspace.back()
-        workspace.newProject(with: "Idé från chatten")
-        let saved = await workspace.save("settings", project: nil, at: nil)
-        XCTAssertTrue(saved)
-        XCTAssertEqual(workspace.draft, "Idé från chatten")
-        XCTAssertTrue(workspace.selected?.history?.isEmpty == true)
-        workspace.panel = nil
-        workspace.back()
-        workspace.newProject()
-        await workspace.save("settings", project: nil, at: nil)
-        XCTAssertTrue(workspace.draft.isEmpty)
-    }
-
-    func testProjectSpotlightSkipsUndoneWork() async throws {
-        let workspace = CodeWorkspace()
-        await workspace.load(from: nil)
-        var project = try XCTUnwrap(workspace.projects?.first)
-        project.history = [
-            CodeTurn(prompt: "Ett", answer: "Första", outcome: "saved"),
-            CodeTurn(prompt: "Två", answer: "Andra", outcome: "undone"),
-        ]
-        XCTAssertEqual(project.recentTurn?.answer, "Första")
-        XCTAssertNil(project.summary.recentTurn)
     }
 }

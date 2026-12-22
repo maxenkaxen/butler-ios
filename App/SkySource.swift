@@ -3,7 +3,7 @@ let skySource = """
 #include <metal_stdlib>
 using namespace metal;
 
-struct Values { float4 view, look, mood, zenith, middle, horizon, lit, shade, town, life, wind; };
+struct Values { float4 view, look, mood, zenith, middle, horizon, lit, shade, town, wind; };
 struct Corner { float4 position [[position]]; };
 
 vertex Corner whole(uint i [[vertex_id]]) {
@@ -32,7 +32,7 @@ static float clouds(float2 p, float time) {
 static float3 glowing(constant Values &v, float e, float x) {
     float3 c = mix(v.horizon.rgb, v.middle.rgb, ramp(0.0, 0.30, e));
     c = mix(c, v.zenith.rgb, ramp(0.16, 0.86, e));
-    float think = saturate(v.mood.w) * (1.0 - saturate(v.mood.z));
+    float think = saturate(v.mood.w);
     float pulse = 0.62 + 0.38 * sin(v.view.z * 2.1);
     float3 aura = (float3(1.0, 0.56, 0.28) * 0.24 * exp(-e * 5.8) + float3(0.95, 0.72, 0.44) * 0.14 * exp(-e * 18.0)) * exp(-x * x * 1.45) * think * pulse;
     return c + aura + v.mood.y * (float3(1.0, 0.50, 0.22) * 0.34 * exp(-e * 9.0) + float3(1.0, 0.66, 0.36) * 0.20 * exp(-e * 26.0)) * exp(-x * x * 2.2);
@@ -47,16 +47,7 @@ static float3 ray(constant Values &v, float2 u) {
     return float3(d.x * cy + d.z * sy, d.y, d.z * cy - d.x * sy);
 }
 
-// Galaxen bakom Kod. life ar hur mycket som byggts, ljusvagen nar koden ar klar, vilan efterat och hur mycket Kod som syns.
-static float4 orbit(constant Values &v) { // lutning, vridning, storlek, hojd over mitten
-    float t = v.view.z;
-    return float4(mix(1.16, 0.98, v.life.x) + 0.03 * sin(t * 0.07), -0.46 + 0.04 * sin(t * 0.05),
-                  mix(mix(0.80, 1.0, v.life.x), 0.62, v.life.z) * 0.56, mix(0.085, 0.17, v.life.z));
-}
-static float crest(constant Values &v, float r, float narrow) {
-    float far = (r - v.life.y * 1.5) * narrow;
-    return exp(-far * far) * step(0.001, v.life.y) * (1.0 - v.life.y);
-}
+// Mjukt brus till Orkan.
 static float grain(float2 p) { float3 q = fract(float3(p.x, p.y, p.x) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 static float smoke(float2 p) {
     float2 i = floor(p), f = fract(p);
@@ -67,89 +58,6 @@ static float dust(float2 p) {
     float s = 0.0, a = 0.52;
     for (int i = 0; i < 5; i++) { s += a * smoke(p); p = turn(p) + 7.3; a *= 0.5; }
     return s;
-}
-
-static float4 galaxy(constant Values &v, float2 u, float time) {
-    float2 p = float2((u.x - 0.5) * v.view.x / max(v.view.y, 1.0) - v.look.x * 0.16, u.y - 0.5);
-    float3 c = mix(float3(0.013, 0.016, 0.040), float3(0.001, 0.002, 0.008), ramp(0.0, 0.95, u.y));
-    c += float3(0.010, 0.016, 0.040) * dust(p * 3.0 + time * 0.004) * ramp(0.2, 0.8, u.y);
-    float g = saturate(v.life.x);
-    if (g < 0.001) return float4(c, 1.0);
-
-    float4 o = orbit(v);
-    float2 m = (p - float2(0.0, o.w)) / o.z;
-    m = float2(m.x * cos(o.y) + m.y * sin(o.y), m.y * cos(o.y) - m.x * sin(o.y));
-    float2 d = float2(m.x, m.y / cos(o.x));
-    float r = length(d);
-    // Mitt i karnan finns ingen vinkel.
-    float angle = (r > 0.0001 ? atan2(d.y, d.x) : 0.0) + time * 0.030;
-    float reach = ramp(0.02, 1.0, g) * 1.25;
-    float winding = angle + log(max(r, 0.03) / 0.08) * 2.55;
-    float2 still = float2(cos(angle), sin(angle)) * r;
-    float thick = dust(still * 3.4 + float2(3.1, 7.7));
-    float fine = dust(still * 9.0 + thick * 2.2);
-    float bend = 2.0 * winding + thick * 1.5 - 0.75;
-    float arm = pow(saturate(0.5 + 0.5 * cos(bend)), 1.9) * (0.72 + 0.56 * dust(float2(winding * 1.6, r * 7.0) + still * 5.0));
-    float disk = exp(-r * 2.5) * (1.0 - ramp(reach * 0.55, reach + 0.05, r));
-    float lane = pow(saturate(0.5 + 0.5 * cos(bend - 1.05)), 9.0) * ramp(0.30, 0.62, fine) * ramp(0.05, 0.16, r) * (1.0 - ramp(0.6, 1.05, r));
-    float3 gas = mix(float3(0.46, 0.27, 0.40), float3(0.15, 0.27, 0.56), ramp(0.12, 0.62, r + thick * 0.22 - 0.1));
-    float amount = ramp(0.05, 0.95, g);
-    float3 light = gas * (arm * (0.55 + fine) + 0.10) * disk * 1.25 * amount;
-    light *= 1.0 - lane * 0.80;
-    float core = length(float2(m.x, m.y * 1.55));
-    light += float3(1.0, 0.70, 0.42) * (exp(-core * 9.0) * 1.05 + exp(-core * 26.0) * 1.2) * ramp(0.0, 0.75, g);
-    light += float3(0.45, 0.42, 0.62) * exp(-core * 3.2) * 0.13 * amount;
-    light += (gas * 1.4 + float3(0.35, 0.30, 0.28)) * crest(v, r, 4.2) * (0.30 + arm) * 0.38;
-    // Lugnare ljus i vilan och langst ner, dar orden ligger.
-    light *= mix(1.0, 0.26, v.life.z) * mix(1.0, 0.38, ramp(0.10, -0.30, p.y));
-    c += light;
-    return float4(c / (1.0 + c * 0.32), 1.0);
-}
-
-// Varje stjarna har en plats pa himlen och en plats i galaxen. Den flyttar nar det ar dess tur.
-struct Star { float4 a, b, c; }; // a: radie, vinkel, hojd, tur. b: plats x y, storlek, ton. c: slump, ljus pa himlen
-struct Spark { float4 position [[position]]; float size [[point_size]]; float3 color; float body [[flat]]; };
-
-vertex Spark star(uint i [[vertex_id]], constant Values &v [[buffer(0)]], const device Star *stars [[buffer(1)]]) {
-    Star s = stars[i];
-    float time = v.view.z;
-    float4 o = orbit(v);
-    float join = ramp(s.a.w, s.a.w + 0.20, v.life.x), away = 1.0 - join;
-    float r = s.a.x * (1.0 + away * away * 0.8) + away * 0.05;
-    float angle = s.a.y - time * 0.030 + away * 2.3;
-    float3 p = float3(cos(angle) * r, s.a.z * (1.0 + away * 1.5), sin(angle) * r);
-    p = float3(p.x, p.y * sin(o.x) + p.z * cos(o.x), p.z * sin(o.x) - p.y * cos(o.x));
-    p.xy = float2(p.x * cos(o.y) - p.y * sin(o.y), p.x * sin(o.y) + p.y * cos(o.y));
-    float deep = 1.0 / (1.0 + p.z * 0.28);
-    float2 there = p.xy * o.z * deep + float2(0.0, o.w);
-    float2 home = s.b.xy + float2(sin(time * 0.02 + s.c.x * 40.0), cos(time * 0.017 + s.c.x * 70.0)) * 0.004;
-    // De som syns pa himlen glider dit mjukt. Resten tands forst nara sin plats.
-    float2 at = mix(home, there, s.c.y > 0.0 ? mix(join, ramp(0.0, 0.55, join), 1.0 - s.c.y) : ramp(0.0, 0.55, join));
-    at.x += v.look.x * 0.16;
-
-    float flash = join * away * 4.0;
-    float wave = crest(v, s.a.x, 5.0);
-    float twinkle = 0.72 + 0.28 * sin(time * (0.5 + s.c.x * 1.9) + s.c.x * 90.0);
-    float seen = mix(s.c.y, 1.0, ramp(0.35, 0.95, join));
-    float core = exp(-s.a.x * 5.5);
-    float3 color = mix(mix(float3(0.62, 0.78, 1.0), float3(1.0, 0.96, 0.92), s.b.w), float3(1.0, 0.80, 0.58), core);
-    color = mix(color, float3(1.0, 0.60, 0.66), step(0.95, s.b.w) * (1.0 - core) * 0.6);
-    color = mix(float3(0.86, 0.92, 1.0), color, join);
-    float power = mix(0.75, 0.46 + 0.34 * core, join) * seen * twinkle * (1.0 + flash * 0.8 + wave * 1.6);
-    power *= mix(1.0, 0.40, v.life.z) * mix(1.0, 0.40, ramp(0.10, -0.30, at.y)) * v.life.w;
-
-    Spark out;
-    out.body = s.b.z * (1.0 + flash * 0.5 + wave * 0.5);
-    out.position = float4(at.x * 2.0 * v.view.y / max(v.view.x, 1.0), at.y * 2.0, 0.0, 1.0);
-    out.size = max(1.5, out.body * v.view.x / 393.0 * deep * mix(1.0, 0.8, v.life.z));
-    out.color = color * power;
-    return out;
-}
-
-fragment float4 spark(Spark in [[stage_in]], float2 at [[point_coord]]) {
-    float r = length(at - 0.5) * 2.0;
-    float f = in.body > 3.0 ? exp(-r * r * 22.0) + 0.16 * exp(-r * r * 4.5) : exp(-r * r * 3.6);
-    return float4(in.color * f * (1.0 - ramp(0.75, 1.0, r)), 1.0);
 }
 
 // Bottarnas vik: himlen overst, en smal remsa vatten och sedan mycket sand for molnen att ligga pa. level ar horisontens hojd.
@@ -253,7 +161,6 @@ static float4 strand(float2 u, float aspect, float t, float night, float dusk, f
 // Luften, molnen och havet. Alfa ar hur mycket moln som skymmer stjarnorna.
 static float4 weather(constant Values &v, float2 u, float time) {
     float3 d = ray(v, u);
-    if (v.mood.z > 0.999) return galaxy(v, u, time);
     float e = max(d.y, 0.0);
     float3 c = glowing(v, e, d.x);
     float cover = 1.0;
@@ -285,7 +192,6 @@ static float4 weather(constant Values &v, float2 u, float time) {
         c += v.horizon.rgb * v.mood.y * ramp(0.12, 0.46, w) * 0.26 * exp(-d.x * d.x * 7.0) * (1.0 - ramp(0.0, 0.42, z));
         c = mix(glowing(v, 0.0, d.x) * 0.93, c, ramp(0.0, 0.018, z));
     }
-    if (v.mood.z > 0.001) return mix(float4(c, cover), galaxy(v, u, time), v.mood.z);
     return float4(c, cover);
 }
 
@@ -389,13 +295,7 @@ fragment float4 town(Corner in [[stage_in]], constant Values &v [[buffer(0)]],
     }
     float bright = dot(c, float3(0.3, 0.59, 0.11));
     c = mix(c, c * mix(mix(0.80, 0.60, ramp(0.3, 0.8, bright)), 0.92, night), dim * ramp(0.02, 0.55, 1.0 - u.y));
-    if (v.mood.z > 0.001) {
-        // Ett fint filmkorn, sa att morkret inte far rander.
-        float speck = grain(in.position.xy + fmod(floor(time * 24.0), 512.0) * float2(17.1, 31.7)) - 0.5;
-        c = saturate(c + speck * (0.012 + 0.02 * bright) * v.mood.z);
-    } else {
-        c += (hash(in.position.xy + fract(time)) - 0.5) / 200.0;
-    }
+    c += (hash(in.position.xy + fract(time)) - 0.5) / 200.0;
     return float4(c, 1.0);
 }
 """

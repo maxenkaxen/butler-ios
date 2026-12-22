@@ -9,7 +9,6 @@ struct ChatView: View {
     var keyboardLift: CGFloat = 0
     private let voice = Voice.shared
     @State private var party = Beach.Party()
-    @State private var projectText: String?
     @State private var inviteSheet = false
     @State private var showingMeeting = false
     @State private var importTarget: ChatDraft?
@@ -56,8 +55,7 @@ struct ChatView: View {
             .onChange(of: voice.inCall) { if !voice.inCall { chat.markVisibleChat() } }
             .onChange(of: voice.leftover) {
                 guard let note = voice.leftover else { return }
-                if let id = note.project { chat.code.dictate(note.words, to: id) }
-                else { chat.draft.append(note.words) }
+                chat.draft.append(note)
                 voice.leftover = nil
             }
             .sensoryFeedback(.impact(weight: .light), trigger: chat.rows.last?.id)
@@ -81,13 +79,8 @@ struct ChatView: View {
 
     var body: some View {
         conversationStage
-            .sheet(item: Binding<Passage?>(get: { chat.passage }, set: { chat.passage = $0 }), onDismiss: {
-                // Vänta tills väljaren är stängd innan nästa ark får öppnas.
-                guard let text = projectText else { return }
-                projectText = nil
-                if chat.demo || chat.server != nil { chat.code.newProject(with: text) }
-            }) { passage in
-                PassageSheet(chat: chat, passage: passage) { projectText = $0 }
+            .sheet(item: Binding<Passage?>(get: { chat.passage }, set: { chat.passage = $0 })) { passage in
+                PassageSheet(chat: chat, passage: passage)
             }
             .sheet(isPresented: $inviteSheet) {
                 InviteSheet(chat: chat, draft: chat.draft, choice: chat.draft.invite)
@@ -152,14 +145,10 @@ struct ChatView: View {
                     }
                     .offset(x: screenDrag)
                     .transition(still ? AnyTransition.opacity : .move(edge: chat.botThread ? .trailing : .leading).combined(with: .opacity))
-            } else if chat.botDirectory {
+            } else {
                 BotsView(chat: chat, party: $party)
                     .offset(x: screenDrag)
                     .transition(still ? AnyTransition.opacity : .move(edge: .trailing).combined(with: .opacity))
-            } else {
-                CodeView(chat: chat, workspace: chat.code, keyboard: keyboard, keyboardLift: keyboardLift)
-                    .offset(x: screenDrag)
-                    .transition(still ? AnyTransition.opacity : .move(edge: chat.previousScreen == .bots ? .leading : .trailing).combined(with: .opacity))
             }
         }
         .clipped()
@@ -170,7 +159,6 @@ struct ChatView: View {
             guard !still else { return }
             switch chat.screen {
             case .chat: screenDrag = min(0, moved) * 0.35
-            case .code: screenDrag = moved * 0.35
             case .bots: screenDrag = max(0, moved) * 0.35
             }
         } ended: { moved, speed in
@@ -472,7 +460,7 @@ struct ChatView: View {
             .animation(still ? nil : .spring(duration: 0.32, bounce: 0), value: keyboard)
             Composer(draft: $draft.text, focus: $typing, prompt: chat.activeBot.map { "Skriv till \($0.name)" } ?? "Fråga vad som helst", identifier: "skriv",
                      addLabel: chat.activeBot == nil ? "Lägg till bild" : "Fler val", sendLabel: "Skicka", ready: ready || draft.importing, busy: chat.busy || draft.importing || excess > 0,
-                     project: nil, destination: draft, measure: { field = $0 }, send: send) {
+                     destination: draft, measure: { field = $0 }, send: send) {
                 moreActions(draft)
             }
             .modifier(ComposerInsets(keyboard: keyboard, lift: keyboardLift))
@@ -728,7 +716,7 @@ private struct WatchSourceBadge: View {
     }
 }
 
-/// Chatt, Kod och Bottar ligger i samma ordning som de tre ikonerna.
+/// Chatt och Bottar ligger i samma ordning som de två ikonerna.
 struct ScreenPan: UIGestureRecognizerRepresentable {
     let screen: ChatModel.Screen
     let enabled: Bool
@@ -760,7 +748,6 @@ struct ScreenPan: UIGestureRecognizerRepresentable {
             guard abs(speed.x) > abs(speed.y) * 1.2 else { return false }
             switch screen {
             case .chat: return speed.x < 0
-            case .code: return true
             case .bots: return speed.x > 0
             }
         }

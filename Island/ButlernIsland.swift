@@ -114,7 +114,6 @@ struct TurnActivity: Widget {
         switch attrs.kind {
         case "screenshot": Color(red: 0.48, green: 0.78, blue: 1.0)
         case "camera": Color(red: 0.96, green: 0.45, blue: 0.34)
-        case "code": Color(red: 0.98, green: 0.72, blue: 0.36)
         default: Color.white
         }
     }
@@ -146,7 +145,7 @@ private struct ExpandedBody: View {
                     .transition(.opacity)
                 HStack(spacing: 4) {
                     Spacer()
-                    Text(context.attributes.isCode ? "Öppna i Kod" : "Tryck för att öppna chatten")
+                    Text("Tryck för att öppna chatten")
                         .font(.caption2.weight(.medium))
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))

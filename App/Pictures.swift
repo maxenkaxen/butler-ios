@@ -124,9 +124,7 @@ struct PhotoView<Content: View>: View {
             do {
                 image = try await Pictures.shared.load(photo, from: server, full: full)
             } catch ServerError.missing {
-                problem = photo.file?.hasPrefix("/api/files/code/") == true
-                    ? "Förhandsvisningen finns inte kvar."
-                    : "Bilden finns inte kvar. Butlern sparar bilder i en vecka."
+                problem = "Bilden finns inte kvar. Butlern sparar bilder i en vecka."
             } catch {
                 if !Task.isCancelled { problem = "Bilden gick inte att hämta." }
             }

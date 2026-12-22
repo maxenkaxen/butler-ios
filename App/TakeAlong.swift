@@ -45,7 +45,7 @@ struct TakeAlongButton: View {
             chat.takeAlong(ticket, to: .bots)
         }
         .accessibilityLabel("Ta vidare")
-        .accessibilityHint(chat.botThread ? "Välj en chatt, en bot eller ett projekt." : "Välj vart svaret ska eller dra pilen till en flik.")
+        .accessibilityHint(chat.botThread ? "Välj en chatt eller en bot." : "Välj vart svaret ska eller dra pilen till en flik.")
         .draggable(ticket) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.up.forward")
@@ -61,22 +61,19 @@ struct TakeAlongButton: View {
 
 struct PassageSheet: View {
     let chat: ChatModel
-    let createProject: (String) -> Void
     @State private var section: ChatModel.Screen
     @State private var text: String
-    @State private var opening = false
     @State private var issue: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(chat: ChatModel, passage: Passage, createProject: @escaping (String) -> Void) {
+    init(chat: ChatModel, passage: Passage) {
         self.chat = chat
-        self.createProject = createProject
         _section = State(initialValue: passage.destination)
         _text = State(initialValue: passage.text)
     }
 
     private var valid: Bool {
-        !opening && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             Passage.append(text, to: "").utf16.count <= 8000
     }
 
@@ -86,19 +83,17 @@ struct PassageSheet: View {
                 HStack {
                     Text("Ta vidare").font(.system(size: 28, design: .serif))
                     Spacer()
-                    Button("Avbryt") { dismiss() }.buttonStyle(CardButton()).disabled(opening)
+                    Button("Avbryt") { dismiss() }.buttonStyle(CardButton())
                 }
                 TextField("Välj text ur svaret", text: $text, axis: .vertical)
                     .lineLimit(1...4).font(.system(.body, design: .serif))
                     .accessibilityLabel("Text att ta med")
-                    .disabled(opening)
-                Text(valid || opening ? "Lägg i skrivfältet. Du väljer när du skickar." : "Välj en kortare text att ta med.")
+                Text(valid ? "Lägg i skrivfältet. Du väljer när du skickar." : "Välj en kortare text att ta med.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Picker("Välj plats", selection: $section) {
                     ForEach(ChatModel.Screen.allCases, id: \.self) { tab in Text(tab.title).tag(tab) }
                 }
                 .pickerStyle(.segmented)
-                .disabled(opening)
                 if let issue { Text(issue).font(.footnote) }
                 Group {
                     switch section {
@@ -119,20 +114,6 @@ struct PassageSheet: View {
                                 }.contentShape(.rect)
                             }
                         }
-                    case .code:
-                        if chat.code.ready {
-                            destination("Nytt projekt", icon: "folder.badge.plus") {
-                                createProject(Passage.append(text, to: ""))
-                                finishCode()
-                            }
-                            ForEach(chat.code.projects ?? []) { project in
-                                destination(project.title, icon: "chevron.left.forwardslash.chevron.right") {
-                                    bring(to: project)
-                                }
-                            }
-                        }
-                        if chat.code.loading || opening { ProgressView() }
-                        if let problem = chat.code.problem { Text(problem).font(.footnote) }
                     }
                 }
                 .disabled(!valid)
@@ -143,11 +124,7 @@ struct PassageSheet: View {
         .presentationDetents([.medium, .large])
         .presentationBackground(.thinMaterial)
         .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(opening)
         .onChange(of: section) { issue = nil }
-        .task(id: section) {
-            if section == .code { await chat.code.load(from: chat.server) }
-        }
     }
 
     private func destination(_ name: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -165,26 +142,6 @@ struct PassageSheet: View {
             issue = "Det finns redan ett långt utkast här. Korta texten först."
             return
         }
-        Haptics.landed()
-        dismiss()
-    }
-
-    private func bring(to project: CodeProject) {
-        opening = true
-        Task {
-            defer { opening = false }
-            await chat.code.open(project, at: chat.server)
-            guard chat.code.selected?.id == project.id, chat.passage != nil else { return }
-            let next = Passage.append(text, to: chat.code.draft)
-            guard next.utf16.count <= 8000 else { issue = "Korta texten så att den ryms med ditt utkast."; return }
-            chat.code.setDraft(next, for: project.id)
-            finishCode()
-        }
-    }
-
-    private func finishCode() {
-        if chat.botThread { chat.backToBots() }
-        chat.select(.code)
         Haptics.landed()
         dismiss()
     }

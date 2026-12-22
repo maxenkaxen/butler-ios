@@ -79,7 +79,7 @@ private extension View {
     func roundButton() -> some View { frame(width: 44, height: 44).frost(Circle(), white: 0.3).contentShape(.circle) }
 }
 
-/// Tre massiva tecken. Ögonen och pratbubblans punkter är hål så att glaset syns igenom.
+/// Två massiva tecken. Ögonen och pratbubblans punkter är hål så att glaset syns igenom.
 struct SectionSign: Shape {
     let section: ChatModel.Screen
 
@@ -107,16 +107,6 @@ struct SectionSign: Shape {
                 shape.addEllipse(in: CGRect(x: center.x - 1.35 * scale, y: center.y - 1.35 * scale,
                                             width: 2.7 * scale, height: 2.7 * scale))
             }
-        case .code:
-            shape.move(to: point(6.7, 6.7))
-            shape.addLine(to: point(1.7, 12))
-            shape.addLine(to: point(6.7, 17.3))
-            shape.move(to: point(14.1, 3.7))
-            shape.addLine(to: point(9.9, 20.3))
-            shape.move(to: point(17.3, 6.7))
-            shape.addLine(to: point(22.3, 12))
-            shape.addLine(to: point(17.3, 17.3))
-            return shape.strokedPath(StrokeStyle(lineWidth: 2.85 * scale, lineCap: .round, lineJoin: .round))
         case .bots:
             // Samma sex kulor som molnet på stranden är byggt av.
             for (x, y, radius): (CGFloat, CGFloat, CGFloat) in [(-0.069, -0.498, 0.502), (0.369, -0.3, 0.528), (0.433, 0.189, 0.541),
@@ -156,7 +146,7 @@ private struct SectionSwitch: View {
                 } label: {
                     SectionSign(section: tab)
                         .fill(selected ? Color.white : Color.ink.opacity(0.82), style: FillStyle(eoFill: true))
-                        .frame(width: tab == .code ? 24 : 21, height: tab == .code ? 24 : 21)
+                        .frame(width: 21, height: 21)
                         .frame(width: 54, height: 44)
                         .background {
                             if selected {
@@ -210,7 +200,8 @@ struct TopBar: View {
                     .foregroundStyle(Color.ink).roundButton()
             }
             .accessibilityLabel("Alla bottar")
-        } else {
+        } else if chat.screen == .bots {
+            // På stranden går svepet åt höger till chatten, så där behövs knappen. I chatten sveper man fram menyn.
             Button { chat.menuOpen = true } label: {
                 MenuSign()
                     .stroke(Color.ink, style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
@@ -225,19 +216,7 @@ struct TopBar: View {
     }
 
     @ViewBuilder private var trailing: some View {
-        if chat.screen == .code {
-            Button {
-                if chat.code.selected == nil { chat.code.newProject() }
-                else { chat.code.back() }
-            } label: {
-                Image(systemName: chat.code.selected == nil ? "folder.badge.plus" : "folder")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Color.ink)
-                    .roundButton()
-            }
-            .disabled(!chat.code.ready || chat.code.saving || (chat.code.loading && chat.code.selected == nil))
-            .accessibilityLabel(chat.code.selected == nil ? "Nytt projekt" : "Alla projekt")
-        } else if chat.botDirectory {
+        if chat.botDirectory {
             Button { chat.creatingBot = true } label: {
                 PlusSign().stroke(Color.ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .frame(width: 16, height: 16).roundButton()
@@ -268,6 +247,8 @@ struct TopBar: View {
             Spacer(minLength: 8)
             trailing
         }
+        // Raden är lika hög även när båda sidorna är tomma, som i en ny chatt.
+        .frame(minHeight: 44)
         // I en bots chatt ligger figuren där flikarna annars är.
         .overlay { if !chat.botThread { SectionSwitch(chat: chat).transition(.opacity) } }
         .buttonStyle(Press())
